@@ -68,7 +68,8 @@ class Tier1SupersetStagingTest {
     assertTrue(result.kspErrors.isEmpty(), result.kspErrors.joinToString("\n"))
     val dir: File = Files.createTempDirectory("superset-$rid").toFile()
     File(dir, "Interop.cs").writeText(result.generatedCSharp)
-    val abi: String = result.generatedFiles.entries.first { it.key.endsWith("ForwardAbi.json") }.value
+    val abi: String =
+      result.generatedFiles.entries.first { it.key.endsWith("ForwardAbi.json") }.value
     File(dir, "ForwardAbi.json").writeText(abi)
     return ForwardPackageProducer(rid, dir)
   }
@@ -87,7 +88,10 @@ class Tier1SupersetStagingTest {
           stack.addLast(false to true)
           if (live) kept.appendLine(line)
         }
-        text == "#else" && stack.last().first -> stack.addLast(stack.removeLast().let { true to !it.second })
+        text == "#else" && stack.last().first -> {
+          val (_, arm: Boolean) = stack.removeLast()
+          stack.addLast(true to !arm)
+        }
         text == "#endif" && stack.last().first -> stack.removeLast()
         text == "#endif" || text == "#else" -> {
           if (text == "#endif") stack.removeLast()
@@ -103,7 +107,11 @@ class Tier1SupersetStagingTest {
   fun `real processor output stages a gate around exactly the windows-only parts`() {
     val linux: Tier1Result = Tier1Harness.run(mapOf("Common.kt" to common), options, coroutines)
     val windows: Tier1Result =
-      Tier1Harness.run(mapOf("Common.kt" to common, "WindowsOnly.kt" to windowsOnly), options, coroutines)
+      Tier1Harness.run(
+        mapOf("Common.kt" to common, "WindowsOnly.kt" to windowsOnly),
+        options,
+        coroutines,
+      )
 
     val staged: StagedInterop = stageForwardInterop(
       listOf(producer("linux-x64", linux), producer("win-x64", windows)),
@@ -114,7 +122,8 @@ class Tier1SupersetStagingTest {
     assertTrue(staged.gated)
     val windowsSurface: List<String> = listOf(
       "class WinOnly", "interface IWinFeeder", "WinFeederBridgeState", "class WinProblem",
-      "NugetIntIntIntIntCallback", "public class KotlinFlow<T>", "Pair2<global::Interop.WinOnly, int>",
+      "NugetIntIntIntIntCallback", "public class KotlinFlow<T>",
+      "Pair2<global::Interop.WinOnly, int>",
       "using System.Threading.Tasks;",
     )
     val gated: String = preprocess(staged.text, defined = true)
@@ -123,6 +132,93 @@ class Tier1SupersetStagingTest {
       assertTrue(surface in gated, "`$surface` missing from the Windows render:\n$gated")
       assertTrue(surface !in ungated, "`$surface` shipped outside the gate:\n$ungated")
     }
+    assertEquals(
+      csharpContractTokens(linux.generatedCSharp.withoutRegionMarkers()),
+      csharpContractTokens(preprocess(staged.text, defined = false)),
+    )
+    assertEquals(
+      csharpContractTokens(windows.generatedCSharp.withoutRegionMarkers()),
+      csharpContractTokens(preprocess(staged.text, defined = true)),
+    )
+  }
+
+  // Every shared helper here exists on both producers, so only the per-item regions inside it
+  // (bridge entries, exported exceptions, flow kinds, lambda arities) can decide what is gated.
+  private val sharedHelpers: String = """
+    package tier1.superset
+
+    import kotlinx.coroutines.flow.Flow
+    import kotlinx.coroutines.flow.flowOf
+
+    interface Feeder {
+      fun feed(): Int
+    }
+
+    class Problem(message: String) : Exception(message)
+
+    class Shared {
+      fun use(feeder: Feeder): Int = feeder.feed()
+      fun fail(): Int = throw Problem("no")
+      fun ticks(): Flow<Int> = flowOf(1)
+      fun adder(): (Int) -> Int = { it + 1 }
+      suspend fun run(block: suspend (Int) -> Int): Int = block(1)
+    }
+  """.trimIndent()
+
+  private val windowsHelpers: String = """
+    package tier1.superset
+
+    import kotlinx.coroutines.flow.MutableStateFlow
+    import kotlinx.coroutines.flow.StateFlow
+
+    interface WinFeeder {
+      fun feed(): Int
+    }
+
+    class WinProblem(message: String) : Exception(message)
+
+    class WinShared {
+      fun use(feeder: WinFeeder): Int = feeder.feed()
+      fun fail(): Int = throw WinProblem("no")
+      val level: StateFlow<Int> = MutableStateFlow(1)
+      fun adder2(): (Int, Int) -> Int = { a, b -> a + b }
+      suspend fun run2(block: suspend (Int, Int) -> Int): Int = block(1, 2)
+    }
+  """.trimIndent()
+
+  @Test
+  fun `items added to a helper both producers render gate inside that helper`() {
+    val linux: Tier1Result =
+      Tier1Harness.run(mapOf("Shared.kt" to sharedHelpers), options, coroutines)
+    val windows: Tier1Result = Tier1Harness.run(
+      mapOf("Shared.kt" to sharedHelpers, "WindowsHelpers.kt" to windowsHelpers),
+      options,
+      coroutines,
+    )
+
+    val staged: StagedInterop = stageForwardInterop(
+      listOf(producer("linux-x64", linux), producer("win-x64", windows)),
+      superset = true,
+      gateBuild = 19041,
+    )
+
+    assertTrue(staged.gated)
+    val gated: String = preprocess(staged.text, defined = true)
+    val ungated: String = preprocess(staged.text, defined = false)
+    val windowsItems: List<String> = listOf(
+      "public class KotlinFunc<T1, T2, TResult>", "class NugetManagedFunc<T1, T2, TResult>",
+      "Invoke2(", "WinFeederBridgeState.Create(winfeederImpl)", "\"tier1.superset.WinProblem\" =>",
+      "public class KotlinStateFlow<T>", "NugetAsyncIntIntBegin(",
+    )
+    windowsItems.forEach { item ->
+      assertTrue(item in gated, "`$item` missing from the Windows render:\n$gated")
+      assertTrue(item !in ungated, "`$item` shipped outside the gate:\n$ungated")
+    }
+    val sharedItems: List<String> = listOf(
+      "public class KotlinFunc<T1, TResult>", "FeederBridgeState.Create(feederImpl)",
+      "\"tier1.superset.Problem\" =>", "public class KotlinFlow<T>", "NugetAsyncIntBegin(",
+    )
+    sharedItems.forEach { item -> assertTrue(item in ungated, "`$item` was gated:\n$ungated") }
     assertEquals(
       csharpContractTokens(linux.generatedCSharp.withoutRegionMarkers()),
       csharpContractTokens(preprocess(staged.text, defined = false)),
