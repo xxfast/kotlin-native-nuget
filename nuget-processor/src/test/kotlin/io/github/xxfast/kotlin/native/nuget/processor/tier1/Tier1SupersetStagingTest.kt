@@ -162,12 +162,14 @@ class Tier1SupersetStagingTest {
       fun ticks(): Flow<Int> = flowOf(1)
       fun adder(): (Int) -> Int = { it + 1 }
       suspend fun run(block: suspend (Int) -> Int): Int = block(1)
+      fun drain(source: Flow<Int>): Int = 0
     }
   """.trimIndent()
 
   private val windowsHelpers: String = """
     package tier1.superset
 
+    import kotlinx.coroutines.flow.Flow
     import kotlinx.coroutines.flow.MutableStateFlow
     import kotlinx.coroutines.flow.StateFlow
 
@@ -183,6 +185,7 @@ class Tier1SupersetStagingTest {
       val level: StateFlow<Int> = MutableStateFlow(1)
       fun adder2(): (Int, Int) -> Int = { a, b -> a + b }
       suspend fun run2(block: suspend (Int, Int) -> Int): Int = block(1, 2)
+      fun drainText(source: Flow<String>): Int = 0
     }
   """.trimIndent()
 
@@ -208,7 +211,7 @@ class Tier1SupersetStagingTest {
     val windowsItems: List<String> = listOf(
       "public class KotlinFunc<T1, T2, TResult>", "class NugetManagedFunc<T1, T2, TResult>",
       "Invoke2(", "WinFeederBridgeState.Create(winfeederImpl)", "\"tier1.superset.WinProblem\" =>",
-      "public class KotlinStateFlow<T>", "NugetAsyncIntIntBegin(",
+      "public class KotlinStateFlow<T>", "NugetAsyncIntIntBegin(", "NugetAsyncStringCurrentThunk(",
     )
     windowsItems.forEach { item ->
       assertTrue(item in gated, "`$item` missing from the Windows render:\n$gated")
@@ -217,6 +220,7 @@ class Tier1SupersetStagingTest {
     val sharedItems: List<String> = listOf(
       "public class KotlinFunc<T1, TResult>", "FeederBridgeState.Create(feederImpl)",
       "\"tier1.superset.Problem\" =>", "public class KotlinFlow<T>", "NugetAsyncIntBegin(",
+      "NugetAsyncIntCurrentThunk(",
     )
     sharedItems.forEach { item -> assertTrue(item in ungated, "`$item` was gated:\n$ungated") }
     assertEquals(
