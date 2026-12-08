@@ -34,13 +34,8 @@ internal const val NUGET_ORG_FEED = "https://api.nuget.org/v3/index.json"
  */
 internal const val HERMETIC_GLOBAL_JSON = "{}"
 
-private val WINDOWS_PACKAGE_FRAMEWORK: Regex =
-  Regex("net(\\d+)\\.0-windows10\\.0\\.(\\d+)\\.([01])")
-
 /** The package floor through the framework ceiling of the selected SDK, never future SDKs. */
 internal fun compileTargetFrameworks(floor: String, sdk: String): List<String> {
-  // ADR-246 decision 7: a Windows-only package has no `net<major>.0` consumer to sweep for.
-  if (WINDOWS_PACKAGE_FRAMEWORK.matches(floor)) return listOf(floor)
   val floorMajor: Int = Regex("net(\\d+)\\.0").matchEntire(floor)
     ?.groupValues?.get(1)?.toIntOrNull()
     ?: throw GradleException("[nuget] Invalid compile-check target framework '$floor'.")

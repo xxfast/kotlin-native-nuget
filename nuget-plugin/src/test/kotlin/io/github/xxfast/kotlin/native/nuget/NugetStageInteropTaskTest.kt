@@ -74,7 +74,8 @@ class NugetStageInteropTaskTest {
     val project: Project = project()
     val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
     assertFalse(stage.winrtSuperset.get())
-    assertNull(stage.gateBuild.orNull)
+    assertNull(stage.projectionSdkBuild.orNull)
+    assertNull(stage.minWindowsSdkBuild.orNull)
     val arguments: Map<String, String> = project.extensions.getByType(KspExtension::class.java).arguments
     assertEquals("false", arguments["nuget.winrtSuperset"])
     val root: File = Files.createTempDirectory("stage-plain").toFile()
@@ -98,7 +99,7 @@ class NugetStageInteropTaskTest {
     assertTrue(stage.winrtSuperset.get())
     val arguments: Map<String, String> = project.extensions.getByType(KspExtension::class.java).arguments
     assertEquals("true", arguments["nuget.winrtSuperset"])
-    assertEquals(22621, stage.gateBuild.get())
+    assertEquals(22621, stage.projectionSdkBuild.get())
   }
 
   @OptIn(ExperimentalNugetWinRTApi::class)
@@ -109,19 +110,41 @@ class NugetStageInteropTaskTest {
     project.extensions.getByType(KotlinMultiplatformExtension::class.java)
       .mingwX64 { binaries { sharedLib { baseName = "test" } } }
     project.dependencies.add("mingwX64MainImplementation", runtime)
+    project.dependencies.add("mingwX64MainImplementation", projection)
     val nuget: NugetExtension = project.extensions.getByType(NugetExtension::class.java)
     nuget.publish { it.packageId.set("TestLibrary") }
     nuget.winrt { it.minWindowsSdkBuild.set(19041) }
     (project as ProjectInternal).evaluate()
     val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
-    assertEquals(19041, stage.gateBuild.get())
+    assertEquals(19041, stage.minWindowsSdkBuild.get())
+    assertEquals(22621, stage.projectionSdkBuild.get())
+    val root: File = Files.createTempDirectory("stage-dsl").toFile()
+    writeProducerContract(
+      File(root, "win-x64"),
+      "#region knnuget winrt decl:Demo.W\npublic enum W { A = 0 }\n#endregion knnuget\n",
+    )
+    stage.localContractDirs.set(mapOf("win-x64" to File(root, "win-x64").path))
+    stage.stage()
+    val staged: String = File(stage.stagedDir.get().asFile, "Interop.cs").readText()
+    assertContains(staged, "#if WINDOWS10_0_19041_0_OR_GREATER")
+  }
+
+  @Test fun `a DSL build below the projection wins and warns once`() {
+    val warnings: MutableList<String> = mutableListOf()
+    assertEquals(19041, resolveGateBuild(19041, 22621) { warnings += it })
+    assertEquals(1, warnings.size)
+    assertContains(warnings.single(), "lower than the resolved Windows SDK projection 10.0.22621.0")
+    assertEquals(22621, resolveGateBuild(null, 22621) { warnings += it })
+    assertEquals(26100, resolveGateBuild(26100, 22621) { warnings += it })
+    assertNull(resolveGateBuild(null, null) { warnings += it })
+    assertEquals(1, warnings.size)
   }
 
   @Test fun `kotlin-winrt without a known sdk build leaves the gate build absent`() {
     val stage: NugetStageInteropTask =
       project(runtime).tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
     assertTrue(stage.winrtSuperset.get())
-    assertNull(stage.gateBuild.orNull)
+    assertNull(stage.projectionSdkBuild.orNull)
   }
 
   @Test fun `a gated superset stages the rewritten windows file and the gate branches`() {
@@ -161,15 +184,11 @@ class NugetStageInteropTaskTest {
     assertEquals(checkLines + 1, two.lines().size)
   }
 
-  @Test fun `compileTargetFrameworks returns a windows package framework verbatim`() {
-    assertEquals(
-      listOf("net10.0-windows10.0.19041.0"),
-      compileTargetFrameworks("net10.0-windows10.0.19041.0", "10.0.100"),
-    )
-    assertEquals(
-      listOf("net10.0-windows10.0.26100.1"),
-      compileTargetFrameworks("net10.0-windows10.0.26100.1", "11.0.100"),
-    )
+  @Test fun `a windows package target framework is refused as not supported yet`() {
+    val error: GradleException = assertFailsWith<GradleException> {
+      validateTargetFramework("net10.0-windows10.0.19041.0")
+    }
+    assertContains(error.message.orEmpty(), "not supported yet")
   }
 
   @Test fun `the winrt block needs an opt-in from a kotlin build script`(@TempDir dir: File) {
@@ -190,6 +209,52 @@ class NugetStageInteropTaskTest {
     assertContains(refused, "superset package (`nuget { winrt {} }`) is experimental")
     File(dir, "build.gradle.kts").writeText(script(optIn = true))
     GradleRunner.create().withProjectDir(dir).withPluginClasspath().withArguments("help").build()
+  }
+
+  // Finding 9 of the slice 3 review: the detection is one provider over each mingw configuration's
+  // `rootComponent`, so it stores in the configuration cache and the second run reuses the entry.
+  @Test fun `the kotlin-winrt detection stores in and reuses the configuration cache`(
+    @TempDir dir: File,
+  ) {
+    File(dir, "settings.gradle").writeText("rootProject.name = 'winrt-cache-probe'")
+    File(dir, "build.gradle").writeText(
+      """
+      plugins {
+        id 'org.jetbrains.kotlin.multiplatform'
+        id 'io.github.xxfast.kotlin.native.nuget'
+      }
+      kotlin { mingwX64 { binaries { sharedLib() } } }
+      dependencies {
+        mingwX64MainImplementation '$runtime'
+        mingwX64MainImplementation '$projection'
+      }
+      nuget {
+        publish {
+          packageId.set('WinrtProbe')
+          version.set('1.0.0')
+          authors.set('Test')
+          description.set('Test')
+        }
+      }
+      def stage = tasks.named('nugetStageInterop').get()
+      tasks.register('printWinrt') {
+        inputs.property('superset', stage.winrtSuperset)
+        inputs.property('projection', stage.projectionSdkBuild)
+        doLast { current ->
+          def found = current.inputs.properties
+          println('WINRT=' + found.superset + ',' + found.projection)
+        }
+      }
+      """.trimIndent(),
+    )
+    fun run(): String = GradleRunner.create().withProjectDir(dir).withPluginClasspath()
+      .withArguments("printWinrt", "--configuration-cache", "--stacktrace").build().output
+    val stored: String = run()
+    assertContains(stored, "WINRT=true,22621")
+    assertContains(stored, "Configuration cache entry stored")
+    val reused: String = run()
+    assertContains(reused, "WINRT=true,22621")
+    assertContains(reused, "Configuration cache entry reused")
   }
 
   // ADR-246 decision 7's synthetic producer: a winrt-tagged region with a stub NugetWinRT, a
@@ -261,7 +326,7 @@ class NugetStageInteropTaskTest {
     val stage = project.tasks.create("stage", NugetStageInteropTask::class.java)
     stage.prebuiltRuntimesDir.set(root)
     stage.winrtSuperset.set(true)
-    stage.gateBuild.set(19041)
+    stage.minWindowsSdkBuild.set(19041)
     stage.stagedDir.set(Files.createTempDirectory("synthetic-staged").toFile())
     stage.stage()
     val staged: String = File(stage.stagedDir.get().asFile, "Interop.cs").readText()

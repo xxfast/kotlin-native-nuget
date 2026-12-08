@@ -47,11 +47,16 @@ public abstract class NugetStageInteropTask : DefaultTask() {
   @get:Input
   public abstract val winrtSuperset: Property<Boolean>
 
-  // ADR-246 decision 4: `<B>` of the gate, absent when unknown (a configuration error under
-  // [winrtSuperset]).
+  // ADR-246 decision 4: `<B>` of the gate is this DSL value, else [projectionSdkBuild]; neither is
+  // a configuration error under [winrtSuperset].
   @get:Optional
   @get:Input
-  public abstract val gateBuild: Property<Int>
+  public abstract val minWindowsSdkBuild: Property<Int>
+
+  // ADR-246 decision 4: `<B>` of the resolved Windows SDK projection's `10.0.<B>.0`.
+  @get:Optional
+  @get:Input
+  public abstract val projectionSdkBuild: Property<Int>
 
   @get:Input
   public abstract val targetFramework: Property<String>
@@ -88,14 +93,35 @@ public abstract class NugetStageInteropTask : DefaultTask() {
       return
     }
     val superset: Boolean = winrtSuperset.get()
-    val staged: StagedInterop = stageForwardInterop(producers, superset, gateBuild.orNull)
+    val gateBuild: Int? = if (superset) gateBuild() else null
+    val staged: StagedInterop = stageForwardInterop(producers, superset, gateBuild)
     val target = File(dir, INTEROP_FILE)
     // Without kotlin-winrt the shipped file is the producer's bytes, never a decode and re-encode.
     if (superset) target.writeText(staged.text) else staged.source.copyTo(target, overwrite = true)
     val frameworks: List<String> =
-      if (staged.gated) winrtGateFrameworks(targetFramework.get(), gateBuild.get()) else emptyList()
+      if (!staged.gated) emptyList()
+      else winrtGateFrameworks(targetFramework.get(), checkNotNull(gateBuild))
     branches.writeText(frameworks.joinToString("") { "$it\n" })
   }
+
+  // Warned here, once per run, rather than wherever a provider happens to be read.
+  private fun gateBuild(): Int? =
+    resolveGateBuild(minWindowsSdkBuild.orNull, projectionSdkBuild.orNull) { logger.warn(it) }
+}
+
+/**
+ * ADR-246 decision 4: the gate's `<B>`, the DSL's [configured] build over the resolved
+ * [projection]'s, with a warning when the DSL promises less than the projection was built against.
+ */
+internal fun resolveGateBuild(configured: Int?, projection: Int?, warn: (String) -> Unit): Int? {
+  if (configured != null && projection != null && configured < projection) {
+    warn(
+      "w: [nuget] nuget { winrt { minWindowsSdkBuild = $configured } } is lower than the " +
+        "resolved Windows SDK projection 10.0.$projection.0: a consumer on Windows SDK build " +
+        "$configured compiles members built against $projection.",
+    )
+  }
+  return configured ?: projection
 }
 
 internal const val INTEROP_FILE: String = "Interop.cs"

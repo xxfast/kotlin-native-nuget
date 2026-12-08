@@ -72,7 +72,10 @@ public abstract class NugetReportDiagnosticsTask : DefaultTask() {
       // logger already prefixes it on the `e:`/`w:` path, so putting it in `format()` would print
       // it twice there). Gradle's Logger has no source-location overload, so the kotlinc shape in
       // plain text is the linkifiable form available without the incubating Problems API.
-      .forEach { entry -> logger.warn(entry.consoleLine()) }
+      // ADR-246: a WinRT module reads the win-x64 producer too, which repeats every shared entry.
+      .map { entry -> entry.consoleLine() }
+      .distinct()
+      .forEach { line -> logger.warn(line) }
   }
 
   private companion object {

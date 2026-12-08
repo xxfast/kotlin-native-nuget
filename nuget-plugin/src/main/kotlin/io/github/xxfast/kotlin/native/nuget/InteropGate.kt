@@ -82,7 +82,9 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
     val name: String = words.first()
     if (name == "#if") top.conditionals++
     if (name == "#elif" || name == "#else" || name == "#endif") {
-      require(top.conditionals > 0 || top === root) {
+      val inside: Boolean = top.conditionals > 0
+      val atRoot: Boolean = top === root
+      require(inside || atRoot) {
         "[nuget] '$text' at offset ${directive.start} in $context belongs to an '#if' outside the " +
           "region it sits in. A conditional may not cross a '$MARKER_OPEN' boundary."
       }
@@ -139,9 +141,12 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
       return@forEach
     }
     val primary: InteropRegion? = parent.children.lastOrNull()
-    val follows: Boolean = primary != null && primary.fallback == null &&
-      source.substring(primary.close.end, region.open.start).isBlank()
-    require(follows && region.children.isEmpty()) {
+    val unpaired: Boolean = primary != null && primary.fallback == null
+    val touching: Boolean =
+      primary != null && source.substring(primary.close.end, region.open.start).isBlank()
+    val follows: Boolean = unpaired && touching
+    val leaf: Boolean = region.children.isEmpty()
+    require(follows && leaf) {
       "[nuget] '$MARKER_OPEN $ELSE_TAG' at offset ${region.open.start} in $context does not directly " +
         "follow a marked region, or holds markers of its own."
     }
@@ -193,8 +198,10 @@ internal fun gatedGroups(
         return@forEach
       }
       val last: InteropRegion? = previous
-      val adjacent: Boolean = last != null && last.fallback == null && region.fallback == null &&
-        source.substring(last.close.end, region.open.start).isBlank()
+      val single: Boolean = last?.fallback == null && region.fallback == null
+      val touching: Boolean =
+        last != null && source.substring(last.close.end, region.open.start).isBlank()
+      val adjacent: Boolean = single && touching
       if (adjacent) groups.last() += region else groups += mutableListOf(region)
       previous = region
     }
@@ -286,7 +293,9 @@ private fun dllImportEntryPoints(tokens: List<String>): List<String> = buildList
       if (tokens[cursor] == "(") depth++
       if (tokens[cursor] == ")") depth--
       if (depth == 0) break
-      val entry: Boolean = depth == 1 && tokens[cursor] == "EntryPoint" && tokens.getOrNull(cursor + 1) == "="
+      val argument: Boolean = depth == 1 && tokens[cursor] == "EntryPoint"
+      val assigned: Boolean = tokens.getOrNull(cursor + 1) == "="
+      val entry: Boolean = argument && assigned
       if (entry) tokens.getOrNull(cursor + 2)?.let { add(it.removeSurrounding("\"")) }
       cursor++
     }
