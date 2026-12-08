@@ -8,6 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import java.io.File
 
+// #618: the directory (a sibling of outputDir, build/nuget-runtimes) where packNuget writes every
+// producer of the pack in the layout prebuiltRuntimes reads (<rid>/native/<lib>,
+// <rid>/ForwardAbi.json, <rid>/Interop.cs). It is what one host uploads for the next; the
+// package itself carries only <rid>/native/.
+internal const val RUNTIMES_OUTPUT_DIR: String = "nuget-runtimes"
+
 internal data class ForwardPackageProducer(val rid: String, val directory: File)
 
 internal fun forwardPackageProducers(

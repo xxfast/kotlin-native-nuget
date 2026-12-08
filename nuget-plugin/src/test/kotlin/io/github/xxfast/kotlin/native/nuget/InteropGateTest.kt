@@ -264,10 +264,11 @@ class InteropGateTest {
   }
 
   // ADR-043 lets a type's `_dispose` export go unimported (a data class crossed as a value), so
-  // a gated region owns it through the prefix of the entry points it does import.
-  @Test fun `an unimported dispose export of a gated declaration is owned by the gate`() {
-    val typed: String =
-      windows.replace("\"kn_demo_windows_only\"", "\"kn_demo_windowsonly_create\"")
+  // the processor names it on the region's marker with `abi:`, and only a named symbol is owned.
+  @Test fun `an unimported dispose export is owned only when the gated marker names it`() {
+    val typed: String = windows
+      .replace("\"kn_demo_windows_only\"", "\"kn_demo_windowsonly_create\"")
+      .replace("knnuget decl:Demo.WindowsOnly", "knnuget abi:kn_demo_windowsonly_dispose decl:Demo.WindowsOnly")
     val abi: List<String> = linuxAbi + "kn_demo_windowsonly_create() -> int"
     val disposed: List<String> = abi + "kn_demo_windowsonly_dispose(in pointer) -> void"
     val staged: String = stage(
@@ -275,18 +276,114 @@ class InteropGateTest {
       producer("win-x64", typed, disposed),
     )
     assertContains(staged, "#if $gate")
+    assertFalse(staged.contains("abi:"), staged)
 
+    // No prefix heuristic: a gated `kn_demo_windowsonly_create` does not claim `kn_demo_windowsonly_x_dispose`.
     val stray = assertFailsWith<IllegalArgumentException> {
       stage(
         producer("linux-x64", linux, linuxAbi),
-        producer("win-x64", typed, abi + "kn_demo_other_dispose(in pointer) -> void"),
+        producer("win-x64", typed, abi + "kn_demo_windowsonly_x_dispose(in pointer) -> void"),
       )
     }
-    assertContains(stray.message.orEmpty(), "kn_demo_other_dispose")
+    assertContains(stray.message.orEmpty(), "kn_demo_windowsonly_x_dispose")
+  }
 
-    // A `_dispose` the other producers export too is shared, never owned by the gate.
-    val shared: List<String> = linuxAbi + "kn_demo_windowsonly_dispose(in pointer) -> void"
-    stage(producer("linux-x64", linux, shared), producer("win-x64", typed, disposed))
+  // A gated subclass importing an export it inherits from a shared base does not own it.
+  @Test fun `a symbol another producer exports stays in the windows ABI even when a gated region imports it`() {
+    val inherits: String = windows.replace(
+      "        public static int Value() => Native_windows_only();",
+      "        public static int Value() => Native_windows_only();\n" +
+        "        [DllImport(\"kn_demo\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"kn_demo_common\")]\n" +
+        "        private static extern int Native_inherited();",
+    )
+    stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", inherits, windowsAbi))
+  }
+
+  @Test fun `an EntryPoint spelled outside a DllImport attribute is not owned`() {
+    val spelled: String = windows.replace(
+      "    public static class WindowsOnly\n    {\n",
+      "    public static class WindowsOnly\n    {\n        internal const string EntryPoint = \"kn_demo_spelled\";\n",
+    )
+    val error = assertFailsWith<IllegalArgumentException> {
+      stage(
+        producer("linux-x64", linux, linuxAbi),
+        producer("win-x64", spelled, windowsAbi + "kn_demo_spelled() -> int"),
+      )
+    }
+    assertContains(error.message.orEmpty(), "kn_demo_spelled")
+  }
+
+  @Test fun `two windows producers must agree in full and neither poisons the gate`() {
+    val shipped: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", windows, windowsAbi),
+      producer("win-arm64", windows, windowsAbi),
+    )
+    assertFalse(withoutGate(shipped).contains("WindowsOnly"), shipped)
+    val error = assertFailsWith<IllegalArgumentException> {
+      stage(
+        producer("linux-x64", linux, linuxAbi),
+        producer("win-x64", windows, windowsAbi),
+        producer("win-arm64", linux, linuxAbi),
+      )
+    }
+    assertContains(error.message.orEmpty(), "win-arm64")
+  }
+
+  // ADR-246: where the Windows producer rendered a region, the others rendered its fallback.
+  @Test fun `a gated region with a fallback arm becomes if else endif`() {
+    val primary = "    #region knnuget helper:Demo.Of.bridge\n        return Bridge(value);\n    #endregion knnuget\n"
+    val fallback = "    #region knnuget else\n        throw new NotSupportedException();\n    #endregion knnuget\n"
+    fun body(arm: String) = "#region knnuget namespace:Demo\nstatic class Of\n{\n    static int F(object value)\n    {\n$arm    }\n}\n#endregion knnuget\n"
+    val linuxSource: String = body("        throw new NotSupportedException();\n")
+    val shipped: String = stage(
+      producer("linux-x64", linuxSource, emptyList()),
+      producer("win-x64", body(primary + fallback), emptyList()),
+    )
+    assertContains(
+      shipped,
+      "    #if $gate\n        return Bridge(value);\n    #else\n        throw new NotSupportedException();\n    #endif\n",
+    )
+    // An ungated region drops its fallback arm everywhere.
+    val both: String = body(primary + fallback)
+    val ungated: String = stage(producer("linux-x64", both, emptyList()), producer("win-x64", both, emptyList()))
+    assertEquals(body("        return Bridge(value);\n").let(::withoutMarkers), ungated)
+  }
+
+  @Test fun `an else arm that follows nothing is refused`() {
+    val source = "#region knnuget else\nclass E { }\n#endregion knnuget\n"
+    val error = assertFailsWith<IllegalArgumentException> { stage(producer("win-x64", source, emptyList())) }
+    assertContains(error.message.orEmpty(), "does not directly follow")
+  }
+
+  @Test fun `a marker inside a plain region is gated through the plain region's parent`() {
+    fun plain(inner: String): String =
+      linux.replace("    #endregion knnuget\n}", "    #endregion knnuget\n    #region Plain\n$inner    #endregion\n}")
+    val hidden = "    #region knnuget decl:Demo.Hidden\n    class Hidden { }\n    #endregion knnuget\n"
+    val shipped: String =
+      stage(producer("linux-x64", plain(""), linuxAbi), producer("win-x64", plain(hidden), linuxAbi))
+    assertContains(shipped, "    #region Plain\n    #if $gate\n    class Hidden { }\n    #endif\n    #endregion\n")
+  }
+
+  @Test fun `a conditional crossing a marker boundary is refused`() {
+    val opened = "#if X\n#region knnuget winrt decl:Demo.C\nclass C { }\n#endif\n#endregion knnuget\n"
+    val error = assertFailsWith<IllegalArgumentException> { stage(producer("win-x64", opened, emptyList())) }
+    assertContains(error.message.orEmpty(), "may not cross")
+    val dangling = "#region knnuget winrt decl:Demo.C\n#if X\nclass C { }\n#endregion knnuget\n#endif\n"
+    assertFailsWith<IllegalArgumentException> { stage(producer("win-x64", dangling, emptyList())) }
+  }
+
+  @Test fun `marker text inside a raw string literal is not a marker`() {
+    val source = "#region knnuget winrt decl:Demo.Raw\nclass Raw\n{\n    const string S = \"\"\"\n#endregion knnuget\n\"\"\";\n}\n#endregion knnuget\n"
+    val shipped: String = stage(producer("win-x64", source, emptyList()))
+    assertEquals("#if $gate\nclass Raw\n{\n    const string S = \"\"\"\n#endregion knnuget\n\"\"\";\n}\n#endif\n", shipped)
+  }
+
+  @Test fun `a gate build before windows 10 is refused`() {
+    val error = assertFailsWith<IllegalArgumentException> {
+      stage(producer("win-x64", windows, windowsAbi), build = 0)
+    }
+    assertContains(error.message.orEmpty(), "minWindowsSdkBuild")
   }
 
   @Test fun `a member missing from windows is not a superset`() {
@@ -344,6 +441,6 @@ class InteropGateTest {
     val error = assertFailsWith<IllegalArgumentException> {
       stage(producer("win-x64", "#region knnuget decl:Demo.Open\nclass Open { }\n", emptyList()))
     }
-    assertContains(error.message.orEmpty(), "#region knnuget")
+    assertContains(error.message.orEmpty(), "offset 0")
   }
 }

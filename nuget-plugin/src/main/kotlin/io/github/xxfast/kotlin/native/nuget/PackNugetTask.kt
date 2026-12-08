@@ -19,11 +19,6 @@ import java.util.zip.ZipOutputStream
 
 private val NATIVE_EXTENSIONS = setOf("dll", "dylib", "so")
 
-// #618: the directory (a sibling of outputDir, build/nuget-runtimes) where packNuget writes every producer of the pack in the
-// layout prebuiltRuntimes reads (<rid>/native/<lib>, <rid>/ForwardAbi.json, <rid>/Interop.cs).
-// It is what one host uploads for the next; the package itself carries only <rid>/native/.
-internal const val RUNTIMES_OUTPUT_DIR = "nuget-runtimes"
-
 private val CONTRACT_FILES = listOf("ForwardAbi.json", "Interop.cs")
 
 // The .cs files packNuget stages into contentFiles/cs/<tfm>/, in staging order. Deduped by file
