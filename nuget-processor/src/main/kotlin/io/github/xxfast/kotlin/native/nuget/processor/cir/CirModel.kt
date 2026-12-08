@@ -2,6 +2,7 @@ package io.github.xxfast.kotlin.native.nuget.processor.cir
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BoundWire
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeInterfacePlan
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardCirHandleStep
 import io.github.xxfast.kotlin.native.nuget.processor.forward.OpenSlot
 import io.github.xxfast.kotlin.native.nuget.processor.toCSharpName
 
@@ -455,6 +456,12 @@ internal data class CirValueClassConstructor(
    * does. Null for every other underlying, whose result is the underlying's own wire.
    */
   val valueOut: CirParameter? = null,
+  /**
+   * ADR-245 decision 4: the call-scoped handles [nativeArguments] name (a bound transfer GCHandle,
+   * a collection, bytes), built before the native call and released by [cleanup] on every exit.
+   */
+  val prelude: List<ForwardCirHandleStep> = emptyList(),
+  val cleanup: List<String> = emptyList(),
 )
 
 internal data class CirEnum(

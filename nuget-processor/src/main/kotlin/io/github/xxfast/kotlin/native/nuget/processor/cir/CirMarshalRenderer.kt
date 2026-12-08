@@ -673,23 +673,10 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // box export can still throw (a value class's `init`), or the caller's `finally` disposes the
   // IntPtr.Zero it never received and `nuget_dispose` NPEs, uncatchably, in Kotlin.
   // ADR-228: a generic value class struct, under the same `owned` rule as the Boxers arm below.
-  appendLine("            if (value is INugetGenericValue generic)")
-  appendLine("            {")
-  appendLine("                owned = false;")
-  appendLine("                IntPtr minted = generic.NugetBox();")
-  appendLine("                owned = true;")
-  appendLine("                return minted;")
-  appendLine("            }")
-  appendLine("            if (Boxers.TryGetValue(((object)value!).GetType(), out Func<object, IntPtr>? box))")
-  appendLine("            {")
-  appendLine("                owned = false;")
-  appendLine("                IntPtr boxed = box(value!);")
-  appendLine("                owned = true;")
-  appendLine("                return boxed;")
-  appendLine("            }")
+  appendLine("            if (value is INugetGenericValue generic) return Owning(generic.NugetBox(), out owned);")
+  appendLine("            if (Boxers.TryGetValue(((object)value!).GetType(), out Func<object, IntPtr>? box)) return Owning(box(value!), out owned);")
   // ADR-094: every Kotlin-backed wrapper implements INugetHandle explicitly, so the handle comes
-  // out of a type test instead of a private-field read.
-  appendLine("            owned = false;")
+  // out of a type test instead of a private-field read. Borrowed: `owned` stays false.
   appendLine("            if (value is INugetHandle wrapper) return wrapper.Handle;")
   // ADR-173: a C#-implemented interface mints a bridge transfer handle through the same
   // `HandleOf` every interface parameter uses (`NugetBridge.HandleFor`, or the ADR-040 throw when
@@ -698,11 +685,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // ADR-224: a C# implementation of a bridged generic interface mints its own bridge, at the
   // instantiation `T` names (`NugetBridge.HandleFor` has no generic-interface arm).
   if (helper.includesBridge) region("            ", "helper:NugetMarshal.Wrap.bridge") {
-    appendBridgeableMint(minted = "bridged")
+    appendBridgeableMint()
   }
-  appendLine("            IntPtr bridged = HandleOf((object)value!, typeof(T));")
-  appendLine("            owned = true;")
-  appendLine("            return bridged;")
+  appendLine("            return Owning(HandleOf((object)value!, typeof(T)), out owned);")
   appendLine("        }")
   appendLine()
   // ADR-215 lane A: a C# lambda's `T` result has no "after the call" for C# to dispose in, so
@@ -976,7 +961,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // `NugetMarshal.Dispose(IntPtr.Zero)`, whose non-nullable `COpaquePointer` export took the host
   // down with a Kotlin NullPointerException instead of surfacing the managed throw.
   if (helper.includesBridge) region("            ", "helper:NugetMarshal.WrapHandle.bridge") {
-    appendBridgeableMint(minted = "minted")
+    appendBridgeableMint()
   }
   appendLine("            IntPtr handle = HandleOf((object)value!, typeof(T));")
   appendLine("            owned = true;")
@@ -1181,13 +1166,8 @@ internal fun StringBuilder.renderSetHelper(helper: CirSetHelper) {
 
 /**
  * ADR-224: `value is INugetBridgeable<T>` mints a bridged generic interface's own bridge. `owned`
- * is assigned only after the mint (ADR-135).
+ * is assigned only after the mint (ADR-135), through `Owning`.
  */
-private fun StringBuilder.appendBridgeableMint(minted: String) {
-  appendLine("            if (value is INugetBridgeable<T> bridgeable)")
-  appendLine("            {")
-  appendLine("                IntPtr ${minted}Bridge = bridgeable.MintBridge();")
-  appendLine("                owned = true;")
-  appendLine("                return ${minted}Bridge;")
-  appendLine("            }")
+private fun StringBuilder.appendBridgeableMint() {
+  appendLine("            if (value is INugetBridgeable<T> bridgeable) return Owning(bridgeable.MintBridge(), out owned);")
 }

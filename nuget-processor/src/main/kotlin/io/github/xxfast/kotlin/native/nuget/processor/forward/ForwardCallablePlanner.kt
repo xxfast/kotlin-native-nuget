@@ -1762,12 +1762,7 @@ internal class ForwardCallablePlanner(
         // shipped value-class route spells its arguments inline with no prelude, so it named a
         // local it never declared (CS0103). On the ordinary route the member gains an error slot.
         val takesPrelude: Boolean = method.parameters.any { parameter ->
-          val type: BridgeType = classifier
-            .classifyParameter(parameter.type.resolve())
-            .unwrapNullable()
-          type is BridgeType.BoundInterface || type is BridgeType.Collection ||
-            type == BridgeType.ByteArray || type is BridgeType.Interface ||
-            type is BridgeType.DataValue
+          classifier.classifyParameter(parameter.type.resolve()).needsCallScopedHandle()
         }
         if (structuralReason != null) {
           ForwardCallableCatalogEntry.Skipped(symbol, structuralReason, node = method)
@@ -6781,6 +6776,7 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
     isUndeclaredValueClass -> ForwardPlanSkipReason.UNDECLARED_VALUE_CLASS
     // ADR-133: an `object` is declared (as a C# static class) but unusable at a member position.
     isObjectPosition -> ForwardPlanSkipReason.OBJECT_POSITION
+    isBoundInterfacePosition -> ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
     // The closure records WHY it refused a dependency declaration; each refusal wants a
     // different remedy, and only NOT_INCLUDED (or an unrecorded refusal, e.g. a module-local
     // type the closure never saw) wants the `include(...)` one.
@@ -6899,6 +6895,21 @@ private enum class ForwardDefaultRole(val isWidened: Boolean) {
  * per-call GCHandle would be freed under it. ADR-164 reads the same set to keep a defaulted lambda
  * there dropped rather than widened.
  */
+/**
+ * ADR-245 decision 4: whether a parameter of this type is built into a call-scoped handle C# has to
+ * declare before the call and release after it (a bound transfer GCHandle, a collection, bytes, an
+ * interface's transfer handle, a value's transient instance, a boxed `T`). A value class crosses
+ * as its underlying, so it needs one exactly when its underlying does
+ * (`Tags(val items: List<String>)`).
+ */
+private fun BridgeType.needsCallScopedHandle(): Boolean {
+  val type: BridgeType = unwrapNullable()
+  if (type is BridgeType.ValueClass) return type.underlying.needsCallScopedHandle()
+  return type is BridgeType.BoundInterface || type is BridgeType.Collection ||
+    type == BridgeType.ByteArray || type is BridgeType.Interface ||
+    type is BridgeType.DataValue || type is BridgeType.TypeParameter
+}
+
 /** The origins whose C# member and C entry point are spelled from the declaration's own name. */
 private val DECLARED_NAME_ORIGINS: Set<ForwardCallableOrigin> = setOf(
   ForwardCallableOrigin.CLASS,
