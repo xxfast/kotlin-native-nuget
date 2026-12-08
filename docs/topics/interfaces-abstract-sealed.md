@@ -411,6 +411,33 @@ another type parameter has no single erased type: such an interface still has **
 warns once with `SKIPPED_UNIMPLEMENTABLE_INTERFACE`, naming the member, and passing an
 implementation of it throws `NotSupportedException` the first time it crosses.
 
+A bound C# interface works on the slots of a C#-implemented Kotlin interface, properties and methods
+alike. Kotlin reads your `Tenant` and writes it back, and the object that crosses is the same one:
+
+```kotlin
+interface Herdsman {
+  var tenant: IFeedable
+}
+
+class Stable {
+  fun inspect(herdsman: Herdsman): IFeedable = herdsman.tenant
+}
+```
+
+```C#
+private sealed class CatHerdsman(IFeedable tenant) : IHerdsman
+{
+    public IFeedable Tenant { get; set; } = tenant;
+    public void Dispose() { }
+}
+
+Assert.Same(oreo, stable.Inspect(new CatHerdsman(oreo)));
+```
+
+A bound interface as a `suspend` result or a `Flow` element is the exception: a Kotlin interface
+with such a member has no C# implementation, and the build warns once with
+`SKIPPED_UNIMPLEMENTABLE_INTERFACE`. A Kotlin-backed value of that interface is unaffected.
+
 A `var` works both ways: Kotlin's write lands on your C# property, and a later read sees it.
 
 ```kotlin
