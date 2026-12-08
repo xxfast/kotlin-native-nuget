@@ -182,6 +182,29 @@ public class ClipPositionTests
         Assert.Same(oreo, source);
     }
 
+    // A value class over a runtime class (ADR-235): a record struct over the projected type,
+    // crossing as the source's own pointer as a result, an argument and a receiver.
+    [Fact]
+    public void ValueClassOverARuntimeClass_IsAStructOverTheSameObject()
+    {
+        MediaSource oreo = Sources.Oreo();
+        using var clip = new Clip(oreo);
+
+        Reel reel = clip.Reel();
+
+        Assert.Equal(typeof(MediaSource), typeof(Reel).GetProperty(nameof(Reel.Source))!.PropertyType);
+        Assert.Same(oreo, reel.Source);
+        Assert.True(clip.IsOwnReel(reel));
+        Assert.True(clip.IsOwnReel(new Reel(oreo)));
+        Assert.Equal(oreo.IsOpen, reel.IsOpen());
+        Reel recut = reel.Recut(Sources.Mylo());
+        Assert.NotSame(oreo, recut.Source);
+        Assert.False(clip.IsOwnReel(recut));
+        // A default struct has no source, and is refused before anything crosses.
+        ArgumentException refused = Assert.Throws<ArgumentException>(() => clip.IsOwnReel(default));
+        Assert.Contains("default(Reel) carries no Source", refused.Message);
+    }
+
     // No WinRT type in its signature, so this member is on every producer and needs no gate.
     [Fact]
     public void PlainMember_StillBinds()

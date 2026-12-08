@@ -873,6 +873,13 @@ class Tier1BoundInterfacePositionTest {
       "public global::Interop.Pen? Maybe(global::Interop.Pen? pen)",
       "public global::Interop.Pen? Slot",
     ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    // A `default(Pen)` has no interface to hand over: refused before `GCHandle.Alloc(null)`.
+    val hold: String = member(cs, "public int Hold(global::Interop.Pen pen)")
+    val refusal: Int = hold.indexOf("default(Pen) carries no Feedable")
+    assertTrue(
+      refusal >= 0 && refusal < hold.indexOf("GCHandle.Alloc("),
+      "expected the default struct refused before its interface is given:\n$hold",
+    )
     val kotlin: String = result.generated.orEmpty()
     listOf("pen_label", "pen_with").forEach { name ->
       val start: Int = kotlin.indexOf("@CName(\"library_tier1_boundpen__$name\")")

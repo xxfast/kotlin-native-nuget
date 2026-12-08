@@ -121,6 +121,9 @@ public class ComReferenceTests
             clip.Inspect(_ => { });
             clip.InspectPair((_, _) => { });
             clip.Fetch(() => clip.Source);
+            _ = clip.Reel().Source;
+            _ = clip.Reel().IsOpen();
+            _ = clip.IsOwnReel(clip.Reel());
         }
     }
 

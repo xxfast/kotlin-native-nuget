@@ -101,6 +101,12 @@ class Clip(val source: MediaSource) {
   /** A lambda result: C# returns a source, and Kotlin answers whether it is its own. */
   fun fetch(make: () -> MediaSource): Boolean = make() === source
 
+  /** A value class over a runtime class (ADR-235): C# sees a `Reel` record struct. */
+  fun reel(): Reel = Reel(source)
+
+  /** Kotlin sees its own through the struct: true only for a reel over this clip's source. */
+  fun isOwnReel(reel: Reel): Boolean = reel.source === source
+
   /** An erased position (a returned lambda): its result crosses through `FromHandle<T>`. */
   fun sourceSupplier(): () -> MediaSource = { source }
 
