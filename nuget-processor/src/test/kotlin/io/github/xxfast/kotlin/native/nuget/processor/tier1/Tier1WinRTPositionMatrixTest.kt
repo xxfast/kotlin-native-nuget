@@ -129,18 +129,22 @@ class Tier1WinRTPositionMatrixTest {
   fun `every received pointer is released once after the call`() {
     val kotlin: String = matrix.generatedFiles.filterKeys { it.endsWith(".kt") }.values
       .joinToString("\n")
-    fun export(name: String): String {
-      val start: Int = kotlin.indexOf("@CName(\"$name\")")
-      assertTrue(start >= 0, "expected the export $name")
+    // The `@CName` export whose body contains [marker].
+    fun export(marker: String): String {
+      val at: Int = kotlin.indexOf(marker)
+      assertTrue(at >= 0, "expected an export containing `$marker`")
+      val start: Int = kotlin.lastIndexOf("@CName(", at)
       val end: Int = kotlin.indexOf("@CName(", start + 1).takeIf { it > 0 } ?: kotlin.length
       return kotlin.substring(start, end)
     }
     mapOf(
-      "library_tier1_winrtmatrix__mediasource_clip" to listOf("receiver"),
-      "library_tier1_winrtmatrix__mediasource_shadow" to listOf("receiver", "nugetBound0"),
-      "library_tier1_winrtmatrix__editor_rename" to listOf("nugetBound0"),
-    ).forEach { (name, slots) ->
-      val body: String = export(name)
+      "@CName(\"library_tier1_winrtmatrix__mediasource_clip\")" to listOf("receiver"),
+      "@CName(\"library_tier1_winrtmatrix__mediasource_shadow\")" to listOf("receiver", "nugetBound0"),
+      "@CName(\"library_tier1_winrtmatrix__editor_rename\")" to listOf("nugetBound0"),
+      // The value-class secondary constructor, which reads its bound input first.
+      "tier1.winrtmatrix.Take(nugetBound0, offset)" to listOf("source"),
+    ).forEach { (marker, slots) ->
+      val body: String = export(marker)
       slots.forEach { slot ->
         val release = "WinRTPlatformApi.releaseRaw(io.github.composefluent.winrt.runtime." +
           "RawAddress($slot.toLong()))"

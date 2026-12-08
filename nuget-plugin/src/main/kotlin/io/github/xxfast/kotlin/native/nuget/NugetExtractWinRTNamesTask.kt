@@ -4,6 +4,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFile
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
@@ -12,7 +13,6 @@ import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.SkipWhenEmpty
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.workers.WorkQueue
@@ -25,9 +25,12 @@ import javax.inject.Inject
  * `kotlin-winrt` klib on the `mingw` compile classpaths, and the processor gets the table's path as
  * the KSP option `nuget.winrtNames` ([WinRTNamesArgument]).
  *
- * Registered only for a module with a `mingw` target, and NO-SOURCE (no table, no option) unless
- * that classpath resolves a `kotlin-winrt` klib, so a module without `kotlin-winrt` generates
- * exactly what it did before.
+ * Registered only for a module with a `mingw` target, and skipped (no table, no option) unless
+ * [winrt]: the module's mingw graph resolves `kotlin-winrt` (ADR-246 decision 1, the predicate
+ * that packs the superset and sets the option), so a module without `kotlin-winrt` generates
+ * exactly what it did before and never resolves the reader. When it runs it always writes the
+ * table, a header alone when no klib matched (an included build substituting the projection under
+ * another name), so the option never names a missing file: those types skip as unnamed.
  *
  * The reader, `kotlinx-metadata-klib`, runs in an isolated worker classloader from
  * [readerClasspath]: its jar carries Kotlin compiler internals that must not meet the Kotlin Gradle
@@ -37,9 +40,16 @@ import javax.inject.Inject
 public abstract class NugetExtractWinRTNamesTask : DefaultTask() {
   /** Every `kotlin-winrt` klib (`io.github.compose-fluent`) the `mingw` compile classpaths resolve. */
   @get:InputFiles
-  @get:SkipWhenEmpty
   @get:PathSensitive(PathSensitivity.NAME_ONLY)
   public abstract val klibs: ConfigurableFileCollection
+
+  /** Whether the module's mingw graph resolves `kotlin-winrt`; the task is skipped when not. */
+  @get:Input
+  public abstract val winrt: Property<Boolean>
+
+  init {
+    onlyIf("the module's mingw classpath resolves kotlin-winrt") { winrt.get() }
+  }
 
   /** `kotlinx-metadata-klib` and its runtime, resolved from the consumer's repositories. */
   @get:Classpath

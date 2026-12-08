@@ -299,9 +299,11 @@ private fun applyNugetPlugin(project: Project) {
     // other target's never does, so its output cannot change.
     kotlin.targets.withType(KotlinNativeTarget::class.java).configureEach { target ->
       if (!target.konanTarget.name.startsWith("mingw")) return@configureEach
-      val names: TaskProvider<NugetExtractWinRTNamesTask> = winrtNamesTask(project)
-      val ksp = "kspKotlin${target.name.replaceFirstChar { it.uppercase() }}"
+      // One predicate runs the table task and sets the option, so the option never names a table
+      // the task did not write.
       val winrt: Provider<Boolean> = winrtSuperset(extension.winrtModules)
+      val names: TaskProvider<NugetExtractWinRTNamesTask> = winrtNamesTask(project, winrt)
+      val ksp = "kspKotlin${target.name.replaceFirstChar { it.uppercase() }}"
       project.tasks.matching { it.name == ksp }.configureEach { task ->
         kspArgumentProviders(task)?.add(WinRTNamesArgument(names.flatMap { it.namesFile }, winrt))
       }
@@ -568,7 +570,10 @@ private fun registerReverse(project: Project, extension: NugetExtension) {
 }
 
 // ADR-245 decision 1: one name table per module, from every mingw target's compile classpath.
-private fun winrtNamesTask(project: Project): TaskProvider<NugetExtractWinRTNamesTask> {
+private fun winrtNamesTask(
+  project: Project,
+  winrt: Provider<Boolean>,
+): TaskProvider<NugetExtractWinRTNamesTask> {
   val name: String = NugetTaskNames.EXTRACT_WINRT_NAMES
   if (name in project.tasks.names) {
     return project.tasks.named(name, NugetExtractWinRTNamesTask::class.java)
@@ -610,6 +615,7 @@ private fun winrtNamesTask(project: Project): TaskProvider<NugetExtractWinRTName
   return project.tasks.register(name, NugetExtractWinRTNamesTask::class.java) { task ->
     task.group = "nuget"
     task.description = "Reads the WinRT name of every kotlin-winrt type for the forward bridge"
+    task.winrt.set(winrt)
     task.klibs.from(klibs)
     task.readerClasspath.from(reader)
     task.namesFile.set(project.layout.buildDirectory.file("nuget-winrt/names.tsv"))

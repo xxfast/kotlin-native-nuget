@@ -52,6 +52,9 @@ class NugetWinRTNameTableTest {
         }
       }
       """.trimIndent()
+    // Without kotlin-winrt the reader must never be resolved: here it cannot be.
+    val readerFilter: String = if (winrt) "" else
+      "content { excludeModule('org.jetbrains.kotlinx', 'kotlinx-metadata-klib') }"
     File(dir, "build.gradle").writeText(
       """
       plugins {
@@ -59,7 +62,9 @@ class NugetWinRTNameTableTest {
         id 'io.github.xxfast.kotlin.native.nuget'
       }
       repositories {
-        mavenCentral()
+        mavenCentral {
+          $readerFilter
+        }
       }
       kotlin {
         mingwX64 {
@@ -217,7 +222,8 @@ class NugetWinRTNameTableTest {
 
   /**
    * ADR-246 decision 1: a module whose `mingwX64` classpath does not resolve `kotlin-winrt` gets
-   * no table, so its processor output cannot change.
+   * no table, so its processor output cannot change, and the task is skipped without resolving the
+   * reader (its repository here cannot serve it).
    */
   @Test
   fun `a module without kotlin-winrt gets no name table option`(@TempDir dir: File) {
@@ -226,6 +232,10 @@ class NugetWinRTNameTableTest {
     val result: BuildResult = runner(dir, "nugetExtractWinRTNames", "printWinRTNames").build()
     val value: String = option(result)
 
+    assertEquals(
+      TaskOutcome.SKIPPED,
+      result.task(":${NugetTaskNames.EXTRACT_WINRT_NAMES}")?.outcome,
+    )
     assertTrue(value == "null" || value.isEmpty(), "expected no nuget.winrtNames, got `$value`")
     assertNoOtherOption(result)
     assertTrue(
