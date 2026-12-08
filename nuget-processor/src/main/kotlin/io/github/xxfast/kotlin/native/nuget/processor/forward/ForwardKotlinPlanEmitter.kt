@@ -448,8 +448,11 @@ internal fun FileSpec.Builder.addForwardValueClassPlanExport(plan: ForwardCallab
     }
   }
   // ADR-235: a WIRE value class result crosses as its underlying.
-  val invocation: String =
-    plan.publicSignature.resultView?.kotlinUnwrap(declaredInvocation) ?: declaredInvocation
+  // ADR-245 decision 4: a COM argument's transferred reference is released once the call is over.
+  val invocation: String = kotlinReleasing(
+    plan.publicSignature.parameters.map { parameter -> parameter.ref to parameter.type },
+    plan.publicSignature.resultView?.kotlinUnwrap(declaredInvocation) ?: declaredInvocation,
+  )
 
   when (val result: BridgeType = plan.publicSignature.result) {
     BridgeType.Unit -> {
@@ -1848,15 +1851,27 @@ private fun dispatchedInvocation(plan: ForwardCallablePlan, receiver: ForwardAbi
   // class's `init`) cannot leave a handle nobody frees.
   val bound: List<ForwardPublicParameter> = plan.publicSignature.parameters
     .filter { parameter -> parameter.type.unwrapNullable() is BridgeType.BoundInterface }
-  if (bound.isEmpty()) return dispatchedInvocation(plan, receiver) { loweredArgument(it) }
+  // A COM pointer is only borrowed by its read, so the transferred reference is released once the
+  // call is over, receiver included, success or not.
+  val read: ForwardPublicParameter? = receiver?.let { slot ->
+    plan.publicSignature.receiver ?: ForwardPublicParameter(slot.name, slot.transfer.type)
+  }
+  val received: List<Pair<String, BridgeType>> =
+    (listOfNotNull(read) + bound).map { parameter -> parameter.ref to parameter.type }
+  if (bound.isEmpty()) {
+    return kotlinReleasing(received, dispatchedInvocation(plan, receiver) { loweredArgument(it) })
+  }
   val locals: Map<ForwardPublicParameter, String> =
     bound.withIndex().associate { (index, parameter) -> parameter to "nugetBound$index" }
   val call: String = dispatchedInvocation(plan, receiver) { parameter ->
     locals[parameter] ?: loweredArgument(parameter)
   }
-  return bound.foldRight(call) { parameter, inner ->
-    "(${loweredArgument(parameter)}).let { ${locals.getValue(parameter)} -> $inner }"
-  }
+  return kotlinReleasing(
+    received,
+    bound.foldRight(call) { parameter, inner ->
+      "(${loweredArgument(parameter)}).let { ${locals.getValue(parameter)} -> $inner }"
+    },
+  )
 }
 
 private fun dispatchedInvocation(
@@ -2619,7 +2634,7 @@ internal fun loweredCallbackExpression(
     val invocation: String = "nugetCallbackCall { nugetErr -> ${name}Fn.invoke($arguments) }"
     // ADR-239: a bound C# interface result is the GCHandle C# minted, taken by `nuget{Iface}Value`.
     if (type.result is BridgeType.BoundInterface) {
-      appendLine("  ${type.result.valueExpression("$invocation!!")}")
+      appendLine("  ${type.result.kotlinTakeExpression("$invocation!!")}")
       append("}")
       return toString()
     }
