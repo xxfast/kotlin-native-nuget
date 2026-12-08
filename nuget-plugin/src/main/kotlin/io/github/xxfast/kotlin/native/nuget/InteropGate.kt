@@ -172,6 +172,13 @@ private fun ownedSymbols(source: String, groups: List<List<InteropRegion>>): Set
       .mapNotNull { tokens.getOrNull(it + 2)?.removeSurrounding("\"") }
   }.toSet()
 
+// ADR-043 lets a `<type>_dispose` export go unimported (a data class crossed as a value), so the
+// region that imports the type's other entry points owns it too, unless another producer exports
+// it as well. Any other unimported shape stays unowned and fails the ABI comparison loudly.
+private fun owns(owned: Set<String>, shared: Set<String>, symbol: String): Boolean =
+  symbol in owned ||
+    symbol.endsWith("_dispose") && symbol !in shared && owned.any { it.startsWith(symbol.removeSuffix("dispose")) }
+
 /** What `nugetStageInterop` ships as `Interop.cs`, and whether any region of it is gated. */
 internal class StagedInterop(val source: File, val text: String, val gated: Boolean)
 
@@ -214,8 +221,9 @@ internal fun stageForwardInterop(producers: List<ForwardPackageProducer>, supers
     contract to csharpContractTokens(rewriteMarkers(contract.source, markers.getValue(contract), emptyList(), null), contract.context)
   } + listOfNotNull(windows).map { contract ->
     val owned: Set<String> = ownedSymbols(contract.source, groups)
+    val shared: Set<String> = others.flatMap { other -> other.abi.map { it.substringBefore('(') } }.toSet()
     val stripped: String = rewriteMarkers(contract.source, markers.getValue(contract), groups, null)
-    val remaining = ForwardProducerContract(contract.producer, contract.abi.filter { it.substringBefore('(') !in owned }, contract.source)
+    val remaining = ForwardProducerContract(contract.producer, contract.abi.filterNot { owns(owned, shared, it.substringBefore('(')) }, contract.source)
     remaining to csharpContractTokens(stripped, contract.context)
   }
   compareForwardContracts(compared)

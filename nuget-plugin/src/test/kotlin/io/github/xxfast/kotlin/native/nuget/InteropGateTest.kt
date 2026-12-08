@@ -238,6 +238,24 @@ class InteropGateTest {
     assertContains(error.message.orEmpty(), "kn_demo_stray")
   }
 
+  // ADR-043 lets a type's `_dispose` export go unimported (a data class crossed as a value), so
+  // a gated region owns it through the prefix of the entry points it does import.
+  @Test fun `an unimported dispose export of a gated declaration is owned by the gate`() {
+    val typed: String = windows.replace("\"kn_demo_windows_only\"", "\"kn_demo_windowsonly_create\"")
+    val abi: List<String> = linuxAbi + "kn_demo_windowsonly_create() -> int"
+    val disposed: List<String> = abi + "kn_demo_windowsonly_dispose(in pointer) -> void"
+    assertContains(stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", typed, disposed)), "#if $gate")
+
+    val stray = assertFailsWith<IllegalArgumentException> {
+      stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", typed, abi + "kn_demo_other_dispose(in pointer) -> void"))
+    }
+    assertContains(stray.message.orEmpty(), "kn_demo_other_dispose")
+
+    // A `_dispose` the other producers export too is shared, never owned by the gate.
+    val shared: List<String> = linuxAbi + "kn_demo_windowsonly_dispose(in pointer) -> void"
+    stage(producer("linux-x64", linux, shared), producer("win-x64", typed, disposed))
+  }
+
   @Test fun `a member missing from windows is not a superset`() {
     assertFailsWith<IllegalArgumentException> {
       stage(producer("linux-x64", windows, windowsAbi), producer("win-x64", linux, linuxAbi))

@@ -29,11 +29,11 @@ internal fun String.withoutRegionMarkers(): String = split('\n')
 
 /**
  * ADR-246: the key of a namespace-level declaration, the same on every producer that emits it. A
- * helper is named by the first type its [rendered] text declares, because one helper kind renders
- * once per shape (one `Func` class per arity).
+ * helper is keyed by its model kind, never its rendered text, so the key cannot vary with content
+ * and rendering never fails on a module without `kotlin-winrt`.
  */
-internal fun regionKey(namespace: String, declaration: CirDeclaration, rendered: String): String {
-  fun helper(): String = "helper:$namespace.${declaredName(rendered)}"
+internal fun regionKey(namespace: String, declaration: CirDeclaration): String {
+  fun helper(): String = "helper:$namespace.${declaration::class.simpleName}"
   return when (declaration) {
     is CirMarshalHelper -> helper()
     is CirListHelper -> helper()
@@ -64,12 +64,3 @@ internal fun regionKey(namespace: String, declaration: CirDeclaration, rendered:
   }
 }
 
-private val DECLARED_TYPE: Regex =
-  Regex("""\b(?:class|struct|interface|enum|delegate\s+\S+)\s+([A-Za-z_][A-Za-z0-9_]*)""")
-
-private fun declaredName(rendered: String): String {
-  val name: String? = rendered.lineSequence()
-    .filterNot { line -> line.trimStart().startsWith("//") || line.trimStart().startsWith("[") }
-    .firstNotNullOfOrNull { line -> DECLARED_TYPE.find(line)?.groupValues?.get(1) }
-  return checkNotNull(name) { "A rendered helper declares no type: ${rendered.take(200)}" }
-}

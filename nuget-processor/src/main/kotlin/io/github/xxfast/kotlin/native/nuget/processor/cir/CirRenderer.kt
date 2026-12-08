@@ -176,7 +176,7 @@ internal class CirRenderer {
       val rendered: String = buildString {
         renderDeclaration(declaration, held = namespace.declarations.heldBacking(declaration))
       }
-      region("    ", regionKey(namespace.name, declaration, rendered)) { append(rendered) }
+      region("    ", regionKey(namespace.name, declaration)) { append(rendered) }
     }
 
     // ADR-133: an extension class cannot be nested (CS1109), so a NESTED enum's extensions are
