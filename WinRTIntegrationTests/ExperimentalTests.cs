@@ -30,7 +30,7 @@ public class ExperimentalTests
         Assert.Equal(Id, DiagnosticId(clip.GetMethod(nameof(Clip.HostOf))!));
         Assert.Equal(Id, DiagnosticId(clip.GetMethod(nameof(Clip.Inspect))!));
         Assert.Equal(Id, DiagnosticId(clip.GetMethod(nameof(Clip.SourceSupplier))!));
-        Assert.Equal(Id, DiagnosticId(typeof(Reels).GetMethod(nameof(Reels.Describe))!));
+        Assert.Equal(Id, DiagnosticId(typeof(MediaSourceExtensions).GetMethod(nameof(MediaSourceExtensions.Describe))!));
         Assert.Equal(Id, DiagnosticId(typeof(Studio).GetMethod(nameof(Studio.SessionClient))!));
         Assert.Equal(Id, DiagnosticId(typeof(Playbill).GetProperty(nameof(Playbill.Poster))!));
     }

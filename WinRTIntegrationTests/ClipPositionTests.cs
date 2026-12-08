@@ -162,7 +162,8 @@ public class ClipPositionTests
         MediaSource oreo = Sources.Oreo();
 
         Assert.Equal(oreo.IsOpen ? "open reel" : "closed reel", oreo.Describe());
-        MethodInfo describe = typeof(Reels).GetMethod(nameof(Reels.Describe))!;
+        MethodInfo describe =
+            typeof(MediaSourceExtensions).GetMethod(nameof(MediaSourceExtensions.Describe))!;
         Assert.Equal(typeof(MediaSource), describe.GetParameters().Single().ParameterType);
     }
 
