@@ -1,5 +1,6 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.forward.BoundWire
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeInterfacePlan
 import io.github.xxfast.kotlin.native.nuget.processor.forward.OpenSlot
 import io.github.xxfast.kotlin.native.nuget.processor.toCSharpName
@@ -823,11 +824,15 @@ internal data class CirMarshalHelper(
   val throwableEntries: Pair<String, String>? = null,
 ) : CirDeclaration
 
-/** ADR-239: one bound C# interface at an erased position: its `typeof` key and its two exports. */
+/**
+ * ADR-239: one bound C# interface at an erased position: its `typeof` key, its two exports, and
+ * the wire its box hands over.
+ */
 internal data class CirBoundBox(
   val csharpType: String,
   val boxEntry: String,
   val unboxEntry: String,
+  val wire: BoundWire,
 )
 
 /**

@@ -23,6 +23,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCollectionCr
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.simpleKotlinName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGive
 
 /**
  * ADR-114: the C# half of a collection parameter on a legacy Flow/StateFlow or suspend route.
@@ -575,7 +576,7 @@ internal fun legacyWireParameter(
     // ADR-238: a fresh transfer GCHandle Kotlin's `nuget{Iface}Value` takes ownership of, so
     // nothing is released here (the plan route's `boundInterfacePrelude`).
     is BridgeType.BoundInterface -> {
-      val alloc = "GCHandle.ToIntPtr(GCHandle.Alloc($value))"
+      val alloc: String = inner.wire.csharpGive(value)
       if (nullable) scalar("IntPtr", "($value) is null ? IntPtr.Zero : $alloc")
       else scalar("IntPtr", alloc)
     }

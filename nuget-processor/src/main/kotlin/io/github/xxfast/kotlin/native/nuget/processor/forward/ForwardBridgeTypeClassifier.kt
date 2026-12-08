@@ -332,10 +332,16 @@ internal class ForwardBridgeTypeClassifier(
     // never re-projected as a duplicate `IIFeedable`, which means it would otherwise fall straight
     // through to `SKIPPED_UNSUPPORTED_TYPE`.
     context.boundInterfaces[qualifiedName]?.let { bound ->
+      // The spelling the async End thunk's name is minted from (`forwardAsyncEndName`).
+      fun ForwardBoundInterface.spelled(): String =
+        csharpName.substringAfterLast('.').filter { it.isLetterOrDigit() }
+      val namesakes: Int = context.boundInterfaces.values
+        .count { other -> other.spelled() == bound.spelled() }
       return BridgeType.BoundInterface(
         qualifiedName = qualifiedName,
         csharpType = "global::${bound.csharpName}",
         implementable = bound.implementable,
+        simpleNameCollides = namesakes > 1,
       )
     }
 

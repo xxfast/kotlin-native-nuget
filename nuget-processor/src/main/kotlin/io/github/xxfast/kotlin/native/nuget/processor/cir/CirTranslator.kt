@@ -1350,6 +1350,7 @@ internal fun translate(
           bound.csharpType,
           context.symbols.boundBoxExport(bound),
           context.symbols.boundUnboxExport(bound),
+          bound.wire,
         )
       },
     ),

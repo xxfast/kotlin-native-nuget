@@ -2172,19 +2172,6 @@ private fun errorHandlingUnitBody(invocation: String, errorName: String): String
 }
 
 /**
- * ADR-088: the reverse pipeline generates `nuget{Iface}Value` / `nuget{Iface}HandleOut` beside the
- * interface stub, in the stub's own Kotlin package. Both are `internal`, which is no obstacle: the
- * reverse bindings and this forward output compile into the same module. Fully qualified rather
- * than imported, matching how the plan emitter already names every other cross-package symbol.
- */
-internal fun BridgeType.BoundInterface.valueHelper(): String =
-  "${qualifiedName.substringBeforeLast('.')}.nuget${qualifiedName.substringAfterLast('.')}Value"
-
-internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): String =
-  "${qualifiedName.substringBeforeLast('.')}." +
-      "nuget${qualifiedName.substringAfterLast('.')}HandleOut($invocation)"
-
-/**
  * The one result-body skeleton every helper below fills in: `return try { [block] } catch ...`,
  * where the `catch` writes the ADR-024 envelope into [errorName] and evaluates to [fallback]. A
  * value-class member keeps ADR-014's no-errorOut ABI, so with a null [errorName] the same block is
