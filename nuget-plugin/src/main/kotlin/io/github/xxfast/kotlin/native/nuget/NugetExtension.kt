@@ -128,17 +128,16 @@ internal fun validateTargetFramework(value: String): String {
   if (major != null && major >= MINIMUM_TARGET_FRAMEWORK_MAJOR) return value
   // ADR-246 decision 7: a Windows-only package is a later slice; a kotlin-winrt module packs
   // net10.0 and gates its Windows-only members behind `#if` instead.
-  if (WINDOWS_TARGET_FRAMEWORK.matches(value)) throw GradleException(
-    "[nuget] targetFramework '$value' is not supported yet: a Windows-only package target " +
-      "framework is a later ADR-246 slice. Keep nuget { targetFramework = " +
-      "\"$DEFAULT_TARGET_FRAMEWORK\" }; a kotlin-winrt module already ships its Windows-only " +
-      "members behind #if WINDOWS10_0_<B>_0_OR_GREATER in that one package."
-  )
+  val windows: String = if (!WINDOWS_TARGET_FRAMEWORK.matches(value)) "" else {
+    " A Windows package target framework is not supported yet (a later ADR-246 slice); a " +
+      "kotlin-winrt module ships its Windows-only members behind " +
+      "#if WINDOWS10_0_<B>_0_OR_GREATER in the $DEFAULT_TARGET_FRAMEWORK package."
+  }
   throw GradleException(
     "[nuget] targetFramework '$value' is not supported. Use the form netX.0 with " +
       "X >= $MINIMUM_TARGET_FRAMEWORK_MAJOR, for example nuget { targetFramework = " +
       "\"$DEFAULT_TARGET_FRAMEWORK\" }. The generated C# needs C# 14 (ADR-188), the default " +
       "language of net10.0, so net10.0 is the floor; platform TFMs, netstandard and .NET " +
-      "Framework are not supported (ADR-184)."
+      "Framework are not supported (ADR-184).$windows"
   )
 }
