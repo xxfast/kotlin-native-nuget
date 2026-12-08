@@ -33,7 +33,9 @@ class NugetStageInteropTaskTest {
     project.plugins.apply("io.github.xxfast.kotlin.native.nuget")
     project.extensions.getByType(KotlinMultiplatformExtension::class.java)
       .mingwX64 { binaries { sharedLib { baseName = "test" } } }
-    winrt.forEach { coordinate -> project.dependencies.add("mingwX64MainImplementation", coordinate) }
+    winrt.forEach { coordinate ->
+      project.dependencies.add("mingwX64MainImplementation", coordinate)
+    }
     project.extensions.getByType(NugetExtension::class.java).publish {
       it.packageId.set("TestLibrary")
       it.version.set("1.0.0")
@@ -73,14 +75,17 @@ class NugetStageInteropTaskTest {
     val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
     assertFalse(stage.winrtSuperset.get())
     assertNull(stage.gateBuild.orNull)
-    assertEquals("false", project.extensions.getByType(KspExtension::class.java).arguments["nuget.winrtSuperset"])
+    val arguments: Map<String, String> = project.extensions.getByType(KspExtension::class.java).arguments
+    assertEquals("false", arguments["nuget.winrtSuperset"])
     val root: File = Files.createTempDirectory("stage-plain").toFile()
     val bytes: ByteArray = "#nullable enable\r\nnamespace Demo { }\r\né".toByteArray()
     listOf("linux-x64", "win-x64").forEach { rid ->
       writeProducerContract(File(root, rid))
       File(root, "$rid/Interop.cs").writeBytes(bytes)
     }
-    stage.localContractDirs.set(listOf("linux-x64", "win-x64").associateWith { File(root, it).path })
+    stage.localContractDirs.set(
+      listOf("linux-x64", "win-x64").associateWith { File(root, it).path },
+    )
     stage.stage()
     val staged: File = stage.stagedDir.get().asFile
     assertContentEquals(bytes, File(staged, "Interop.cs").readBytes())
@@ -91,7 +96,8 @@ class NugetStageInteropTaskTest {
     val project: Project = project(runtime, projection)
     val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
     assertTrue(stage.winrtSuperset.get())
-    assertEquals("true", project.extensions.getByType(KspExtension::class.java).arguments["nuget.winrtSuperset"])
+    val arguments: Map<String, String> = project.extensions.getByType(KspExtension::class.java).arguments
+    assertEquals("true", arguments["nuget.winrtSuperset"])
     assertEquals(22621, stage.gateBuild.get())
   }
 
@@ -112,7 +118,8 @@ class NugetStageInteropTaskTest {
   }
 
   @Test fun `kotlin-winrt without a known sdk build leaves the gate build absent`() {
-    val stage = project(runtime).tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
+    val stage: NugetStageInteropTask =
+      project(runtime).tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
     assertTrue(stage.winrtSuperset.get())
     assertNull(stage.gateBuild.orNull)
   }
@@ -121,11 +128,17 @@ class NugetStageInteropTaskTest {
     val project: Project = project(runtime, projection)
     val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
     val root: File = Files.createTempDirectory("stage-gated").toFile()
-    writeProducerContract(File(root, "win-x64"), "#region knnuget winrt decl:Demo.W\npublic enum W { A = 0 }\n#endregion knnuget\n")
+    writeProducerContract(
+      File(root, "win-x64"),
+      "#region knnuget winrt decl:Demo.W\npublic enum W { A = 0 }\n#endregion knnuget\n",
+    )
     stage.localContractDirs.set(mapOf("win-x64" to File(root, "win-x64").path))
     stage.stage()
     val staged: File = stage.stagedDir.get().asFile
-    assertEquals("#if WINDOWS10_0_22621_0_OR_GREATER\npublic enum W { A = 0 }\n#endif\n", File(staged, "Interop.cs").readText())
+    assertEquals(
+      "#if WINDOWS10_0_22621_0_OR_GREATER\npublic enum W { A = 0 }\n#endif\n",
+      File(staged, "Interop.cs").readText(),
+    )
     assertEquals(
       listOf("net10.0-windows10.0.22621.0", "net10.0-windows10.0.26100.1"),
       File(staged, GATE_BRANCHES_FILE).readLines(),
@@ -134,25 +147,36 @@ class NugetStageInteropTaskTest {
 
   @Test fun `a gate branch csproj enables windows targeting and pins CsWinRT 3 only on dot one`() {
     val files: List<File> = listOf(File("Interop.cs"))
-    val two: String = generateGateBranchCsproj(files, emptyMap(), emptyList(), "net10.0-windows10.0.19041.0")
+    val two: String =
+      generateGateBranchCsproj(files, emptyMap(), emptyList(), "net10.0-windows10.0.19041.0")
     assertContains(two, "<TargetFrameworks>net10.0-windows10.0.19041.0</TargetFrameworks>")
     assertContains(two, "<EnableWindowsTargeting>true</EnableWindowsTargeting>")
     assertFalse(two.contains("CsWinRT"))
-    val three: String = generateGateBranchCsproj(files, emptyMap(), emptyList(), "net10.0-windows10.0.26100.1")
+    val three: String =
+      generateGateBranchCsproj(files, emptyMap(), emptyList(), "net10.0-windows10.0.26100.1")
     assertContains(three, "<WindowsSdkPackageVersion>10.0.26100.88-preview</WindowsSdkPackageVersion>")
     assertContains(three, """<PackageReference Include="Microsoft.Windows.CsWinRT" Version="3.0.0-preview.261104.1" />""")
     assertContains(three, "CS1591;NETSDK1229")
-    assertEquals(generateCheckCsproj(files, emptyMap(), emptyList()).lines().size + 1, two.lines().size)
+    val checkLines: Int = generateCheckCsproj(files, emptyMap(), emptyList()).lines().size
+    assertEquals(checkLines + 1, two.lines().size)
   }
 
   @Test fun `compileTargetFrameworks returns a windows package framework verbatim`() {
-    assertEquals(listOf("net10.0-windows10.0.19041.0"), compileTargetFrameworks("net10.0-windows10.0.19041.0", "10.0.100"))
-    assertEquals(listOf("net10.0-windows10.0.26100.1"), compileTargetFrameworks("net10.0-windows10.0.26100.1", "11.0.100"))
+    assertEquals(
+      listOf("net10.0-windows10.0.19041.0"),
+      compileTargetFrameworks("net10.0-windows10.0.19041.0", "10.0.100"),
+    )
+    assertEquals(
+      listOf("net10.0-windows10.0.26100.1"),
+      compileTargetFrameworks("net10.0-windows10.0.26100.1", "11.0.100"),
+    )
   }
 
   @Test fun `the winrt block needs an opt-in from a kotlin build script`(@TempDir dir: File) {
     File(dir, "settings.gradle.kts").writeText("rootProject.name = \"winrt-opt-in-probe\"")
-    fun script(optIn: Boolean): String = (if (optIn) "@file:OptIn(io.github.xxfast.kotlin.native.nuget.ExperimentalNugetWinRTApi::class)\n" else "") +
+    val optInLine: String =
+      "@file:OptIn(io.github.xxfast.kotlin.native.nuget.ExperimentalNugetWinRTApi::class)\n"
+    fun script(optIn: Boolean): String = (if (optIn) optInLine else "") +
       """
       |plugins {
       |  id("org.jetbrains.kotlin.multiplatform")
@@ -226,11 +250,14 @@ class NugetStageInteropTaskTest {
     val root: File = Files.createTempDirectory("synthetic-prebuilt").toFile()
     File(root, "linux-x64").mkdirs()
     File(root, "linux-x64/Interop.cs").writeText(syntheticLinux.replace("\n", "\r\n"))
-    File(root, "linux-x64/ForwardAbi.json").writeText("""{"schemaVersion":1,"abi":["kn_demo_common() -> int"]}""")
+    File(root, "linux-x64/ForwardAbi.json")
+      .writeText("""{"schemaVersion":1,"abi":["kn_demo_common() -> int"]}""")
     File(root, "win-x64").mkdirs()
     File(root, "win-x64/Interop.cs").writeText(windows)
     File(root, "win-x64/ForwardAbi.json")
-      .writeText("""{"schemaVersion":1,"abi":["kn_demo_bytes_count(in pointer) -> int","kn_demo_common() -> int"]}""")
+      .writeText(
+        """{"schemaVersion":1,"abi":["kn_demo_bytes_count(in pointer) -> int","kn_demo_common() -> int"]}""",
+      )
     val stage = project.tasks.create("stage", NugetStageInteropTask::class.java)
     stage.prebuiltRuntimesDir.set(root)
     stage.winrtSuperset.set(true)
@@ -256,8 +283,9 @@ class NugetStageInteropTaskTest {
     compile.compile()
     val out: File = compile.projectDir.get().asFile
     assertTrue(File(out, "bin/Debug/net10.0/interop-check.dll").isFile)
-    assertTrue(File(out, "net10.0-windows10.0.19041.0/bin/Debug/net10.0-windows10.0.19041.0/interop-check.dll").isFile)
-    assertTrue(File(out, "net10.0-windows10.0.26100.1/bin/Debug/net10.0-windows10.0.26100.1/interop-check.dll").isFile)
+    listOf("net10.0-windows10.0.19041.0", "net10.0-windows10.0.26100.1").forEach { framework ->
+      assertTrue(File(out, "$framework/bin/Debug/$framework/interop-check.dll").isFile)
+    }
   }
 
   @Test fun `a compile error only the gate branch sees fails the check`() {

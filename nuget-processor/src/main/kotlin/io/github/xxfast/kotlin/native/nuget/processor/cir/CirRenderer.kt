@@ -17,9 +17,9 @@ internal class CirRenderer {
     // ADR-246: every marked file carries at least this region, so a producer without markers is
     // told apart from one that marked nothing.
     region("", "helper:usings") {
-      for (using in (file.usings + "Kotlin.Native.Interop").distinct()) {
-        appendLine("using $using;")
-      }
+      (file.usings + "Kotlin.Native.Interop")
+        .distinct()
+        .forEach { using -> appendLine("using $using;") }
     }
 
     appendLine()

@@ -39,7 +39,10 @@ class Tier1RegionMarkersTest {
   )
 
   private fun withoutMarkers(source: String): String = source.split('\n')
-    .filterNot { line -> line.trim().startsWith("#region knnuget ") || line.trim() == "#endregion knnuget" }
+    .filterNot { line ->
+      val text: String = line.trim()
+      text.startsWith("#region knnuget ") || text == "#endregion knnuget"
+    }
     .joinToString("\n")
 
   @Test

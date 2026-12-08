@@ -63,4 +63,3 @@ internal fun regionKey(namespace: String, declaration: CirDeclaration): String {
     is CirValueClass -> "decl:$namespace.${declaration.name}"
   }
 }
-

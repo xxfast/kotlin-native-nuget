@@ -4,7 +4,8 @@ import org.gradle.api.provider.Property
 
 /**
  * Marks the `nuget { winrt {} }` DSL (ADR-246), the `kotlin-winrt` superset package. Opt in per
- * build script with `@file:OptIn(io.github.xxfast.kotlin.native.nuget.ExperimentalNugetWinRTApi::class)`.
+ * build script with
+ * `@file:OptIn(io.github.xxfast.kotlin.native.nuget.ExperimentalNugetWinRTApi::class)`.
  */
 @RequiresOptIn(
   level = RequiresOptIn.Level.ERROR,

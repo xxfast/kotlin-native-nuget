@@ -46,7 +46,9 @@ internal class ForwardProducerContract(
   val context: String get() = "RID '${producer.rid}' ${File(producer.directory, "Interop.cs")}"
 }
 
-internal fun readForwardContracts(producers: List<ForwardPackageProducer>): List<ForwardProducerContract> =
+internal fun readForwardContracts(
+  producers: List<ForwardPackageProducer>,
+): List<ForwardProducerContract> =
   producers.map { producer ->
     val manifest = File(producer.directory, "ForwardAbi.json")
     val source = File(producer.directory, "Interop.cs")
@@ -88,7 +90,8 @@ internal fun compareForwardContracts(contracts: List<Pair<ForwardProducerContrac
   contracts.drop(1).forEach { other ->
     val context =
       "[nuget] Forward package contract differs between RID '${baseline.first.producer.rid}' " +
-        "(${baseline.first.producer.directory}) and RID '${other.first.producer.rid}' (${other.first.producer.directory}). " +
+        "(${baseline.first.producer.directory}) and RID '${other.first.producer.rid}' " +
+        "(${other.first.producer.directory}). " +
         "Align exported declarations or package incompatible targets separately."
     require(baseline.first.abi == other.first.abi) {
       val expected = baseline.first.abi.associateBy { it.substringBefore('(') }

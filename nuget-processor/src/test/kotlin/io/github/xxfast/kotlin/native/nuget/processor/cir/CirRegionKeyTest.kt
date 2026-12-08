@@ -11,12 +11,15 @@ import kotlin.test.assertEquals
 class CirRegionKeyTest {
   @Test fun `an error helper keys the same with and without exported exceptions`() {
     val plain: String = regionKey("Kotlin.Native.Interop", CirErrorHelper("kn_demo"))
-    val exported: String = regionKey("Kotlin.Native.Interop", CirErrorHelper("kn_demo", envelopeEntry = "kn_demo_envelope"))
+    val exported: String = regionKey(
+      "Kotlin.Native.Interop",
+      CirErrorHelper("kn_demo", envelopeEntry = "kn_demo_envelope"),
+    )
     assertEquals("helper:Kotlin.Native.Interop.CirErrorHelper", plain)
     assertEquals(plain, exported)
   }
 
-  @Test fun `a declaration keys by its name`() {
+  @Test fun `a bytes helper keys by its model kind under the namespace`() {
     assertEquals("helper:Demo.CirBytesHelper", regionKey("Demo", CirBytesHelper("kn_demo")))
   }
 }

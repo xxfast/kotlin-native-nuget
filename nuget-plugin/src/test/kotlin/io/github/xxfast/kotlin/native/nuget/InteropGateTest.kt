@@ -142,7 +142,10 @@ class InteropGateTest {
   }
 
   @Test fun `regions absent from every other producer are gated with their symbols`() {
-    val shipped: String = stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", windows, windowsAbi))
+    val shipped: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", windows, windowsAbi),
+    )
     val stripped: String = withoutGate(shipped)
     assertFalse(stripped.contains("WindowsOnly"), stripped)
     assertFalse(stripped.contains("NugetBytesNative"), stripped)
@@ -151,13 +154,19 @@ class InteropGateTest {
   }
 
   @Test fun `adjacent windows-only regions merge into one gate`() {
-    val shipped: String = stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", windows, windowsAbi))
+    val shipped: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", windows, windowsAbi),
+    )
     assertEquals(1, Regex("#if $gate").findAll(shipped).count(), shipped)
     assertEquals(1, Regex("(?m)^\\s*#endif\\s*$").findAll(shipped).count() - 1, shipped)
   }
 
   @Test fun `the gate-stripped windows file compares equal to the other producers`() {
-    val shipped: String = stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", windows, windowsAbi))
+    val shipped: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", windows, windowsAbi),
+    )
     val expected: List<String> = csharpContractTokens(withoutMarkers(linux))
     assertEquals(expected, csharpContractTokens(withoutGate(shipped)))
   }
@@ -174,8 +183,14 @@ class InteropGateTest {
       |#endregion knnuget
       |
     """.trimMargin()
-    val shipped: String = stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", windowsNamespace, windowsAbi))
-    assertContains(shipped, "#if $gate\nnamespace Demo.Win\n{\n    public static class Only { }\n}\n#endif\n")
+    val shipped: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", windowsNamespace, windowsAbi),
+    )
+    assertContains(
+      shipped,
+      "#if $gate\nnamespace Demo.Win\n{\n    public static class Only { }\n}\n#endif\n",
+    )
   }
 
   @Test fun `crlf input keeps crlf terminators and indentation`() {
@@ -186,7 +201,8 @@ class InteropGateTest {
   }
 
   @Test fun `a marker on the last line without a terminator is rewritten`() {
-    val source = "#region knnuget winrt decl:Demo.Last\ninternal static class Last { }\n#endregion knnuget"
+    val source: String =
+      "#region knnuget winrt decl:Demo.Last\ninternal static class Last { }\n#endregion knnuget"
     val shipped: String = stage(producer("win-x64", source, emptyList()))
     assertEquals("#if $gate\ninternal static class Last { }\n#endif", shipped)
   }
@@ -217,14 +233,20 @@ class InteropGateTest {
 
   @Test fun `a markerless producer in a superset module is refused with the rebuild message`() {
     val error = assertFailsWith<IllegalArgumentException> {
-      stage(producer("linux-x64", withoutMarkers(linux), linuxAbi), producer("win-x64", windows, windowsAbi))
+      stage(
+        producer("linux-x64", withoutMarkers(linux), linuxAbi),
+        producer("win-x64", windows, windowsAbi),
+      )
     }
     assertContains(error.message.orEmpty(), "linux-x64")
     assertContains(error.message.orEmpty(), "Rebuild the original producer")
   }
 
   @Test fun `a windows-only token outside any marked region fails loudly`() {
-    val missed: String = windows.replace("namespace Demo\n{\n", "namespace Demo\n{\n    public static class Missed { }\n")
+    val missed: String = windows.replace(
+      "namespace Demo\n{\n",
+      "namespace Demo\n{\n    public static class Missed { }\n",
+    )
     val error = assertFailsWith<IllegalArgumentException> {
       stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", missed, windowsAbi))
     }
@@ -233,7 +255,10 @@ class InteropGateTest {
 
   @Test fun `a windows-only symbol outside a gated region fails the ABI comparison`() {
     val error = assertFailsWith<IllegalArgumentException> {
-      stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", windows, windowsAbi + "kn_demo_stray() -> int"))
+      stage(
+        producer("linux-x64", linux, linuxAbi),
+        producer("win-x64", windows, windowsAbi + "kn_demo_stray() -> int"),
+      )
     }
     assertContains(error.message.orEmpty(), "kn_demo_stray")
   }
@@ -241,13 +266,21 @@ class InteropGateTest {
   // ADR-043 lets a type's `_dispose` export go unimported (a data class crossed as a value), so
   // a gated region owns it through the prefix of the entry points it does import.
   @Test fun `an unimported dispose export of a gated declaration is owned by the gate`() {
-    val typed: String = windows.replace("\"kn_demo_windows_only\"", "\"kn_demo_windowsonly_create\"")
+    val typed: String =
+      windows.replace("\"kn_demo_windows_only\"", "\"kn_demo_windowsonly_create\"")
     val abi: List<String> = linuxAbi + "kn_demo_windowsonly_create() -> int"
     val disposed: List<String> = abi + "kn_demo_windowsonly_dispose(in pointer) -> void"
-    assertContains(stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", typed, disposed)), "#if $gate")
+    val staged: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", typed, disposed),
+    )
+    assertContains(staged, "#if $gate")
 
     val stray = assertFailsWith<IllegalArgumentException> {
-      stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", typed, abi + "kn_demo_other_dispose(in pointer) -> void"))
+      stage(
+        producer("linux-x64", linux, linuxAbi),
+        producer("win-x64", typed, abi + "kn_demo_other_dispose(in pointer) -> void"),
+      )
     }
     assertContains(stray.message.orEmpty(), "kn_demo_other_dispose")
 
@@ -263,18 +296,27 @@ class InteropGateTest {
   }
 
   @Test fun `nothing gated ships the first producer without its markers`() {
-    val shipped: String = stage(producer("linux-x64", linux, linuxAbi), producer("win-x64", linux, linuxAbi))
+    val shipped: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", linux, linuxAbi),
+    )
     assertEquals(withoutMarkers(linux), shipped)
   }
 
   @Test fun `a superset module without a known windows sdk build is a configuration error`() {
-    val error = assertFailsWith<IllegalStateException> { stage(producer("win-x64", windows, windowsAbi), build = null) }
+    val error: IllegalStateException = assertFailsWith<IllegalStateException> {
+      stage(producer("win-x64", windows, windowsAbi), build = null)
+    }
     assertContains(error.message.orEmpty(), "winrt-projections-windows-sdk")
     assertContains(error.message.orEmpty(), "minWindowsSdkBuild")
   }
 
   @Test fun `a non-superset module ships the first producer unchanged and still fails on a windows-only member`() {
-    val plain = stageForwardInterop(listOf(producer("win-x64", linux, linuxAbi)), superset = false, gateBuild = null)
+    val plain: StagedInterop = stageForwardInterop(
+      listOf(producer("win-x64", linux, linuxAbi)),
+      superset = false,
+      gateBuild = null,
+    )
     assertEquals(linux, plain.text)
     assertFalse(plain.gated)
     val error = assertFailsWith<IllegalArgumentException> {
@@ -287,9 +329,14 @@ class InteropGateTest {
   }
 
   @Test fun `a plain region inside a marked one is kept and pairs on the same stack`() {
-    val source = "#region knnuget winrt decl:Demo.P\n#region Plain\nclass P { }\n#endregion\n#endregion knnuget\n"
-    assertEquals("#if $gate\n#region Plain\nclass P { }\n#endregion\n#endif\n", stage(producer("win-x64", source, emptyList())))
-    val crossed = "#region knnuget winrt decl:Demo.P\n#region Plain\nclass P { }\n#endregion knnuget\n#endregion\n"
+    val source: String =
+      "#region knnuget winrt decl:Demo.P\n#region Plain\nclass P { }\n#endregion\n#endregion knnuget\n"
+    assertEquals(
+      "#if $gate\n#region Plain\nclass P { }\n#endregion\n#endif\n",
+      stage(producer("win-x64", source, emptyList())),
+    )
+    val crossed: String =
+      "#region knnuget winrt decl:Demo.P\n#region Plain\nclass P { }\n#endregion knnuget\n#endregion\n"
     assertFailsWith<IllegalArgumentException> { stage(producer("win-x64", crossed, emptyList())) }
   }
 

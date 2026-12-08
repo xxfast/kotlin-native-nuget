@@ -34,7 +34,8 @@ internal const val NUGET_ORG_FEED = "https://api.nuget.org/v3/index.json"
  */
 internal const val HERMETIC_GLOBAL_JSON = "{}"
 
-private val WINDOWS_PACKAGE_FRAMEWORK: Regex = Regex("net(\\d+)\\.0-windows10\\.0\\.(\\d+)\\.([01])")
+private val WINDOWS_PACKAGE_FRAMEWORK: Regex =
+  Regex("net(\\d+)\\.0-windows10\\.0\\.(\\d+)\\.([01])")
 
 /** The package floor through the framework ceiling of the selected SDK, never future SDKs. */
 internal fun compileTargetFrameworks(floor: String, sdk: String): List<String> {
@@ -82,7 +83,13 @@ internal fun generateCheckCsproj(
   targetFrameworks: List<String> = listOf(targetFramework),
 ): String {
   val restoreSourcesLine: String = restoreLines(dependencySources, packagesPath)
-  return checkCsproj(csFiles, dependencyVersions, restoreSourcesLine, targetFrameworks, windows = null)
+  return checkCsproj(
+    csFiles,
+    dependencyVersions,
+    restoreSourcesLine,
+    targetFrameworks,
+    windows = null,
+  )
 }
 
 // ADR-245 decision 13 / ADR-246 decision 7: the CsWinRT 3.0 pins, verified in the superset spike
@@ -121,7 +128,8 @@ private fun checkCsproj(
       "\n    <WindowsSdkPackageVersion>$CSWINRT3_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
   }
   val pins: Map<String, String> =
-    if (windows == true) mapOf("Microsoft.Windows.CsWinRT" to CSWINRT3_PACKAGE_VERSION) else emptyMap()
+    if (windows == true) mapOf("Microsoft.Windows.CsWinRT" to CSWINRT3_PACKAGE_VERSION)
+    else emptyMap()
 
   val compileItems: String = csFiles.joinToString("\n") { file ->
     """    <Compile Include="${file.absolutePath}" />"""
@@ -341,7 +349,11 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
       )
     }
 
-    val branches: List<String> = gateBranchesFile.orNull?.asFile?.readLines()?.filter(String::isNotBlank).orEmpty()
+    val branches: List<String> = gateBranchesFile.orNull
+      ?.asFile
+      ?.readLines()
+      ?.filter(String::isNotBlank)
+      .orEmpty()
     branches.forEach { framework -> compileGateBranch(dotnet, csFiles, framework) }
   }
 
@@ -368,10 +380,12 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
       "-p:ImportDirectoryBuildTargets=false",
       "-p:ImportDirectoryPackagesProps=false",
     )
-    val restore: Pair<Int, String> = run(dotnet, dir, listOf("restore", csproj.absolutePath) + isolation)
+    val restore: Pair<Int, String> =
+      run(dotnet, dir, listOf("restore", csproj.absolutePath) + isolation)
     if (restore.first != 0) {
-      val reason = "The $framework gate branch could not restore its packages (dotnet restore exit " +
-        "code ${restore.first}), so the gated C# was not compiled for it. Output:\n${restore.second}"
+      val reason = "The $framework gate branch could not restore its packages " +
+        "(dotnet restore exit code ${restore.first}), so the gated C# was not compiled for it. " +
+        "Output:\n${restore.second}"
       if (framework.endsWith(".1")) {
         skipOrFail(reason)
         return
@@ -379,7 +393,11 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
       throw GradleException("[nuget] $reason")
     }
     val build: Pair<Int, String> =
-      run(dotnet, dir, listOf("build", csproj.absolutePath, "--no-restore", "--nologo", "-v", "quiet") + isolation)
+      run(
+        dotnet,
+        dir,
+        listOf("build", csproj.absolutePath, "--no-restore", "--nologo", "-v", "quiet") + isolation,
+      )
     if (build.first != 0) {
       throw GradleException(
         "[nuget] The generated C# compile check failed for the $framework gate branch " +
@@ -398,7 +416,8 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
       spec.errorOutput = stderr
       spec.isIgnoreExitValue = true
     }
-    return result.exitValue to (stdout.toString().trimEnd() + "\n" + stderr.toString().trimEnd()).trim()
+    val output: String = (stdout.toString().trimEnd() + "\n" + stderr.toString().trimEnd()).trim()
+    return result.exitValue to output
   }
 
   // Off: today's warning, byte for byte. On: the same reason, fatal.

@@ -273,7 +273,9 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   appendLine("            return inner;")
   appendLine("        }")
   appendLine()
-  if (helper.envelopeEntry != null) region("        ", "helper:NugetErrorNative.exported") { renderExportedExceptionMapping(helper) }
+  if (helper.envelopeEntry != null) region("        ", "helper:NugetErrorNative.exported") {
+    renderExportedExceptionMapping(helper)
+  }
   appendLine(
     "        internal static T Check<T>(T result, IntPtr error, " +
         "[System.Runtime.CompilerServices.CallerMemberName] string caller = \"\")"

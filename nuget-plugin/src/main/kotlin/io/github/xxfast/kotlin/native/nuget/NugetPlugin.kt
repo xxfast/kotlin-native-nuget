@@ -91,7 +91,10 @@ private fun mingwModules(project: Project): Map<String, String> {
     configuration.incoming.resolutionResult.allDependencies.mapNotNull { dependency ->
       val requested = dependency.requested as? ModuleComponentSelector ?: return@mapNotNull null
       if (requested.group != KOTLIN_WINRT_GROUP) return@mapNotNull null
-      val resolved: String? = (dependency as? ResolvedDependencyResult)?.selected?.moduleVersion?.version
+      val resolved: String? = (dependency as? ResolvedDependencyResult)
+        ?.selected
+        ?.moduleVersion
+        ?.version
       requested.module to (resolved ?: requested.version)
     }
   }.toMap()
@@ -107,15 +110,20 @@ private fun winrtSuperset(project: Project): Provider<Boolean> = project.provide
  * `10.0.<B>.0`, else absent (the stage task's configuration error).
  */
 @OptIn(ExperimentalNugetWinRTApi::class)
-private fun gateBuild(project: Project, extension: NugetExtension): Provider<Int> = project.provider {
+private fun gateBuild(
+  project: Project,
+  extension: NugetExtension,
+): Provider<Int> = project.provider {
   val projection: Int? = mingwModules(project).filterKeys { it in WINDOWS_SDK_PROJECTION }.values
-    .firstNotNullOfOrNull { version -> WINDOWS_SDK_VERSION.matchEntire(version)?.groupValues?.get(1)?.toIntOrNull() }
+    .firstNotNullOfOrNull { version ->
+      WINDOWS_SDK_VERSION.matchEntire(version)?.groupValues?.get(1)?.toIntOrNull()
+    }
   val configured: Int? = extension.winrtConfig.minWindowsSdkBuild.orNull
   if (configured != null && projection != null && configured < projection) {
     project.logger.warn(
-      "w: [nuget] nuget { winrt { minWindowsSdkBuild = $configured } } is lower than the resolved " +
-        "Windows SDK projection 10.0.$projection.0: a consumer on Windows SDK build $configured " +
-        "compiles members built against $projection.",
+      "w: [nuget] nuget { winrt { minWindowsSdkBuild = $configured } } is lower than the " +
+        "resolved Windows SDK projection 10.0.$projection.0: a consumer on Windows SDK build " +
+        "$configured compiles members built against $projection.",
     )
   }
   configured ?: projection
@@ -730,7 +738,9 @@ private fun registerPublish(
       task.diagnosticsFiles.from(
         superset.map { enabled ->
           val windows: String? = contractDirs.get()["win-x64"]
-          if (!enabled || windows == null || project.file(windows) == kspOutputDir.get().asFile) emptyList()
+          if (!enabled || windows == null ||
+            project.file(windows) == kspOutputDir.get().asFile
+          ) emptyList()
           else listOf(project.file(windows))
         },
       )

@@ -67,14 +67,18 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   if (helper.includesList) region("                ", "helper:NugetMarshal.ReadAny.list") {
     appendLine("                case 14: return ReadList<object?>(handle, ReadAny).AsReadOnly();")
   }
-  if (helper.includesSet) region("                ", "helper:NugetMarshal.ReadAny.set") { appendLine("                case 15: return ReadSet<object?>(handle, ReadAny);") }
+  if (helper.includesSet) region("                ", "helper:NugetMarshal.ReadAny.set") {
+    appendLine("                case 15: return ReadSet<object?>(handle, ReadAny);")
+  }
   if (helper.includesMap) region("                ", "helper:NugetMarshal.ReadAny.map") {
     appendLine("                case 16: return ReadMap<object, object?>(handle, static key => ReadAny(key)!, ReadAny);")
   }
   appendLine("                case 17:")
   appendLine("                    if (TryResolveCSharpObject(handle, out object original)) return original;")
   appendLine("                    break;")
-  if (helper.includesBytes) region("                ", "helper:NugetMarshal.ReadAny.bytes") { appendLine("                case 18: return ReadBytes(handle);") }
+  if (helper.includesBytes) region("                ", "helper:NugetMarshal.ReadAny.bytes") {
+    appendLine("                case 18: return ReadBytes(handle);")
+  }
   appendLine("            }")
   appendLine("            string? name = KotlinTypeName(handle);")
   appendLine("            if (name != null && KotlinTypes.TryGetValue(name, out Func<NugetKotlinHandle, object>? factory))")
@@ -120,7 +124,9 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   appendLine("            if (value is INugetGenericValue generic) return generic.NugetBox();")
   // A value class or an enum, keyed on its runtime type (ADR-171, ADR-094).
   appendLine("            if (Boxers.TryGetValue(value.GetType(), out Func<object, IntPtr>? box)) return box(value);")
-  if (helper.includesBytes) region("            ", "helper:NugetMarshal.WrapAnyReference.bytes") { appendLine("            if (value is byte[] bytes) return CreateBytes(bytes);") }
+  if (helper.includesBytes) region("            ", "helper:NugetMarshal.WrapAnyReference.bytes") {
+    appendLine("            if (value is byte[] bytes) return CreateBytes(bytes);")
+  }
   if (helper.includesMap) region("            ", "helper:NugetMarshal.WrapAnyReference.map") {
     appendLine("            if (value is System.Collections.IDictionary map) return CreateMap(AnyEntries(map));")
   }

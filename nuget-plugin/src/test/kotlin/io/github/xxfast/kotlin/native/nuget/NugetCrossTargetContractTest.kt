@@ -35,7 +35,9 @@ class NugetCrossTargetContractTest {
     assertTrue(error.message.orEmpty().contains("win-x64"))
   }
   @Test fun `managed only enum drift fails before packing`() {
-    val error = assertFailsWith<IllegalArgumentException> { pack(source = "public enum Mode { A = 1 }").packStaged() }
+    val error: IllegalArgumentException = assertFailsWith<IllegalArgumentException> {
+      pack(source = "public enum Mode { A = 1 }").packStaged()
+    }
     assertTrue(error.message.orEmpty().contains("Mode"))
   }
   @Test fun `missing producer manifest fails with migration guidance`() {

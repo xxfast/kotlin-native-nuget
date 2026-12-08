@@ -65,7 +65,9 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
       lines += line
       val winrt: Boolean = words.getOrNull(2) == WINRT_TAG
       val keys: List<String> = words.drop(if (winrt) 3 else 2)
-      require(keys.isNotEmpty()) { "[nuget] '$text' at offset ${directive.start} in $context has no key." }
+      require(keys.isNotEmpty()) {
+        "[nuget] '$text' at offset ${directive.start} in $context has no key."
+      }
       stack.addLast(OpenRegion(keys, winrt, line))
       return@forEach
     }
@@ -110,7 +112,11 @@ private fun markerLine(source: String, directive: CsharpDirective, context: Stri
  * non-null) when none of its keys or its children's keys appear in any other producer. The walk
  * stops at a gated region, so the gate covers the maximal all-Windows-only region.
  */
-internal fun gatedGroups(source: String, markers: InteropMarkers, elsewhere: Set<String>?): List<List<InteropRegion>> {
+internal fun gatedGroups(
+  source: String,
+  markers: InteropMarkers,
+  elsewhere: Set<String>?,
+): List<List<InteropRegion>> {
   fun gated(region: InteropRegion): Boolean =
     region.winrt || (elsewhere != null && region.allKeys.none { it in elsewhere })
 
@@ -124,7 +130,8 @@ internal fun gatedGroups(source: String, markers: InteropMarkers, elsewhere: Set
         return@forEach
       }
       val last: InteropRegion? = previous
-      val adjacent: Boolean = last != null && source.substring(last.close.end, region.open.start).isBlank()
+      val adjacent: Boolean =
+        last != null && source.substring(last.close.end, region.open.start).isBlank()
       if (adjacent) groups.last() += region else groups += mutableListOf(region)
       previous = region
     }
@@ -138,8 +145,15 @@ internal fun gatedGroups(source: String, markers: InteropMarkers, elsewhere: Set
  * `#endif`, each with the indentation and terminator it replaced; every other marker line goes.
  * [gate] null removes each group's text too, the form the token comparison reads.
  */
-internal fun rewriteMarkers(source: String, markers: InteropMarkers, groups: List<List<InteropRegion>>, gate: String?): String {
-  val replacements: MutableMap<Int, Pair<Int, String>> = markers.lines.associate { it.start to (it.end to "") }.toMutableMap()
+internal fun rewriteMarkers(
+  source: String,
+  markers: InteropMarkers,
+  groups: List<List<InteropRegion>>,
+  gate: String?,
+): String {
+  val replacements: MutableMap<Int, Pair<Int, String>> = markers.lines
+    .associate { it.start to (it.end to "") }
+    .toMutableMap()
   groups.forEach { group ->
     val open: MarkerLine = group.first().open
     val close: MarkerLine = group.last().close
@@ -167,7 +181,9 @@ internal fun withoutMarkers(source: String, context: String = "Interop.cs"): Str
 // ADR-246 decision 3: the ABI symbols a gated region owns are the entry points it imports.
 private fun ownedSymbols(source: String, groups: List<List<InteropRegion>>): Set<String> =
   groups.flatMap { group ->
-    val tokens: List<String> = csharpContractTokens(source.substring(group.first().open.start, group.last().close.end))
+    val tokens: List<String> = csharpContractTokens(
+      source.substring(group.first().open.start, group.last().close.end),
+    )
     tokens.indices.filter { tokens[it] == "EntryPoint" && tokens.getOrNull(it + 1) == "=" }
       .mapNotNull { tokens.getOrNull(it + 2)?.removeSurrounding("\"") }
   }.toSet()
@@ -177,7 +193,8 @@ private fun ownedSymbols(source: String, groups: List<List<InteropRegion>>): Set
 // it as well. Any other unimported shape stays unowned and fails the ABI comparison loudly.
 private fun owns(owned: Set<String>, shared: Set<String>, symbol: String): Boolean =
   symbol in owned ||
-    symbol.endsWith("_dispose") && symbol !in shared && owned.any { it.startsWith(symbol.removeSuffix("dispose")) }
+    symbol.endsWith("_dispose") && symbol !in shared &&
+      owned.any { it.startsWith(symbol.removeSuffix("dispose")) }
 
 /** What `nugetStageInterop` ships as `Interop.cs`, and whether any region of it is gated. */
 internal class StagedInterop(val source: File, val text: String, val gated: Boolean)
@@ -188,7 +205,11 @@ internal class StagedInterop(val source: File, val text: String, val gated: Bool
  * producer must carry markers, the Windows producer is compared with its gated regions and their
  * symbols removed, and the shipped file is the Windows one rewritten when anything is gated.
  */
-internal fun stageForwardInterop(producers: List<ForwardPackageProducer>, superset: Boolean, gateBuild: Int?): StagedInterop {
+internal fun stageForwardInterop(
+  producers: List<ForwardPackageProducer>,
+  superset: Boolean,
+  gateBuild: Int?,
+): StagedInterop {
   val contracts: List<ForwardProducerContract> = readForwardContracts(producers)
   require(contracts.isNotEmpty()) { "[nuget] No forward producer to stage Interop.cs from." }
   if (!superset) {
@@ -203,33 +224,45 @@ internal fun stageForwardInterop(producers: List<ForwardPackageProducer>, supers
   val markers: Map<ForwardProducerContract, InteropMarkers> = contracts.associateWith { contract ->
     val parsed: InteropMarkers = interopMarkers(contract.source, contract.context)
     require(parsed.lines.isNotEmpty()) {
-      "[nuget] RID '${contract.producer.rid}' has no '$MARKER_OPEN' markers in ${contract.context}, " +
-        "but this module resolves kotlin-winrt and every producer must carry them (ADR-246). " +
+      "[nuget] RID '${contract.producer.rid}' has no '$MARKER_OPEN' markers in " +
+        "${contract.context}, but this module resolves kotlin-winrt and every producer must carry them (ADR-246). " +
         "Rebuild the original producer with the updated plugin and transfer the complete " +
         "build/$RUNTIMES_OUTPUT_DIR tree written by the producing host's ${NugetTaskNames.PACK}."
     }
     parsed
   }
-  val windows: ForwardProducerContract? = contracts.firstOrNull { it.producer.rid.startsWith("win-") }
+  val windows: ForwardProducerContract? =
+    contracts.firstOrNull { it.producer.rid.startsWith("win-") }
   val others: List<ForwardProducerContract> = contracts.filter { it !== windows }
   val elsewhere: Set<String>? =
-    if (others.isEmpty()) null else others.flatMap { markers.getValue(it).regions.flatMap { r -> r.allKeys } }.toSet()
+    if (others.isEmpty()) null
+    else others.flatMap { markers.getValue(it).regions.flatMap { region -> region.allKeys } }.toSet()
   val groups: List<List<InteropRegion>> =
-    if (windows == null) emptyList() else gatedGroups(windows.source, markers.getValue(windows), elsewhere)
+    if (windows == null) emptyList()
+    else gatedGroups(windows.source, markers.getValue(windows), elsewhere)
 
   val compared: List<Pair<ForwardProducerContract, List<String>>> = others.map { contract ->
-    contract to csharpContractTokens(rewriteMarkers(contract.source, markers.getValue(contract), emptyList(), null), contract.context)
+    val unmarked: String =
+      rewriteMarkers(contract.source, markers.getValue(contract), emptyList(), null)
+    contract to csharpContractTokens(unmarked, contract.context)
   } + listOfNotNull(windows).map { contract ->
     val owned: Set<String> = ownedSymbols(contract.source, groups)
-    val shared: Set<String> = others.flatMap { other -> other.abi.map { it.substringBefore('(') } }.toSet()
+    val shared: Set<String> = others
+      .flatMap { other -> other.abi.map { it.substringBefore('(') } }
+      .toSet()
     val stripped: String = rewriteMarkers(contract.source, markers.getValue(contract), groups, null)
-    val remaining = ForwardProducerContract(contract.producer, contract.abi.filterNot { owns(owned, shared, it.substringBefore('(')) }, contract.source)
+    val remaining = ForwardProducerContract(
+      contract.producer,
+      contract.abi.filterNot { owns(owned, shared, it.substringBefore('(')) },
+      contract.source,
+    )
     remaining to csharpContractTokens(stripped, contract.context)
   }
   compareForwardContracts(compared)
 
   if (windows != null && groups.isNotEmpty()) {
-    val text: String = rewriteMarkers(windows.source, markers.getValue(windows), groups, winrtGateSymbol(gateBuild))
+    val gate: String? = winrtGateSymbol(gateBuild)
+    val text: String = rewriteMarkers(windows.source, markers.getValue(windows), groups, gate)
     return StagedInterop(File(windows.producer.directory, "Interop.cs"), text, gated = true)
   }
   val first: ForwardProducerContract = contracts.first()

@@ -14,7 +14,8 @@ internal fun writeProducerContract(dir: File, source: String = "public enum Mode
  * as the plugin's task graph does.
  */
 internal fun PackNugetTask.packStaged() {
-  val stage: NugetStageInteropTask = project.tasks.findByName("stageForPack") as NugetStageInteropTask?
+  val stage: NugetStageInteropTask =
+    project.tasks.findByName("stageForPack") as NugetStageInteropTask?
     ?: project.tasks.create("stageForPack", NugetStageInteropTask::class.java)
   stage.localContractDirs.set(localContractDirs)
   stage.prebuiltRuntimesDir.set(prebuiltRuntimesDir)
