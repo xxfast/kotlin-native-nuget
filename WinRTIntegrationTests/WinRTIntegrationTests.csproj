@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ADR-245 / ADR-246 (issue #623): the TestWinRTLibrary fixture's own version, written by
+       :test-winrt-library:writeWinRTFixtureVersions. Never build/FixtureVersions.props, which
+       belongs to the TestLibrary fixtures. -->
+  <Import Project="$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props')" />
+
+  <PropertyGroup>
+    <AssemblyName>WinRTIntegrationTests</AssemblyName>
+    <!-- The lowest consumer TFM that compiles the WinRT superset: ADR-246 gates every WinRT
+         member behind WINDOWS10_0_19041_0_OR_GREATER, from the projection's 10.0.19041.0. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- The host RID, never a literal (AGENTS.md): the runtimes/{rid}/native asset is copied next
+         to the test host only when a RuntimeIdentifier is set. -->
+    <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <!-- ADR-245 decision 12: every generated member whose signature names a WinRT type is
+         [Experimental("KNNUGETWINRT001")]. A consumer opts in like this; ExperimentalTests
+         asserts the attribute is there. AllowUnsafeBlocks is deliberately not set: the package
+         brings it. -->
+    <NoWarn>$(NoWarn);KNNUGETWINRT001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="TestWinRTLibrary" Version="$(TestWinRTLibraryVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Kotlin.Native.Interop" />
+  </ItemGroup>
+
+</Project>

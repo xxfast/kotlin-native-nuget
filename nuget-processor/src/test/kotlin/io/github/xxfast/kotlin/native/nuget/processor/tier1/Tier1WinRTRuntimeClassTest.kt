@@ -1,0 +1,769 @@
+package io.github.xxfast.kotlin.native.nuget.processor.tier1
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * ADR-245 slice 4, driven through the real processor: a `kotlin-winrt` runtime class (a class
+ * carrying `io.github.composefluent.winrt.runtime.WindowsRuntimeType` with an `rc(` signature) and
+ * a CsWinRT-mapped runtime class (`Windows.Foundation.Uri`, which C# spells `System.Uri`) cross on
+ * the `BoundInterface` route with the COM wire, at parameter, return, property, receiver and
+ * lambda positions, nullable included, behind `[Experimental("KNNUGETWINRT001")]`.
+ *
+ * The `kotlin-winrt` types are compiled into a separate jar ([Tier1DependencyLibrary]) so KSP
+ * sees them as `Origin.KOTLIN_LIB`, as it sees the real projection klib (the KSP probe in the
+ * research memo, round 2). Their accessors copy the real 0.1.0 signatures
+ * (`io.github.compose-fluent:winrt-runtime-mingwx64:0.1.0` sources): `IWinRTObject.nativeObject`,
+ * `ComObjectReference.getRefPointer(): RawComPtr`,
+ * `acquireBorrowedInspectableReference(RawAddress)`,
+ * `WinRTPlatformApi.releaseRaw(RawAddress)` and `<Type>.Metadata.wrap(IInspectableReference)`.
+ * The generated Kotlin is not compiled for the positive cells (the Tier 1 cinterop stub has no
+ * pointer-to-`Long` conversion); `scripts/verify-winrt.sh` compiles and runs it for real.
+ *
+ * **The name table option, `nuget.winrtNames`** (ADR-245 decision 1). The Gradle plugin reads the
+ * klib metadata of every `kotlin-winrt` projection on the `mingwX64` compile classpath and passes
+ * the absolute path of the table it writes. Its format, which this file and
+ * `NugetWinRTNameTableTest` (nuget-plugin) both pin:
+ *
+ * - UTF-8 text, LF line ends. The first line is the header `# knnuget-winrt-names 1` (schema 1).
+ * - Then one entry per line, three fields separated by one TAB:
+ *   `<Kotlin FQN>\t<KIND>\t<WinRT name>`, sorted by Kotlin FQN.
+ * - `<Kotlin FQN>` is the dotted Kotlin name (`windows.media.core.MediaSource`).
+ * - `<KIND>` comes from the class's `@WindowsRuntimeType(guidSignature)` prefix, which the klib
+ *   metadata carries as a class annotation: `rc(` is `RUNTIME_CLASS`, `enum(` is `ENUM`,
+ *   `struct(` is `STRUCT`, `delegate(` is `DELEGATE`, `{` is `INTERFACE` (generic or not).
+ * - `<WinRT name>` is the compile-time value of the type's `Metadata.TYPE_NAME`
+ *   (`Windows.Media.Core.MediaSource`, `Windows.Foundation.Collections.IObservableVector` with no
+ *   arity suffix).
+ * - One entry per class that has both the annotation and a `TYPE_NAME`. Read over the real
+ *   `windows-sdk_winRTProjection.klib` (10.0.19041.0) that is 9,336 entries: 5,074 interfaces,
+ *   2,927 runtime classes, 1,278 enums and 57 delegates. No struct has a `Metadata.TYPE_NAME` (121
+ *   of 121; a struct's companion is a `NativeStructAdapter` with only `layout`), so no `STRUCT`
+ *   entry is written today, and a struct is named from its `struct(` signature alone. ADR-245
+ *   decision 1 says every type has one; for structs it does not.
+ * - Lines starting with `#` and blank lines are ignored.
+ *
+ * The plugin writes it from `nugetExtractWinRTNames` to `build/nuget-winrt/names.tsv`. Without
+ * the option (every module that does not resolve `kotlin-winrt`) the processor treats no type as
+ * a WinRT type and its output is byte-identical to before this slice (the last cell).
+ *
+ * Mapped classes have no Kotlin-visible marker of their own: the processor knows
+ * `Windows.Foundation.Uri` is `System.Uri` from the spelling table in `KotlinWinRTContract`
+ * (ADR-245 decision 6), not from the name table.
+ */
+class Tier1WinRTRuntimeClassTest {
+
+  /**
+   * The target DX: `class Clip(val source: MediaSource)`, no annotation, and every slice 4
+   * position. C# spells the CsWinRT projected type with `global::`, never a wrapper or an
+   * `IntPtr`.
+   */
+  @Test
+  fun `a runtime class crosses as its CsWinRT projected type at every slice 4 position`() {
+    val cs: String = code(clip.generatedCSharp)
+    val media = "global::Windows.Media.Core.MediaSource"
+    val stream = "global::Windows.Storage.Streams.InMemoryRandomAccessStream"
+    listOf(
+      "public Clip($media source)",
+      "public $media Source",
+      "public $stream Cover",
+      "public $media? Understudy",
+      "public $media Preview()",
+      "public $media? BackupOrNull()",
+      "public bool Adopt($media next)",
+      "public $media Echo($media next)",
+      "public string Rename($media next, string title)",
+      "public bool Pair($media a, $media b)",
+      "public void Inspect(Action<$media> look)",
+      "public bool Fetch(Func<$media> make)",
+      "public Func<$media> Supplier()",
+      "public Func<$media, bool> Checker()",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    assertTrue(
+      Regex("""public static string Label\(this $media \w+\)""".escapeGlobal()).containsMatchIn(cs),
+      "expected the runtime-class receiver extension `Label`:\n$cs",
+    )
+    assertTrue(
+      clip.kspWarnings.none { warning -> "Clip." in warning || "label" in warning },
+      "expected every Clip member and the extension to bind; kspWarnings=${clip.kspWarnings}",
+    )
+  }
+
+  /** ADR-245 decision 6: `Windows.Foundation.Uri` is `System.Uri` in C#, in and out. */
+  @Test
+  fun `a mapped runtime class crosses as System Uri`() {
+    val cs: String = code(clip.generatedCSharp)
+    listOf(
+      "public global::System.Uri Origin",
+      "public global::System.Uri? Poster",
+      "public string Retarget(global::System.Uri uri)",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    assertTrue(
+      "Windows.Foundation.Uri" !in cs,
+      "the mapped class must never be spelled by its WinRT name:\n$cs",
+    )
+  }
+
+  /**
+   * ADR-245 decision 4: Kotlin to C# hands over one owned reference and C# adopts it, typed for a
+   * runtime class and through the object path for a mapped class. C# to Kotlin gives one owned
+   * reference, `Give` at a non-null position (so `null!` is an `ArgumentNullException` before
+   * anything crosses) and `GiveNullable` at a nullable one.
+   */
+  @Test
+  fun `each position adopts or gives through NugetWinRT`() {
+    val cs: String = code(clip.generatedCSharp)
+    val media = "global::Windows.Media.Core.MediaSource"
+    listOf(
+      "Source" to "NugetWinRT.Adopt<$media>(",
+      "Preview()" to "NugetWinRT.Adopt<$media>(",
+      "Understudy" to "NugetWinRT.AdoptNullable<$media>(",
+      "BackupOrNull()" to "NugetWinRT.AdoptNullable<$media>(",
+      "Origin" to "NugetWinRT.AdoptObject<global::System.Uri>(",
+      "Poster" to "NugetWinRT.AdoptObjectNullable<global::System.Uri>(",
+      "Adopt(" to "NugetWinRT.Give(next)",
+      "Retarget(" to "NugetWinRT.Give(uri)",
+    ).forEach { (member, call) ->
+      val body: String = member(cs, member)
+      assertTrue(call in body, "expected `$call` in $member:\n$body")
+    }
+    val understudy: String = member(cs, "Understudy")
+    assertTrue(
+      "NugetWinRT.GiveNullable(value)" in understudy,
+      "expected the nullable setter to give through GiveNullable:\n$understudy",
+    )
+    val constructor: String = member(cs, "Clip($media source)")
+    assertTrue(
+      "NugetWinRT.Give(source)" in constructor,
+      "expected the constructor to give `source`:\n$constructor",
+    )
+  }
+
+  /**
+   * ADR-245 decision 4, the C# helper, emitted once per file that has a COM position: both
+   * CsWinRT branches (`#if CSWINRT3_0` for 3.0, `#else` for 2.x) for the give and the adopt, the
+   * `ThrowIfNull` that makes `null!` an `ArgumentNullException`, and the adopt's release of the
+   * owned pointer in a `finally`.
+   */
+  @Test
+  fun `the NugetWinRT helper carries both CsWinRT branches`() {
+    val cs: String = clip.generatedCSharp
+    val start: Int = cs.indexOf("internal static unsafe class NugetWinRT")
+    assertTrue(start >= 0, "expected `internal static unsafe class NugetWinRT`:\n$cs")
+    val end: Int = cs.indexOf("\n    }\n", start)
+    val helper: String = cs.substring(start, if (end > 0) end else cs.length)
+    listOf(
+      "internal static T Adopt<T>(IntPtr abi)",
+      "internal static T? AdoptNullable<T>(IntPtr abi)",
+      "internal static T AdoptObject<T>(IntPtr abi)",
+      "internal static T? AdoptObjectNullable<T>(IntPtr abi)",
+      "internal static IntPtr Give(object value)",
+      "internal static IntPtr GiveNullable(object? value)",
+      "ArgumentNullException.ThrowIfNull(value)",
+    ).forEach { expected -> assertTrue(expected in helper, "expected `$expected`:\n$helper") }
+
+    val branches: List<Pair<String, String>> =
+      Regex("""#if CSWINRT3_0\n(.*?)\n\s*#else\n(.*?)\n\s*#endif""", RegexOption.DOT_MATCHES_ALL)
+        .findAll(helper)
+        .map { match -> match.groupValues[1] to match.groupValues[2] }
+        .toList()
+    assertTrue(branches.size >= 2, "expected a 3.0/2.x pair for Give and for the adopt:\n$helper")
+    assertTrue(
+      branches.any { (v3, v2) ->
+        "WindowsRuntimeMarshal.ConvertToUnmanaged(" in v3 &&
+          "global::WinRT.MarshalInspectable<object>.FromManaged(" in v2
+      },
+      "expected Give's 3.0 and 2.x branches:\n$helper",
+    )
+    assertTrue(
+      branches.any { (v3, v2) ->
+        "WindowsRuntimeMarshal.ConvertToManaged(" in v3 &&
+          "global::WinRT.MarshalInspectable<T>.FromAbi(" in v2
+      },
+      "expected the typed adopt's 3.0 and 2.x branches:\n$helper",
+    )
+    val release: Int = helper.indexOf("Marshal.Release(abi)")
+    assertTrue(
+      release > 0 && helper.lastIndexOf("finally", release) > 0,
+      "expected the adopt to release the owned pointer in a finally:\n$helper",
+    )
+  }
+
+  /**
+   * ADR-245 decision 12: every generated member whose signature names a WinRT type carries
+   * `[Experimental("KNNUGETWINRT001")]` (a WinRT parameter marks its method or constructor, since
+   * the attribute cannot target a parameter), the file opens the diagnostic for itself with a
+   * `#pragma`, and a member with no WinRT type in its signature stays unmarked.
+   */
+  @Test
+  fun `every member whose signature names a WinRT type is experimental`() {
+    val cs: String = clip.generatedCSharp
+    assertTrue(
+      "#pragma warning disable KNNUGETWINRT001" in cs,
+      "expected the file to disable KNNUGETWINRT001 for itself:\n$cs",
+    )
+    val media = "global::Windows.Media.Core.MediaSource"
+    listOf(
+      "public Clip($media source)",
+      "public $media Source",
+      "public global::System.Uri? Poster",
+      "public bool Adopt($media next)",
+      "public string Retarget(global::System.Uri uri)",
+      "public void Inspect(Action<$media> look)",
+      "public Func<$media> Supplier()",
+      "public static string Label(this $media",
+    ).forEach { head ->
+      assertTrue(experimental(cs, head), "expected `$head` to be marked experimental:\n$cs")
+    }
+    assertTrue(!experimental(cs, "public string Title"), "`Title` names no WinRT type:\n$cs")
+  }
+
+  /**
+   * ADR-245 decision 4, the throwing sibling: C# has given one owned pointer, then a later
+   * argument (`title ?? throw`, in the call expression itself) throws before the P/Invoke. The
+   * pointer local is hoisted above the `try`, zeroed after the consuming call and released in the
+   * `finally` while still non-zero, so the reference is never stranded, and a zero pointer is
+   * never passed to `Marshal.Release` (which would mask the real exception).
+   */
+  @Test
+  fun `a given argument is released in a finally when a later argument throws`() {
+    val rename: String = member(clip.generatedCSharp, "Rename(")
+    val given: MatchResult = requireNotNull(
+      Regex("""(\w+) = NugetWinRT\.Give\(next\);""").find(rename),
+    ) { "expected `next` given into a hoisted local:\n$rename" }
+    val local: String = given.groupValues[1]
+    val declared: Int = rename.indexOf("IntPtr $local = IntPtr.Zero;")
+    val guard: Int = rename.indexOf("title ?? throw new ArgumentNullException(nameof(title))")
+    val handedOver: Int = rename.indexOf("$local = IntPtr.Zero;", guard)
+    val released: Int = Regex(
+      """if \($local != IntPtr\.Zero\) """ +
+        """(global::System\.Runtime\.InteropServices\.)?Marshal\.Release\($local\);""",
+    ).find(rename)?.range?.first ?: -1
+    assertTrue(
+      declared in 0 until given.range.first && given.range.first < guard && guard < handedOver &&
+        handedOver < released && rename.lastIndexOf("finally", released) > handedOver,
+      "expected Rename to hoist, give, guard, hand over, then release in a finally:\n$rename",
+    )
+  }
+
+  /**
+   * ADR-245 decision 4, Kotlin's half: each received pointer is wrapped typed
+   * (`<Type>.Metadata.wrap(acquireBorrowedInspectableReference(...))`, which takes its own
+   * reference) and then released, in one `finally` around every wrap, so a throw from the first
+   * wrap still releases the second argument's transferred reference.
+   */
+  @Test
+  fun `Kotlin wraps every received pointer and releases them all in one finally`() {
+    val kotlin: String = clip.generated
+    assertTrue(
+      "acquireBorrowedInspectableReference(" in kotlin,
+      "expected the borrowed read of a received pointer:\n$kotlin",
+    )
+    assertTrue(
+      Regex("""MediaSource(\.Metadata)?\.wrap\(""").containsMatchIn(kotlin),
+      "expected the typed wrap of a received MediaSource:\n$kotlin",
+    )
+    val pair: String = export(kotlin, "clip_pair")
+    val finally: Int = pair.lastIndexOf("finally")
+    assertTrue(finally > 0, "expected a finally in the clip_pair export:\n$pair")
+    val wraps: List<Int> = Regex("""\.wrap\(""").findAll(pair).map { it.range.first }.toList()
+    assertTrue(
+      wraps.size >= 2 && wraps.all { it < finally },
+      "expected both wraps inside the try:\n$pair",
+    )
+    val tail: String = pair.substring(finally)
+    assertTrue(
+      Regex("""\ba\b""").containsMatchIn(tail) && Regex("""\bb\b""").containsMatchIn(tail) &&
+        Regex("""releaseRaw\(""").findAll(tail).count() >= 2,
+      "expected one finally releasing both `a` and `b`:\n$pair",
+    )
+  }
+
+  /** ADR-245 decision 4: Kotlin hands a runtime class out as one owned (`AddRef`'d) pointer. */
+  @Test
+  fun `Kotlin hands out an owned pointer`() {
+    val kotlin: String = clip.generated
+    assertTrue(
+      ".nativeObject.getRefPointer()" in kotlin,
+      "expected `nativeObject.getRefPointer()` for a runtime class result:\n$kotlin",
+    )
+    assertTrue(
+      ".nativeObject.pointer" !in kotlin,
+      "a borrowed `pointer` must never cross; C# releases what it adopts:\n$kotlin",
+    )
+  }
+
+  /**
+   * ADR-245 decision 3, the erased lambda positions: a returned `() -> MediaSource` reads its
+   * result through `NugetMarshal.FromHandle<T>`, and a returned `(MediaSource) -> Boolean` boxes
+   * its argument through `Wrap<T>`. A COM pointer must never reach `GCHandle.FromIntPtr`, so a
+   * separate `ComUnboxers` table (`Func<IntPtr, object>`) answers first, adopts, and disposes the
+   * Kotlin handle in a `finally`; the `BoundUnboxers` table keeps its type and entries.
+   */
+  @Test
+  fun `an erased position adopts through ComUnboxers and boxes through NugetWinRT Give`() {
+    val cs: String = clip.generatedCSharp
+    val media = "global::Windows.Media.Core.MediaSource"
+    assertTrue(
+      Regex(
+        """Dictionary<Type, Func<IntPtr, object>> ComUnboxers""",
+      ).containsMatchIn(cs),
+      "expected a ComUnboxers table of Func<IntPtr, object>:\n$cs",
+    )
+    assertTrue(
+      Regex("""\[typeof\($media\)] = static handle => """.escapeGlobal()).findAll(cs)
+        .any { match ->
+          "NugetWinRT.Adopt<$media>(" in cs.substring(match.range.first).lineSequence().first()
+        },
+      "expected a ComUnboxers entry adopting MediaSource:\n$cs",
+    )
+    val fromHandle: Int = cs.indexOf("internal static T FromHandle<T>(")
+    assertTrue(fromHandle >= 0, "expected NugetMarshal.FromHandle<T>")
+    val comArm: Int = cs.indexOf("ComUnboxers.TryGetValue(typeof(T)", fromHandle)
+    val boundArm: Int = cs.indexOf("BoundUnboxers.TryGetValue(typeof(T)", fromHandle)
+    assertTrue(
+      comArm in (fromHandle + 1) until boundArm,
+      "expected the ComUnboxers arm ahead of the BoundUnboxers arm in FromHandle<T>",
+    )
+    val arm: String = cs.substring(comArm, boundArm)
+    assertTrue(
+      Regex("""finally\s*\{?\s*Native_dispose\(handle\);""").containsMatchIn(arm),
+      "expected the ComUnboxers arm to dispose the Kotlin handle in a finally:\n$arm",
+    )
+    val boxers: Int = cs.indexOf("BoundBoxers =")
+    assertTrue(boxers >= 0, "expected the BoundBoxers table:\n$cs")
+    val boxer: String = cs.substring(boxers, cs.indexOf("};", boxers))
+    assertTrue(
+      "[typeof($media)]" in boxer && "NugetWinRT.Give(value)" in boxer,
+      "expected a BoundBoxers entry giving MediaSource through NugetWinRT.Give:\n$boxer",
+    )
+  }
+
+  /**
+   * ADR-245 decision 1: runtime classes name themselves in their signature, and the table must
+   * agree. A mismatch is a build error naming both, never a silent pick of either.
+   */
+  @Test
+  fun `a name table that disagrees with the rc signature is an error naming both`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtmismatch
+
+          import windows.media.core.MediaSource
+
+          class Reel(val source: MediaSource)
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(
+          TABLE.filterNot { it.first == "windows.media.core.MediaSource" } +
+            Triple("windows.media.core.MediaSource", "RUNTIME_CLASS", "Windows.Media.Core.Clip"),
+        ),
+      ),
+      libraries = listOf(winrtStubs),
+    )
+
+    assertTrue(
+      result.kspErrors.any { error ->
+        "Windows.Media.Core.Clip" in error && "Windows.Media.Core.MediaSource" in error
+      },
+      "expected an error naming the table's and the signature's names; " +
+        "kspErrors=${result.kspErrors} kspWarnings=${result.kspWarnings}",
+    )
+  }
+
+  /**
+   * ADR-245 decisions 1 and 13: each limit has its own skip code, the member is absent from both
+   * sides, the build does not break, and the rest of the class still binds.
+   */
+  @Test
+  fun `a type missing from the name table skips with WINRT_UNNAMED_TYPE`() {
+    assertSkipped(
+      code = "WINRT_UNNAMED_TYPE",
+      member = "bind",
+      csharp = "Bind(",
+      source = "fun bind(binder: windows.media.core.MediaBinder): Int = 0",
+    )
+  }
+
+  @Test
+  fun `an undeclared non-Windows projection skips with WINRT_UNDECLARED_PROJECTION`() {
+    assertSkipped(
+      code = "WINRT_UNDECLARED_PROJECTION",
+      member = "press",
+      csharp = "Press(",
+      source = "fun press(button: microsoft.ui.xaml.controls.Button): Int = 0",
+    )
+  }
+
+  @Test
+  fun `a type-parameterised WinRT interface skips with WINRT_UNSUPPORTED_SHAPE`() {
+    assertSkipped(
+      code = "WINRT_UNSUPPORTED_SHAPE",
+      member = "playlist",
+      csharp = "Playlist(",
+      source = "fun playlist(): windows.foundation.collections.IObservableVector<Int> = " +
+        "error(\"none\")",
+    )
+  }
+
+  /**
+   * Later slices: an enum (slice 7), a struct (slice 8), and a runtime class at a `suspend`,
+   * collection or `Result` position (slice 5). In slice 4 each still skips cleanly with a named
+   * diagnostic, the build does not break, and nothing of the member reaches either side.
+   */
+  @Test
+  fun `later-slice kinds and positions skip cleanly and never break the build`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtlater
+
+          import windows.foundation.Point
+          import windows.media.core.MediaSource
+          import windows.security.cryptography.certificates.ChainValidationResult
+
+          class Projector {
+            fun title(): String = "Oreo and Mylo"
+            fun corner(): Point = error("none")
+            fun verdict(): ChainValidationResult = error("none")
+            suspend fun openLater(): MediaSource = error("none")
+            fun reels(): List<MediaSource> = emptyList()
+            fun attempt(): Result<MediaSource> = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val cs: String = code(result.generatedCSharp)
+    assertTrue("public string Title()" in cs, "expected the plain member to bind:\n$cs")
+    listOf("corner", "verdict", "openLater", "reels", "attempt").forEach { name ->
+      assertTrue(
+        result.kspWarnings.any { warning -> "[nuget:" in warning && "Projector.$name" in warning },
+        "expected a named diagnostic for $name; kspWarnings=${result.kspWarnings}",
+      )
+      val pascal: String = name.replaceFirstChar { it.uppercase() }
+      assertTrue(" $pascal(" !in cs && " ${pascal}Async(" !in cs, "expected $name absent:\n$cs")
+    }
+    assertTrue("NugetWinRT" !in cs, "no COM position exists, so no helper:\n$cs")
+  }
+
+  /**
+   * ADR-245 decision 1 / ADR-246 decision 1: without `nuget.winrtNames`, which the plugin passes
+   * only to a module that resolves `kotlin-winrt`, the processor recognises no WinRT type. The
+   * output for a module that merely has `@WindowsRuntimeType` classes on its classpath is then
+   * byte-identical to the output for the same classes without the annotation.
+   *
+   * A guard, green before slice 4: it is what keeps every non-WinRT package's output unchanged.
+   */
+  @Test
+  fun `without the option the output is byte-identical to an unannotated dependency`() {
+    val annotated: Tier1Result = Tier1Harness.run(
+      sources = mapOf("Fixture.kt" to clipSource),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    val plain: Tier1Result = Tier1Harness.run(
+      sources = mapOf("Fixture.kt" to clipSource),
+      libraries = listOf(plainStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+
+    listOf("Interop.cs", "CNameExports.kt", "ForwardAbi.json", "NugetDiagnostics.json")
+      .forEach { name ->
+        assertEquals(
+          plain.file(name),
+          annotated.file(name),
+          "expected $name byte-identical without nuget.winrtNames",
+        )
+      }
+    listOf("NugetWinRT", "KNNUGETWINRT001", "ComUnboxers", "knnuget winrt").forEach { token ->
+      assertTrue(token !in annotated.generatedCSharp, "expected no `$token` without the option")
+    }
+  }
+
+  private fun assertSkipped(code: String, member: String, csharp: String, source: String) {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtskip
+
+          class Booth {
+            fun title(): String = "Mylo"
+            $source
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs),
+    )
+
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    assertTrue(
+      result.kspWarnings.any { warning -> code in warning && "Booth.$member" in warning },
+      "expected $code naming Booth.$member; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    assertTrue(csharp !in cs, "expected `$csharp` absent from the C# declarations:\n$cs")
+    assertTrue("booth_$member" !in result.generated, "expected no export for $member")
+    assertTrue("public string Title()" in cs, "expected the rest of Booth to bind:\n$cs")
+  }
+
+  /** A generated file, with each run's own temp directory (in diagnostic locations) normalised. */
+  private fun Tier1Result.file(name: String): String =
+    generatedFiles.entries.single { entry -> entry.key.endsWith(name) }.value
+      .replace(Regex("""nuget-tier1-\d+"""), "nuget-tier1-")
+
+  /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
+  private fun code(cs: String): String =
+    cs.lineSequence().filterNot { it.trimStart().startsWith("///") }.joinToString("\n")
+
+  /** The text of the C# member that starts at [head], up to its closing brace at member depth. */
+  private fun member(cs: String, head: String): String {
+    val start: Int = Regex("""public [^\n(]*\b${Regex.escape(head)}""").find(cs)?.range?.first
+      ?: -1
+    assertTrue(start >= 0, "expected a public member `$head` in the C#:\n$cs")
+    val end: Int = cs.indexOf("\n        }\n", start)
+    return cs.substring(start, if (end > 0) end else cs.length)
+  }
+
+  /** The generated Kotlin export whose `@CName` ends in [suffix], up to the next export. */
+  private fun export(kotlin: String, suffix: String): String {
+    val start: Int = kotlin.indexOf("$suffix\")")
+    assertTrue(start >= 0, "expected an export ending in `$suffix`:\n$kotlin")
+    val end: Int = kotlin.indexOf("@CName(", start + 1)
+    return kotlin.substring(start, if (end > 0) end else kotlin.length)
+  }
+
+  /** Whether the attribute block directly above the member at [head] marks it experimental. */
+  private fun experimental(cs: String, head: String): Boolean {
+    val start: Int = cs.indexOf(head)
+    assertTrue(start >= 0, "expected `$head` in the C#:\n$cs")
+    val above: List<String> = cs.substring(0, start).lines().dropLast(1).reversed()
+      .takeWhile { line -> line.trimStart().startsWith("[") }
+    return above.any { line ->
+      "[global::System.Diagnostics.CodeAnalysis.Experimental(\"KNNUGETWINRT001\"" in line
+    }
+  }
+
+  /** `global::` reads as a literal in a [Regex] built from a C# spelling. */
+  private fun String.escapeGlobal(): String = replace(".", "\\.")
+
+  private companion object {
+    /** Kotlin FQN, kind, WinRT name: what the plugin's `nugetExtractWinRTNames` writes. */
+    val TABLE: List<Triple<String, String, String>> = listOf(
+      Triple(
+        "microsoft.ui.xaml.controls.Button",
+        "RUNTIME_CLASS",
+        "Microsoft.UI.Xaml.Controls.Button",
+      ),
+      Triple("windows.foundation.Uri", "RUNTIME_CLASS", "Windows.Foundation.Uri"),
+      Triple(
+        "windows.foundation.collections.IObservableVector",
+        "INTERFACE",
+        "Windows.Foundation.Collections.IObservableVector",
+      ),
+      Triple("windows.media.core.MediaSource", "RUNTIME_CLASS", "Windows.Media.Core.MediaSource"),
+      Triple(
+        "windows.security.cryptography.certificates.ChainValidationResult",
+        "ENUM",
+        "Windows.Security.Cryptography.Certificates.ChainValidationResult",
+      ),
+      Triple(
+        "windows.storage.streams.InMemoryRandomAccessStream",
+        "RUNTIME_CLASS",
+        "Windows.Storage.Streams.InMemoryRandomAccessStream",
+      ),
+      // `windows.media.core.MediaBinder` is annotated in the stubs and missing here on purpose.
+      // `windows.foundation.Point` is missing as in the real table: structs have no TYPE_NAME.
+    )
+
+    /** Writes [entries] in the `nuget.winrtNames` format the class KDoc describes. */
+    fun nameTable(entries: List<Triple<String, String, String>>): String {
+      val file: File = Files.createTempFile("nuget-winrt-names-", ".tsv").toFile()
+      file.deleteOnExit()
+      val lines: List<String> = entries.sortedBy { it.first }
+        .map { (kotlin, kind, winrt) -> "$kotlin\t$kind\t$winrt" }
+      file.writeText((listOf("# knnuget-winrt-names 1") + lines).joinToString("\n") + "\n")
+      return file.absolutePath
+    }
+
+    val clipSource: String =
+      """
+      package tier1.winrt
+
+      import windows.foundation.Uri
+      import windows.media.core.MediaSource
+      import windows.storage.streams.InMemoryRandomAccessStream
+
+      class Clip(val source: MediaSource) {
+        val title: String get() = "Oreo"
+        var cover: InMemoryRandomAccessStream
+          get() = error("none")
+          set(value) {}
+        var understudy: MediaSource? = null
+        var poster: Uri? = null
+        val origin: Uri get() = error("none")
+        fun preview(): MediaSource = source
+        fun backupOrNull(): MediaSource? = understudy
+        fun adopt(next: MediaSource): Boolean = next === source
+        fun echo(next: MediaSource): MediaSource = next
+        fun retarget(uri: Uri): String = ""
+        fun rename(next: MediaSource, title: String): String = title
+        fun pair(a: MediaSource, b: MediaSource): Boolean = a === b
+        fun inspect(look: (MediaSource) -> Unit) { look(source) }
+        fun fetch(make: () -> MediaSource): Boolean = make() === source
+        fun supplier(): () -> MediaSource = { source }
+        fun checker(): (MediaSource) -> Boolean = { it === source }
+      }
+
+      fun MediaSource.label(): String = "reel"
+      """.trimIndent()
+
+    private const val RUNTIME: String =
+      """
+      package io.github.composefluent.winrt.runtime
+
+      @Retention(AnnotationRetention.RUNTIME)
+      @Target(AnnotationTarget.CLASS)
+      annotation class WindowsRuntimeType(val guidSignature: String = "")
+
+      @JvmInline
+      value class RawAddress(val value: Long)
+
+      @JvmInline
+      value class RawComPtr(val value: Long)
+
+      open class ComObjectReference {
+        val pointer: RawComPtr get() = RawComPtr(0L)
+        fun getRefPointer(): RawComPtr = RawComPtr(0L)
+      }
+
+      interface IWinRTObject {
+        val nativeObject: ComObjectReference
+      }
+
+      open class IUnknownReference
+
+      open class IInspectableReference : IUnknownReference()
+
+      fun acquireBorrowedInspectableReference(pointer: RawAddress): IInspectableReference? = null
+
+      object WinRTPlatformApi {
+        fun releaseRaw(unknown: RawAddress): UInt = 0u
+      }
+
+      abstract class WinRTObjectBase : IWinRTObject {
+        override val nativeObject: ComObjectReference = ComObjectReference()
+      }
+      """
+
+    /**
+     * The projection classes, file name to source. [annotated] `false` drops every
+     * `@WindowsRuntimeType` for the byte-identity guard's twin.
+     */
+    fun projections(annotated: Boolean): Map<String, String> {
+      fun type(signature: String): String =
+        if (annotated) "@WindowsRuntimeType(guidSignature = \"$signature\")" else ""
+
+      fun runtimeClass(pkg: String, name: String, winrt: String, iid: String): String =
+        """
+        package $pkg
+
+        import io.github.composefluent.winrt.runtime.IInspectableReference
+        import io.github.composefluent.winrt.runtime.WinRTObjectBase
+        import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+        ${type("rc($winrt;{$iid})")}
+        class $name internal constructor() : WinRTObjectBase(), AutoCloseable {
+          val isOpen: Boolean get() = true
+
+          override fun close() {}
+
+          companion object Metadata {
+            const val TYPE_NAME: String = "$winrt"
+
+            fun wrap(instance: IInspectableReference): $name = $name()
+          }
+        }
+        """.trimIndent()
+
+      return mapOf(
+        "MediaSource.kt" to runtimeClass(
+          "windows.media.core", "MediaSource", "Windows.Media.Core.MediaSource",
+          "2eb61048-655f-4c37-b813-b4e45dfa0abe",
+        ),
+        "MediaBinder.kt" to runtimeClass(
+          "windows.media.core", "MediaBinder", "Windows.Media.Core.MediaBinder",
+          "2b7e40eb-1f73-3b2c-8e41-a7e93ad7ae3a",
+        ),
+        "Uri.kt" to runtimeClass(
+          "windows.foundation", "Uri", "Windows.Foundation.Uri",
+          "9e365e57-48b2-4160-956f-c7385120bbfc",
+        ),
+        "InMemoryRandomAccessStream.kt" to runtimeClass(
+          "windows.storage.streams", "InMemoryRandomAccessStream",
+          "Windows.Storage.Streams.InMemoryRandomAccessStream",
+          "905a0fe1-bc53-11df-8c49-001e4fc686da",
+        ),
+        "Button.kt" to runtimeClass(
+          "microsoft.ui.xaml.controls", "Button", "Microsoft.UI.Xaml.Controls.Button",
+          "216c183d-d07a-5aa5-b8a4-0300a2683e87",
+        ),
+        "IObservableVector.kt" to """
+          package windows.foundation.collections
+
+          import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+          ${type("{5917eb53-50b4-4a0d-b309-65862b3f1dbc}")}
+          interface IObservableVector<T0> : MutableList<T0>
+        """.trimIndent(),
+        "Point.kt" to """
+          package windows.foundation
+
+          import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+          ${type("struct(Windows.Foundation.Point;f4;f4)")}
+          class Point(val x: Float, val y: Float)
+        """.trimIndent(),
+        "ChainValidationResult.kt" to """
+          package windows.security.cryptography.certificates
+
+          import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+          ${type("enum(Windows.Security.Cryptography.Certificates.ChainValidationResult;i4)")}
+          @JvmInline
+          value class ChainValidationResult(val abiValue: Int)
+        """.trimIndent(),
+      )
+    }
+
+    val winrtStubs: File by lazy {
+      Tier1DependencyLibrary.compile(
+        mapOf("Runtime.kt" to RUNTIME) + projections(annotated = true),
+      )
+    }
+
+    val plainStubs: File by lazy {
+      Tier1DependencyLibrary.compile(
+        mapOf("Runtime.kt" to RUNTIME) + projections(annotated = false),
+      )
+    }
+
+    /** One run of [clipSource] with the table, shared by every positive cell. */
+    val clip: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf("Fixture.kt" to clipSource),
+        processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
+  }
+}
