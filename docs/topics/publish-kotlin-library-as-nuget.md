@@ -217,7 +217,7 @@ nuget {
 }
 ```
 
-The resulting package carries both native libraries. `packNuget` checks that all targets agree on the native contract and generated C# API before it
+The resulting package carries both native libraries. `nugetStageInterop` (run by `check` and `packNuget`) checks that all targets agree on the native contract and generated C# API before it
 writes the package. If a target differs, packing reports the affected RIDs and ABI or C# token
 differences; align the declarations or publish those targets separately. Comparison is
 conservative: comments and whitespace outside literals are ignored, but generated declaration
