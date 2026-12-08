@@ -87,6 +87,20 @@ internal fun generateCheckCsproj(
   )
 }
 
+/**
+ * ADR-246 decision 7: a gate branch whose restore failed. The CsWinRT 3.0 `.1` branch pins preview
+ * packages a host may not reach, so it skips (or fails under `strictCompileCheck`) through
+ * [skipOrFail]; the plain Windows branch restores only the SDK's own packs, so it always fails.
+ */
+internal fun gateBranchRestoreFailed(
+  framework: String,
+  reason: String,
+  skipOrFail: (String) -> Unit,
+) {
+  if (!framework.endsWith(CSWINRT3_FRAMEWORK_SUFFIX)) throw GradleException("[nuget] $reason")
+  skipOrFail(reason)
+}
+
 // ADR-245 decision 13 / ADR-246 decision 7: the CsWinRT 3.0 pins, verified in the superset spike
 // (without them NETSDK1229 and CS0246).
 internal const val CSWINRT3_SDK_PACKAGE_VERSION: String = "10.0.26100.88-preview"
@@ -381,11 +395,8 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
       val reason = "The $framework gate branch could not restore its packages " +
         "(dotnet restore exit code ${restore.first}), so the gated C# was not compiled for it. " +
         "Output:\n${restore.second}"
-      if (framework.endsWith(".1")) {
-        skipOrFail(reason)
-        return
-      }
-      throw GradleException("[nuget] $reason")
+      gateBranchRestoreFailed(framework, reason, ::skipOrFail)
+      return
     }
     val build: Pair<Int, String> =
       run(
