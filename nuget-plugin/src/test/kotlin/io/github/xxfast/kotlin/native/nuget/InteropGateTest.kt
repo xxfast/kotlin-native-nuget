@@ -392,12 +392,101 @@ class InteropGateTest {
     }
   }
 
-  @Test fun `nothing gated ships the first producer without its markers`() {
+  // A comment is no contract token, so the two producers agree and only the shipped text tells
+  // which one was picked.
+  @Test fun `nothing gated ships the windows producer without its markers`() {
+    val windowsOnlyComment: String = linux.replace("#nullable enable", "#nullable enable\n// win")
     val shipped: String = stage(
       producer("linux-x64", linux, linuxAbi),
-      producer("win-x64", linux, linuxAbi),
+      producer("win-x64", windowsOnlyComment, linuxAbi),
     )
-    assertEquals(withoutMarkers(linux), shipped)
+    assertEquals(withoutMarkers(windowsOnlyComment), shipped)
+  }
+
+  @Test fun `a verbatim string of quotes is a verbatim string and not a raw one`() {
+    val quote = "@\"\"\"\""
+    val single = "#region knnuget winrt decl:Demo.V\nclass V { const string Q = $quote; }\n" +
+      "#endregion knnuget\n"
+    assertEquals(
+      "#if $gate\nclass V { const string Q = $quote; }\n#endif\n",
+      stage(producer("win-x64", single, emptyList())),
+    )
+    // Read as raw strings, the two literals would close each other and swallow the markers between.
+    val pair = "#region knnuget winrt decl:Demo.A\nclass A { const string Q = $quote; }\n" +
+      "#endregion knnuget\n#region knnuget winrt decl:Demo.B\n" +
+      "class B { const string Q = $quote; }\n#endregion knnuget\n"
+    assertEquals(
+      "#if $gate\nclass A { const string Q = $quote; }\nclass B { const string Q = $quote; }\n" +
+        "#endif\n",
+      stage(producer("win-x64", pair, emptyList())),
+    )
+  }
+
+  @Test fun `an empty abi tag or a tag after a key is refused`() {
+    val cases: List<Pair<String, String>> = listOf(
+      "#region knnuget abi: decl:Demo.C" to "no symbol",
+      "#region knnuget abi:kn_demo_c_dispose winrt decl:Demo.C" to "'winrt' tag",
+      "#region knnuget decl:Demo.C else" to "'else' tag",
+    )
+    cases.forEach { (open, message) ->
+      val source = "$open\nclass C { }\n#endregion knnuget\n"
+      val error = assertFailsWith<IllegalArgumentException>(open) {
+        stage(producer("win-x64", source, emptyList()))
+      }
+      assertContains(error.message.orEmpty(), message)
+    }
+  }
+
+  @Test fun `an else or elif crossing a marker boundary is refused`() {
+    listOf("#else", "#elif Y").forEach { arm ->
+      val source = "#if X\n#region knnuget winrt decl:Demo.C\nclass C { }\n$arm\nclass D { }\n" +
+        "#endregion knnuget\n#endif\n"
+      val error = assertFailsWith<IllegalArgumentException>(arm) {
+        stage(producer("win-x64", source, emptyList()))
+      }
+      assertContains(error.message.orEmpty(), "may not cross")
+    }
+  }
+
+  @Test fun `an else arm is refused unless it is the only one right after a marked region`() {
+    val primary = "#region knnuget helper:Demo.P\nclass P { }\n#endregion knnuget\n"
+    val arm = "#region knnuget else\nclass E { }\n#endregion knnuget\n"
+    val nested =
+      "#region knnuget else\n#region knnuget decl:Demo.N\nclass N { }\n#endregion knnuget\n" +
+        "#endregion knnuget\n"
+    val cases: Map<String, String> = mapOf(
+      "two arms" to primary + arm + arm,
+      "not adjacent" to primary + "class Between { }\n" + arm,
+      "markers inside" to primary + nested,
+    )
+    cases.forEach { (case, source) ->
+      val error = assertFailsWith<IllegalArgumentException>(case) {
+        stage(producer("win-x64", source, emptyList()))
+      }
+      assertContains(error.message.orEmpty(), "does not directly follow")
+    }
+  }
+
+  // The gate is the maximal Windows-only region; an `abi:` named by a region inside it is owned
+  // all the same.
+  @Test fun `a gated region owns the abi tags of the regions inside it`() {
+    val windowsNamespace: String = linux + """
+      |#region knnuget namespace:Demo.Win
+      |namespace Demo.Win
+      |{
+      |    #region knnuget abi:kn_demo_win_only_dispose decl:Demo.Win.Only
+      |    public static class Only { }
+      |    #endregion knnuget
+      |}
+      |#endregion knnuget
+      |
+    """.trimMargin()
+    val disposed: List<String> = linuxAbi + "kn_demo_win_only_dispose(in pointer) -> void"
+    val shipped: String = stage(
+      producer("linux-x64", linux, linuxAbi),
+      producer("win-x64", windowsNamespace, disposed),
+    )
+    assertContains(shipped, "#if $gate\nnamespace Demo.Win\n")
   }
 
   @Test fun `a superset module without a known windows sdk build is a configuration error`() {

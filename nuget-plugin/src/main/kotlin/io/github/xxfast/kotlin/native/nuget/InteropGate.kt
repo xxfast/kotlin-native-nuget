@@ -114,6 +114,16 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
       require(keys.isNotEmpty()) {
         "[nuget] '$text' at offset ${directive.start} in $context has no key."
       }
+      require(owns.none { it.isEmpty() }) {
+        "[nuget] '$text' at offset ${directive.start} in $context has an '$ABI_TAG' tag with no " +
+          "symbol."
+      }
+      // `winrt` and `else` are tags only in first position; anywhere else they would read as keys.
+      val misplaced: String? = keys.firstOrNull { it == WINRT_TAG || it == ELSE_TAG }
+      require(misplaced == null) {
+        "[nuget] '$text' at offset ${directive.start} in $context has the '$misplaced' tag " +
+          "after another word; it must directly follow '$MARKER_OPEN'."
+      }
       stack.addLast(OpenRegion(keys, winrt, fallback = false, owns = owns, open = line))
       return@forEach
     }
