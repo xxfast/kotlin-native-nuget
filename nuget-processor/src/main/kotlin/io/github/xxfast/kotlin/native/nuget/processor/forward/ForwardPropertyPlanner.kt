@@ -66,10 +66,11 @@ internal data class ForwardDroppedProperty(
   val symbol: String,
   val node: KSNode?,
   val typeDescription: String,
-  /** ADR-088: the declared type is a bound C# interface, which v1 marshals at ordinary
-   *  parameter/return positions but not at a property. Routes the diagnostic to the named
-   *  `SKIPPED_BOUND_TYPE_POSITION` kind instead of the generic unsupported-property one, whose
-   *  "expose a property whose type is not IFeedable" hint would be actively misleading. */
+  /** ADR-088: the declared type is a bound C# interface. Since ADR-245 slice 2 one binds at a
+   *  property, so this is one with no `mint{Iface}Bridge` for the getter to hand out through,
+   *  routed to the named `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE` kind instead of the generic
+   *  unsupported-property one, whose "expose a property whose type is not IFeedable" hint would
+   *  be actively misleading. */
   val boundInterface: Boolean = false,
   /** ADR-222: the declared type is a generic interface, which binds only at an input position. */
   val genericInterface: Boolean = false,
@@ -1616,7 +1617,11 @@ internal class ForwardPropertyPlanner(
     // the non-null one is and the plain recursion is right again.
     is BridgeType.Nullable -> isPlannable(type.type)
 
-    is BridgeType.BoundInterface,
+    // ADR-245 slice 2: on the GCHandle wire, getter (the callable route's return) and setter (its
+    // parameter) alike. The getter hands a plain Kotlin implementation out, so it takes the
+    // return's `mint{Iface}Bridge` gate; without one the whole property keeps its named skip.
+    is BridgeType.BoundInterface -> type.implementable
+
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
@@ -1712,8 +1717,7 @@ internal class ForwardPropertyPlanner(
 
     // ADR-088 / ADR-132 (2026-09-20): a bound C# interface receiver crosses as the transfer
     // GCHandle pointer, the same POINTER slot the callable route's bound-interface parameter uses.
-    // Only reachable from an extension-property RECEIVER: a property *typed* as a bound interface
-    // is refused by `isPlannable` before a wire type is ever asked for.
+    // ADR-245 slice 2: and so do a bound property's getter result and setter value.
     is BridgeType.BoundInterface -> ForwardAbiWireType.POINTER
 
     // ADR-106: the getter ships the hex-dash text over the same runtime-owned pointer a String
@@ -1876,13 +1880,12 @@ internal fun BridgeType.conversion(flow: ForwardFlow): ForwardConversion? = when
     ForwardConversion.COLLECTION_TO_HANDLE
   }
 
-  // ADR-088 / ADR-132 (2026-09-20): in only. A bound C# interface reaches this route at an
-  // extension-property RECEIVER and nowhere else (`isPlannable` refuses the type itself), so the
-  // OUT_OF_KOTLIN direction is unreachable rather than unimplemented.
+  // ADR-088 / ADR-132 (2026-09-20): in, at an extension-property receiver and (ADR-245 slice 2) a
+  // setter value; out, at a getter, the callable route's bound return.
   is BridgeType.BoundInterface -> if (flow == ForwardFlow.INTO_KOTLIN) {
     ForwardConversion.GC_HANDLE_TO_BOUND_VALUE
   } else {
-    error("Forward property planner cannot marshal a bound interface out of Kotlin")
+    ForwardConversion.BOUND_VALUE_TO_GC_HANDLE
   }
 
   // ADR-151: the same handle wire, with the bytes helpers instead of the list ones.

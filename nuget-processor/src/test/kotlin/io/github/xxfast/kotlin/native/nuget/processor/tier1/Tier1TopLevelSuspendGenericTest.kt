@@ -99,7 +99,9 @@ class Tier1TopLevelSuspendGenericTest {
     assertKotlinCompiles(result)
 
     val cs: String = result.generatedCSharp
-    assertContains(cs, "IntPtr valueBox = NugetMarshal.Wrap<T>(value!, out bool valueOwned);")
+    // Declared ahead of the `try` and minted inside it, so the `finally` can read `valueOwned`.
+    assertContains(cs, "bool valueOwned = false;")
+    assertContains(cs, "valueBox = NugetMarshal.Wrap<T>(value!, out valueOwned);")
     assertContains(cs, "if (valueOwned) NugetMarshal.Dispose(valueBox);")
     assertContains(cs, "else GC.KeepAlive(value);")
     assertContains(cs, "t.SetResult(NugetMarshal.FromHandle<T>(resultPtr));")

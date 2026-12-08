@@ -322,7 +322,9 @@ internal data class CirAsyncLocals(
   }
 }
 
-internal fun StringBuilder.renderAsyncMethod(method: CirMethod, className: String = "") {
+internal fun StringBuilder.renderAsyncMethod(declared: CirMethod, className: String = "") {
+  // ADR-245 decision 4: a bound argument's transfer handle is freed if a later argument throws.
+  val method: CirMethod = declared.hoistingBoundTransfers()
   val locals: CirAsyncLocals = CirAsyncLocals.of(method.parameters)
   val visibility: String = if (method.visibility == CirVisibility.PRIVATE) "private" else "public"
   val static: String = if (method.isStatic) "static " else ""

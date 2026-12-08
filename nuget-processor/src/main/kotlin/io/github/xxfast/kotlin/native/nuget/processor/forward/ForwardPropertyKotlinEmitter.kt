@@ -4,6 +4,7 @@ import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.TypeName
+import io.github.xxfast.kotlin.native.nuget.processor.freshName
 import io.github.xxfast.kotlin.native.nuget.processor.exports.INSTALL_MODULE_MAPPED_TYPE
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cNameAnnotation
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cOpaquePointer
@@ -147,13 +148,22 @@ private fun FileSpec.Builder.addGetter(plan: ForwardPropertyPlan, call: ForwardN
         )
       }
 
+      // ADR-245 slice 2: the non-null getter's GCHandle behind `?.let`; a null is the null pointer.
+      is BridgeType.BoundInterface -> {
+        builder.returns(cOpaquePointer.copy(nullable = true))
+        builder.addCode(
+          valueBody(inner.nullableHandleOutExpression(access), "errorOut", "null"),
+          cOpaquePointerVar,
+          nugetHandles,
+        )
+      }
+
       BridgeType.Unit,
       is BridgeType.Primitive,
       BridgeType.Char,
       BridgeType.Instant,
       BridgeType.Duration,
       is BridgeType.Enum,
-      is BridgeType.BoundInterface,
       is BridgeType.Nullable,
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
@@ -281,7 +291,17 @@ private fun FileSpec.Builder.addGetter(plan: ForwardPropertyPlan, call: ForwardN
       }
     }
 
-    is BridgeType.BoundInterface,
+    // ADR-245 slice 2: the callable route's bound return, a GCHandle the reverse pipeline's
+    // `nuget{Iface}HandleOut` mints, never a `NugetHandles` StableRef.
+    is BridgeType.BoundInterface -> {
+      builder.returns(cOpaquePointer.copy(nullable = true))
+      builder.addCode(
+        valueBody(type.handleOutExpression(access), "errorOut", "null"),
+        cOpaquePointerVar,
+        nugetHandles,
+      )
+    }
+
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
@@ -460,6 +480,16 @@ private fun FileSpec.Builder.addSetter(
     assignsNull == true -> "$expression = null"
     trampoline != null && plan.type.unwrapNullable() is BridgeType.TypeParameter ->
       "$expression = ${plan.trampolinedValueExpression(trampoline)}"
+    // ADR-245 decision 4: the bound value's read takes its transfer GCHandle, which C# stops
+    // owning once this call returns, so it runs before the receiver's lowering (an enum ordinal,
+    // a value class's `init`) can throw.
+    // Minted off the export's slots and the property's own name: a default-package
+    // `var nugetBoundValue` would otherwise assign the local to itself.
+    plan.type.unwrapNullable() is BridgeType.BoundInterface -> {
+      val taken: Set<String> = builder.parameters.map { it.name }.toSet() + plan.kotlinName
+      val local: String = freshName("nugetBoundValue", taken)
+      "(${plan.valueExpression()}).let { $local -> $expression = $local }"
+    }
     else -> "$expression = ${plan.valueExpression()}"
   }
   builder.addCode(unitBody(assignment, "errorOut"), cOpaquePointerVar, nugetHandles)

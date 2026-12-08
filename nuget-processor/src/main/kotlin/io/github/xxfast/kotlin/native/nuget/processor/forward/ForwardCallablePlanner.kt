@@ -288,8 +288,8 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  message has to blame the position. */
   SEALED_POSITION(droppedFromCSharp = true),
 
-  /** ADR-088: a bound C# interface at a position v1 does not marshal (nullable, property,
-   *  collection component, receiver). Named rather than folded into the generic UNSUPPORTED
+  /** ADR-088: a bound C# interface at a position not yet marshalled (a collection component,
+   *  since ADR-245 slice 2). Named rather than folded into the generic UNSUPPORTED
    *  bucket: the type IS bridgeable, just not here, and the hint differs accordingly. */
   BOUND_INTERFACE_POSITION(droppedFromCSharp = true),
 
@@ -1756,9 +1756,19 @@ internal class ForwardCallablePlanner(
           method.hasNullableLegacyFlowReturn() -> ForwardPlanSkipReason.FLOW_PROTOCOL
           else -> null
         }
+        // ADR-245 decision 4: a bound argument's transfer handle needs the ordinary route's hoisted
+        // prelude and `finally`, and so does every argument built into a call-scoped handle (a
+        // collection, bytes, an interface's transfer handle, a value's transient instance). The
+        // shipped value-class route spells its arguments inline with no prelude, so it named a
+        // local it never declared (CS0103). On the ordinary route the member gains an error slot.
+        val takesPrelude: Boolean = method.parameters.any { parameter ->
+          classifier.classifyParameter(parameter.type.resolve()).needsCallScopedHandle()
+        }
         if (structuralReason != null) {
           ForwardCallableCatalogEntry.Skipped(symbol, structuralReason, node = method)
-        } else if (method.typeParameters.isNotEmpty() || method.isMemberExtension()) {
+        } else if (
+          method.typeParameters.isNotEmpty() || method.isMemberExtension() || takesPrelude
+        ) {
           // ADR-225: a member's own `T` rides ADR-197's boxed wire on the ordinary route, which
           // the shipped no-error-slot value-class emitter has no result arm for.
           // ADR-238: so does a member extension, its receiver leading the parameters.
@@ -5146,8 +5156,12 @@ internal class ForwardCallablePlanner(
       ),
     )
 
+    // ADR-245 slice 2: `IFeedable?` out is the null pointer, then the transfer GCHandle, under
+    // the non-null return's own `mint{Iface}Bridge` gate.
+    is BridgeType.BoundInterface ->
+      if (type.implementable) boundInterfaceResultShape(BridgeType.Nullable(type)) else null
+
     BridgeType.Unit,
-    is BridgeType.BoundInterface,
     is BridgeType.Nullable,
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
@@ -5166,7 +5180,7 @@ internal class ForwardCallablePlanner(
    * the moment it resolves `.Target`, which is why this is MATERIALIZED with no Kotlin-side
    * cleanup rather than OWNED_HANDLE + DISPOSE_STABLE_REF.
    */
-  private fun boundInterfaceResultShape(type: BridgeType.BoundInterface): ForwardResultShape =
+  private fun boundInterfaceResultShape(type: BridgeType): ForwardResultShape =
     ForwardResultShape(
       wireType = ForwardAbiWireType.POINTER,
       transfer = ForwardTransfer(
@@ -6655,10 +6669,11 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
   // ADR-151: reached for real from the deferred nesting case (`List<ByteArray>`); defensive at
   // every top-level position, where a ByteArray always has a shape.
   BridgeType.ByteArray -> ForwardPlanSkipReason.BYTE_ARRAY
-  // ADR-088: same deferred nullable position as the input side, named the same way instead of
-  // reaching the generic NULLABLE bucket.
+  // ADR-088: a nullable bound interface skips for its non-null twin's reason (ADR-245 slice 2: the
+  // unimplementable return), or the position's (a collection component), never the generic
+  // NULLABLE bucket.
   is BridgeType.Nullable -> when {
-    type is BridgeType.BoundInterface -> ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
+    type is BridgeType.BoundInterface -> requireNotNull(type.skipReason())
     // Issue #54: `Listener?` is not skipped *because* it is nullable -- a non-nullable
     // `Listener` is just as undeclarable -- so the NULLABLE bucket's "expose a non-nullable
     // wrapper" hint would send the author after a fix that cannot work. An undeclared inner
@@ -6761,6 +6776,7 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
     isUndeclaredValueClass -> ForwardPlanSkipReason.UNDECLARED_VALUE_CLASS
     // ADR-133: an `object` is declared (as a C# static class) but unusable at a member position.
     isObjectPosition -> ForwardPlanSkipReason.OBJECT_POSITION
+    isBoundInterfacePosition -> ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
     // The closure records WHY it refused a dependency declaration; each refusal wants a
     // different remedy, and only NOT_INCLUDED (or an unrecorded refusal, e.g. a module-local
     // type the closure never saw) wants the `include(...)` one.
@@ -6879,6 +6895,21 @@ private enum class ForwardDefaultRole(val isWidened: Boolean) {
  * per-call GCHandle would be freed under it. ADR-164 reads the same set to keep a defaulted lambda
  * there dropped rather than widened.
  */
+/**
+ * ADR-245 decision 4: whether a parameter of this type is built into a call-scoped handle C# has to
+ * declare before the call and release after it (a bound transfer GCHandle, a collection, bytes, an
+ * interface's transfer handle, a value's transient instance, a boxed `T`). A value class crosses
+ * as its underlying, so it needs one exactly when its underlying does
+ * (`Tags(val items: List<String>)`).
+ */
+private fun BridgeType.needsCallScopedHandle(): Boolean {
+  val type: BridgeType = unwrapNullable()
+  if (type is BridgeType.ValueClass) return type.underlying.needsCallScopedHandle()
+  return type is BridgeType.BoundInterface || type is BridgeType.Collection ||
+    type == BridgeType.ByteArray || type is BridgeType.Interface ||
+    type is BridgeType.DataValue || type is BridgeType.TypeParameter
+}
+
 /** The origins whose C# member and C entry point are spelled from the declaration's own name. */
 private val DECLARED_NAME_ORIGINS: Set<ForwardCallableOrigin> = setOf(
   ForwardCallableOrigin.CLASS,
