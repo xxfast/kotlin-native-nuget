@@ -51,6 +51,20 @@ internal fun BoundWire.csharpReleaseUnsent(handle: String): String = when (this)
 }
 
 /**
+ * The reason and hint a C# implementer bridge refuses a slot with when it awaits or emits a value
+ * on this wire (ADR-245: no bound type crosses as a `suspend` result or a `Flow` element yet). Per
+ * wire, so a WinRT runtime class is never called a C# interface.
+ */
+internal fun BoundWire.asyncSlotRefusal(): Pair<String, String> = when (this) {
+  BoundWire.GcHandle ->
+    "awaits or emits a bound C# interface, which is not marshalled yet" to
+      "return the bound interface from a synchronous member instead"
+  is BoundWire.Com ->
+    "awaits or emits a WinRT runtime class, which is not carried at this position yet" to
+      "return the runtime class from a synchronous member instead"
+}
+
+/**
  * The wire the always-emitted `NugetMarshal` text is spelled for when a module has no bound box on
  * the `BoundUnboxers` table: [csharpHelperMembers] and [csharpErasedTakeCall] render it either way,
  * dead or not.

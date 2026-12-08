@@ -279,30 +279,10 @@ private sealed interface ForwardBridgeSlotOutcome {
  */
 private const val CARRIED_TYPES: String = "the types an ordinary class member takes and returns"
 
-/** ADR-245: a bound C# interface as a `suspend` result or a `Flow` element, not marshalled yet. */
-private const val BOUND_ASYNC_REASON: String =
-  "awaits or emits a bound C# interface, which is not marshalled yet"
-
-private const val BOUND_ASYNC_HINT: String =
-  "return the bound interface from a synchronous member instead"
-
-/** ADR-245 decision 13: a WinRT runtime class awaited or emitted, a later slice's. */
-private const val WINRT_ASYNC_REASON: String =
-  "awaits or emits a WinRT runtime class, which is not carried at this position yet"
-
-private const val WINRT_ASYNC_HINT: String =
-  "return the runtime class from a synchronous member instead"
-
-/** The reason and hint refusing this type awaited or emitted by a slot; null when it is no bound
- *  interface. Spelled per wire, so a WinRT runtime class is never called a C# interface. */
-private fun KSType.boundAsyncRefusal(classifier: ForwardBridgeTypeClassifier): Pair<String, String>? {
-  val bound: BridgeType.BoundInterface =
-    classifier.classify(this).unwrapNullable() as? BridgeType.BoundInterface ?: return null
-  return when (bound.wire) {
-    BoundWire.GcHandle -> BOUND_ASYNC_REASON to BOUND_ASYNC_HINT
-    is BoundWire.Com -> WINRT_ASYNC_REASON to WINRT_ASYNC_HINT
-  }
-}
+/** ADR-245: the reason and hint refusing this type as a slot's `suspend` result or `Flow`
+ *  element, spelled by its wire ([asyncSlotRefusal]); null when it is no bound type. */
+private fun KSType.boundAsyncRefusal(classifier: ForwardBridgeTypeClassifier): Pair<String, String>? =
+  (classifier.classify(this).unwrapNullable() as? BridgeType.BoundInterface)?.wire?.asyncSlotRefusal()
 
 /**
  * ADR-084 / ADR-064: the named skip for a reachable interface whose walk refused, naming every

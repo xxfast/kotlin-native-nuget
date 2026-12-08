@@ -2,9 +2,11 @@ package io.github.xxfast.kotlin.native.nuget
 
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -189,6 +191,28 @@ class NugetWinRTNameTableTest {
       kinds,
       "expected every annotated type with a TYPE_NAME, and only those",
     )
+  }
+
+  /**
+   * The table task under the configuration cache, as `nugetStageInterop`'s TestKit run: stored,
+   * then reused with the task up to date. It resolves the klibs and the reader through dependency
+   * resolution only, never KGP's `downloadKotlinNativeDistribution`, so no KSP task is needed.
+   */
+  @Test
+  fun `the table task stores in and reuses the configuration cache`(@TempDir dir: File) {
+    fixture(dir, winrt = true)
+    fun run(): BuildResult =
+      runner(dir, NugetTaskNames.EXTRACT_WINRT_NAMES, "--configuration-cache").build()
+    val task = ":${NugetTaskNames.EXTRACT_WINRT_NAMES}"
+
+    val stored: BuildResult = run()
+    assertEquals(TaskOutcome.SUCCESS, stored.task(task)?.outcome)
+    assertContains(stored.output, "Configuration cache entry stored")
+    assertTrue(File(dir, "build/nuget-winrt/names.tsv").isFile, "expected the table written")
+
+    val reused: BuildResult = run()
+    assertEquals(TaskOutcome.UP_TO_DATE, reused.task(task)?.outcome)
+    assertContains(reused.output, "Configuration cache entry reused")
   }
 
   /**
