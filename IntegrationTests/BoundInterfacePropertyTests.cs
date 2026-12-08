@@ -290,6 +290,65 @@ public class BoundInterfacePropertyTests
 
     [Trait("Direction", "Reverse")]
     [Fact]
+    public void Paddock_Stray_NullableValueClassMethodResult()
+    {
+        Assert.Equal(typeof(IFeedable), StaticType(new Paddock("north").Stray()));
+        Assert.Null(new Paddock("").Stray());
+
+        IFeedable? billy = new Paddock("north").Stray();
+
+        Assert.NotNull(billy);
+        Assert.IsNotType<BarnCat>(billy);
+        Assert.Equal("Billy the barn goat", billy!.Describe());
+    }
+
+    // A value-class secondary constructor over a bound argument, C#- and Kotlin-implemented.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void Paddock_BoundConstructor_IsNamedAfterTheArgument()
+    {
+        using var barn = new Barn();
+
+        Assert.Equal("Oreo, black with a white middle", new Paddock(Oreo()).Name);
+        Assert.Equal("Billy the barn goat", new Paddock(barn.Greeter).Name);
+    }
+
+    // A value-class secondary constructor over a list: `IReadOnlyList<string>` needs its using.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void Tag_ListConstructor_JoinsTheNames()
+    {
+        Assert.Equal("Oreo-Mylo", new Tag(new[] { "Oreo", "Mylo" }, '-').Name);
+    }
+
+    private sealed class CatHerdsman(IFeedable tenant) : IHerdsman
+    {
+        public IFeedable Tenant { get; set; } = tenant;
+        public void Dispose() { }
+    }
+
+    // A C#-implemented Kotlin interface whose property is the bound interface: Kotlin reads it
+    // through `Wrap<IFeedable>` and writes it through `FromHandle<IFeedable>`. `Pen`'s lambdas over
+    // IFeedable already register its boxer in this package, so this row shows the slot works; the
+    // Tier 1 cell is what shows it no longer depends on a lambda being there.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void Stable_CSharpHerdsman_TenantCrossesBothWays()
+    {
+        using var stable = new Stable();
+        BarnCat oreo = Oreo();
+        BarnCat mylo = Mylo();
+        var herdsman = new CatHerdsman(oreo);
+
+        Assert.Same(oreo, stable.Inspect(herdsman));
+        stable.Install(herdsman, mylo);
+
+        Assert.Same(mylo, herdsman.Tenant);
+        Assert.Same(mylo, stable.Inspect(herdsman));
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
     public void Paddock_LodgeAndEcho_BoundArgumentOnAValueClassMember()
     {
         var paddock = new Paddock("north");
@@ -334,6 +393,19 @@ public class BoundInterfacePropertyTests
 
         Assert.Equal(4, mylo.LegsOrNone);
         Assert.Equal(4, mylo.LegsOrNone);
+    }
+
+    // The same getter over Billy's bridge: the token probe resolves it to the Kotlin goat and frees
+    // the presence call's GCHandle there and then, so a value call reusing it reads a freed handle.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void LegsOrNone_TwoCallGetter_OverAKotlinGoat_ReadsTwice()
+    {
+        using var barn = new Barn();
+        IFeedable billy = barn.Greeter;
+
+        Assert.Equal(4, billy.LegsOrNone);
+        Assert.Equal(4, billy.LegsOrNone);
     }
 
     [Trait("Direction", "Reverse")]
