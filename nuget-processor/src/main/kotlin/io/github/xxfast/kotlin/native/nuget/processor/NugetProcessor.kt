@@ -1408,13 +1408,15 @@ internal fun warnRefusedLegacyRouteMembers(
           member, "$owner.${member.simpleName.asString()}", ownerDeclaration,
         )
       }
-      // ADR-245: `I<Name>` drops a member that awaits or emits a bound C# interface. Only that
-      // refusal is named here; the interface's other legacy refusals keep their existing owners.
+      // ADR-245: `I<Name>` drops a member that awaits or emits a bound C# interface or a WinRT
+      // runtime class. Only that refusal is named here; the interface's other legacy refusals keep
+      // their existing owners.
       iface.getAllFunctions()
         .filter { method -> method.getVisibility() == Visibility.PUBLIC }
         .forEach { method ->
           val refusal: BridgeType.Unsupported = classifier.legacyRefusedReturnShape(method)
-            ?.second?.takeIf { it.isBoundInterfacePosition } ?: return@forEach
+            ?.second?.takeIf { it.isBoundInterfacePosition || it.winrtRefusal != null }
+            ?: return@forEach
           val declaration = "$owner.${method.simpleName.asString()}"
           refusedDependency(
             method, declaration, refusal, ForwardSkipPosition.RETURN, ownerDeclaration,
@@ -1425,7 +1427,8 @@ internal fun warnRefusedLegacyRouteMembers(
         .forEach { property ->
           val refused: Pair<String, BridgeType.Unsupported?> =
             classifier.legacyRefusedFlowElementShape(property.type.resolve()) ?: return@forEach
-          if (refused.second?.isBoundInterfacePosition != true) return@forEach
+          val position: BridgeType.Unsupported = refused.second ?: return@forEach
+          if (!position.isBoundInterfacePosition && position.winrtRefusal == null) return@forEach
           add(
             refusedFlowProperty(
               property, "$owner.${property.simpleName.asString()}", refused, ownerDeclaration,

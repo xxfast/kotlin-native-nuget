@@ -5,6 +5,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeCla
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -109,7 +110,84 @@ class Tier1WinRTPositionMatrixTest {
       // A C# implementation of the Kotlin interface: Kotlin's argument adopted, C#'s result given.
       "NugetMarshal.FromHandle<$MEDIA>(arg0)",
       "NugetMarshal.WrapOwned<$MEDIA>(result)",
+      // A runtime-class receiver with defaulted parameters, read before the defaults' locals.
+      "public static string Clip(this $MEDIA receiver, int? start = null, string? label = null)",
+      // User parameters spelled like the generator's hoisted locals keep their own slots.
+      "public $MEDIA Rename($MEDIA nugetBound0, int? nugetBound1 = null)",
+      "public static int Shadow(this $MEDIA receiver, $MEDIA nugetBound0, int? receiver_ = null)",
+      // A value class's secondary constructor taking a runtime class.
+      "public Take($MEDIA source, int offset)",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+  }
+
+  /**
+   * ADR-245 decision 4 at the hoisted reads: each received COM pointer is released exactly once,
+   * after the call, on the receiver-plus-defaults dispatcher and the value-class constructor too
+   * (which read their bound inputs first, slice 2's review).
+   */
+  @Test
+  fun `every received pointer is released once after the call`() {
+    val kotlin: String = matrix.generatedFiles.filterKeys { it.endsWith(".kt") }.values
+      .joinToString("\n")
+    fun export(name: String): String {
+      val start: Int = kotlin.indexOf("@CName(\"$name\")")
+      assertTrue(start >= 0, "expected the export $name")
+      val end: Int = kotlin.indexOf("@CName(", start + 1).takeIf { it > 0 } ?: kotlin.length
+      return kotlin.substring(start, end)
+    }
+    mapOf(
+      "library_tier1_winrtmatrix__mediasource_clip" to listOf("receiver"),
+      "library_tier1_winrtmatrix__mediasource_shadow" to listOf("receiver", "nugetBound0"),
+      "library_tier1_winrtmatrix__editor_rename" to listOf("nugetBound0"),
+    ).forEach { (name, slots) ->
+      val body: String = export(name)
+      slots.forEach { slot ->
+        val release = "WinRTPlatformApi.releaseRaw(io.github.composefluent.winrt.runtime." +
+          "RawAddress($slot.toLong()))"
+        assertEquals(1, body.split(release).size - 1, "expected one release of `$slot`:\n$body")
+      }
+    }
+  }
+
+  /**
+   * Slice 2's review records a bound type on a C#-implemented interface's slots: in a module where
+   * only such a slot names the runtime class (no lambda, no erased position), the COM arms a C#
+   * implementation crosses through are still emitted, and both CsWinRT generations compile.
+   */
+  @Test
+  fun `an interface slot alone carries the COM arms`() {
+    val only: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Only.kt" to """
+          package tier1.winrtonly
+
+          import windows.media.core.MediaSource
+
+          interface Screen {
+            val now: MediaSource
+            fun show(source: MediaSource): Boolean
+          }
+
+          class Stage {
+            fun mount(screen: Screen): Boolean = screen.show(screen.now)
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(only.kspErrors.isEmpty(), "expected no error; kspErrors=${only.kspErrors}")
+    assertTrue(only.compiledClean, "expected the Kotlin to compile: ${only.compileErrors}")
+    val cs: String = code(only.generatedCSharp)
+    listOf(
+      "[typeof($MEDIA)] = static handle =>",
+      "NugetMarshal.FromHandle<$MEDIA>(arg0)",
+      "NugetMarshal.WrapOwned<$MEDIA>(result)",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(only, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
   }
 
   /** Later-slice shapes skip with `WINRT_UNSUPPORTED_SHAPE` naming the WinRT type. */
@@ -117,19 +195,32 @@ class Tier1WinRTPositionMatrixTest {
   fun `later-slice shapes skip naming the WinRT type`() {
     listOf(
       "attempt", "batch", "index", "stream", "relay", "register", "later", "await", "drain", "open",
+      "fetch", "fetchMaybe", "streamMaybe",
+    ).map { member -> "Editor.$member" }.plus(
+      // An interface's own `suspend` and `Flow` members, nullable or not, on `ILoader`.
+      listOf("Loader.load", "Loader.loadMaybe", "Loader.watch", "Loader.queue"),
     ).forEach { member ->
       assertTrue(
         matrix.kspWarnings.any { warning ->
-          "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in warning && "Editor.$member:" in warning &&
+          "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in warning && "$member:" in warning &&
             "`windows.media.core.MediaSource`" in warning
         },
         "expected WINRT_UNSUPPORTED_SHAPE naming MediaSource for $member; " +
           "kspWarnings=${matrix.kspWarnings}",
       )
     }
+    // A C# implementer of `ILoader` cannot cross, and the refusal says why in WinRT terms.
+    assertTrue(
+      matrix.kspWarnings.any { warning ->
+        "SKIPPED_UNIMPLEMENTABLE_INTERFACE" in warning && "winrtmatrix.Loader:" in warning &&
+          "awaits or emits a WinRT runtime class" in warning && "C# interface" !in warning
+      },
+      "expected the ILoader implementer bridge refused; kspWarnings=${matrix.kspWarnings}",
+    )
     // Positions closed to every type, WinRT or not, keep their own reason: a value class over a
-    // reference type with no value-class wire, and a `Flow` parameter of a plain class method.
-    listOf("winrtmatrix.Reel:", "Editor.feed:").forEach { member ->
+    // reference type with no value-class wire (and a member taking one), and a `Flow` parameter
+    // of a plain class method.
+    listOf("winrtmatrix.Reel:", "Editor.hold:", "Editor.feed:").forEach { member ->
       assertTrue(
         matrix.kspWarnings.any { warning -> "[nuget:SKIPPED_" in warning && member in warning },
         "expected $member to skip by name; kspWarnings=${matrix.kspWarnings}",
@@ -137,7 +228,8 @@ class Tier1WinRTPositionMatrixTest {
     }
     val cs: String = code(matrix.generatedCSharp)
     listOf("Attempt(", "Batch(", "Index(", "Stream(", "Relay(", "Register(", "LaterAsync(",
-      "AwaitAsync(", "DrainAsync(", "OpenAsync(").forEach { head ->
+      "AwaitAsync(", "DrainAsync(", "OpenAsync(", "FetchAsync(", "FetchMaybeAsync(",
+      "StreamMaybe(", "LoadAsync(", "LoadMaybeAsync(", "Watch(", "Hold(").forEach { head ->
       assertTrue(" $head" !in cs, "expected `$head` absent:\n$cs")
     }
     assertTrue("public Task<int> RestAsync(" in cs, "expected a plain suspend member to bind:\n$cs")
@@ -231,7 +323,21 @@ class Tier1WinRTPositionMatrixTest {
 
       @JvmInline
       value class Take(val number: Int) {
+        constructor(source: MediaSource, offset: Int = 0) : this(offset)
         fun stage(source: MediaSource): MediaSource = source
+      }
+
+      interface Loader {
+        suspend fun load(): MediaSource
+        suspend fun loadMaybe(): MediaSource?
+        fun watch(): Flow<MediaSource>
+        val queue: Flow<MediaSource?>
+        fun ping(): Int
+      }
+
+      // Reachable, so `ILoader` gets a C# implementer bridge that must not name those members.
+      class Booth {
+        fun seat(loader: Loader): Int = loader.ping()
       }
 
       @JvmInline
@@ -255,6 +361,11 @@ class Tier1WinRTPositionMatrixTest {
         fun stream(): Flow<MediaSource> = emptyFlow()
         fun batch(sources: List<MediaSource>) {}
         fun index(): Map<String, MediaSource> = emptyMap()
+        suspend fun fetch(): MediaSource = first
+        suspend fun fetchMaybe(): MediaSource? = null
+        fun streamMaybe(): Flow<MediaSource?> = emptyFlow()
+        fun rename(nugetBound0: MediaSource, nugetBound1: Int = 0): MediaSource = nugetBound0
+        fun hold(reel: Reel): Int = 0
         companion object {
           fun blank(): MediaSource = error("none")
         }
@@ -265,6 +376,8 @@ class Tier1WinRTPositionMatrixTest {
       val Editor.cover: MediaSource get() = first
       val Editor.title: String get() = "Oreo"
       fun Editor.splice(source: MediaSource): MediaSource = source
+      fun MediaSource.clip(start: Int = 0, label: String = "Mylo"): String = label
+      fun MediaSource.shadow(nugetBound0: MediaSource, receiver: Int = 0): Int = receiver
       """.trimIndent()
 
     val matrix: Tier1Result by lazy {
