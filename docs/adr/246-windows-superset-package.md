@@ -118,7 +118,7 @@ Not built in slice 3.
 - The nuspec gains a `net10.0-windows10.0.<B>.0` dependency group: the `net10.0` dependencies plus each declared non-`Windows.` projection package. **Verified** (`DepFolder` spike): dependency groups are chosen independently of `contentFiles`.
 - DSL: `nuget { winrt { projection(namespace = "Microsoft.UI", packageId = "Microsoft.WindowsAppSDK", version = "1.6.250205002") } }`.
 - `targetFramework` keeps `net10.0` (the superset). As an opt-in Windows-only package it will also accept `netX.0-windows10.0.B.0` (four-part; other spellings get a named error) and `netX.0-windows10.0.B.1` with a warning: a `.1` package fails `.0` consumers with `NU1202` (**verified**). The assets key equals the csproj string for platform TFMs (**verified**), so `bind {}` works under `-windows`; the reverse restore project then needs `EnableWindowsTargeting=true` (**inferred**). Android and iOS never error under any TFM.
-- **As built today:** any `netX.0-windows...` `targetFramework` is refused at configuration with a message that names the superset as the way to ship Windows-only members.
+- **As built today:** any `netX.0-windows...` `targetFramework` is refused when a task reads it (`gradlew help` still succeeds), with a message that names the superset as the way to ship Windows-only members.
 
 ### 7. A staging task, then the pre-pack compile of every branch (amends ADR-138)
 
@@ -153,4 +153,3 @@ Branches 2 and 3 each run in their own directory (`obj/` never shared), add `Ena
 - `ForwardAbi.json` keeps schema 1. Every producer of a superset module carries markers; a markerless producer is refused with the rebuild message.
 - A `net10.0` consumer on Windows sees only common members; the docs name the minimum `-windows` TFM.
 - The pre-pack compile runs three times for a gated package; branch 3 needs network, and degrades to a warning offline unless strict.
-- Two producers that differ only in the order of the `using` list fail staging loudly (ROADMAP).

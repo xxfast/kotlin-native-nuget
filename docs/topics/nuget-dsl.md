@@ -9,6 +9,7 @@ Reference for the `nuget {}` extension.
 | `publish { }` | `NugetPublishConfig` | optional, omit for a consume-only project |
 | `dependencies { }` | `NugetDependencyScope` | optional, omit for a publish-only project |
 | `targetFramework` | `Property<String>` | no, default `net10.0` |
+| `winrt { }` | `NugetWinRTConfig` | optional, experimental; the Windows SDK build the `kotlin-winrt` gate names, see [`winrt { }`](#winrt-superset) |
 | `sources(...)` | `ListProperty<String>` | no, empty; feeds every dependency restores from, see [Declaring dependencies](declaring-dependencies.md#shared-feeds) |
 
 The `targetFramework` is the .NET target framework the generated package targets. It must be exactly `netX.0` with X of 10 or higher (the generated C# needs C# 14), and anything else fails the build. The package ships its C# under `contentFiles/cs/<tfm>/`, so a consumer project on a lower framework fails restore with `NU1202` instead of building without the generated code. The same value is used for the restore of bound dependencies and the pre-pack compile check. Platform frameworks such as `net10.0-android`, `netstandard` and .NET Framework are not supported.
@@ -234,38 +235,6 @@ pack-only host is a supported shape.</p>
 - A prebuilt RID name this plugin version does not know how to build is a warning only, since the
   RID set NuGet accepts is open and the tree may come from a newer plugin.
 
-### Windows-only members with `kotlin-winrt` (experimental) {id="winrt-superset"}
-
-A multi-RID package whose `mingwX64` target depends on [`kotlin-winrt`](https://github.com/compose-fluent/kotlin-winrt) can export declarations that only the Windows target has. They ship in the same `net10.0` package, behind a `#if` that only a Windows consumer on a recent enough SDK satisfies. A package without `kotlin-winrt` is unchanged: a declaration only one RID exports still fails the pack as described above.
-
-The gate needs the Windows SDK build the members were compiled against. It comes from `winrt-projections-windows-sdk` on the `mingwX64` classpath (version `10.0.<build>.0`), or from the DSL, which also takes precedence:
-
-```kotlin
-@file:OptIn(io.github.xxfast.kotlin.native.nuget.ExperimentalNugetWinRTApi::class)
-
-nuget {
-  winrt {
-    minWindowsSdkBuild = 19041  // 10240 or higher
-  }
-}
-```
-
-With neither, `nugetStageInterop` fails and names both options. A DSL value below the resolved projection's build logs a warning, because consumers on that build would compile members built against a newer SDK.
-
-What a consumer sees:
-
-- `net10.0` on any OS, and `net10.0-windows` below the gate build, compile only the declarations every RID exports.
-- `net10.0-windows10.0.<build>.0` or higher also gets the Windows-only declarations.
-
-Limits today:
-
-- Only whole declarations gate. A Windows-only member inside a class every target exports still fails the pack.
-- `targetFramework` stays `net10.0`; a `-windows` framework is refused at configuration.
-- `kotlin-winrt` types do not cross to C# yet, so the gate currently serves plain-typed Windows-only declarations.
-- The API is experimental and outside the stability guarantee.
-
-When something is gated, `nugetCompileInterop` also compiles the staged C# for `net10.0-windows10.0.<build>.0` and `net10.0-windows10.0.26100.1` (CsWinRT 3.0 preview). If the preview packages of the CsWinRT 3.0 branch cannot be restored, for example offline, that branch is skipped with a warning unless `strictCompileCheck` is on.
-
 ### Export scoping
 
 By default `NugetProcessor` bridges every public declaration in the module. `include`/`exclude`
@@ -430,6 +399,38 @@ both, or <code>exclude("&lt;pkg&gt;")</code> from one of the publishers. See
 <a href="forward-overview.md#duplicate-type-hazard">Publishing Kotlin to C#</a> for the rendered
 message.</p>
 </warning>
+
+## `winrt { }`, Windows-only members with `kotlin-winrt` (experimental) {id="winrt-superset"}
+
+A multi-RID package whose `mingwX64` target depends on [`kotlin-winrt`](https://github.com/compose-fluent/kotlin-winrt) can export declarations that only the Windows target has. They ship in the same `net10.0` package, behind a `#if` that only a Windows consumer on a recent enough SDK satisfies. A package without `kotlin-winrt` is unchanged: a declaration only one RID exports still fails the pack as described above.
+
+The gate needs the Windows SDK build the members were compiled against. It comes from `winrt-projections-windows-sdk` on the `mingwX64` classpath (version `10.0.<build>.0`), or from the DSL, which also takes precedence:
+
+```kotlin
+@file:OptIn(io.github.xxfast.kotlin.native.nuget.ExperimentalNugetWinRTApi::class)
+
+nuget {
+  winrt {
+    minWindowsSdkBuild = 19041  // 10240 or higher
+  }
+}
+```
+
+With neither, `nugetStageInterop` fails and names both options. A DSL value below the resolved projection's build logs a warning, because consumers on that build would compile members built against a newer SDK.
+
+What a consumer sees:
+
+- `net10.0` on any OS, and `net10.0-windows` below the gate build, compile only the declarations every RID exports.
+- `net10.0-windows10.0.<build>.0` or higher also gets the Windows-only declarations.
+
+Limits today:
+
+- Only whole declarations gate. A Windows-only member inside a class every target exports still fails the pack.
+- `targetFramework` stays `net10.0`; a `-windows` framework fails the build when a task reads it.
+- `kotlin-winrt` types do not cross to C# yet, so the gate currently serves plain-typed Windows-only declarations.
+- The API is experimental and outside the stability guarantee.
+
+When something is gated, `nugetCompileInterop` also compiles the staged C# for `net10.0-windows10.0.<build>.0` and `net10.0-windows10.0.26100.1` (CsWinRT 3.0 preview). If the preview packages of the CsWinRT 3.0 branch cannot be restored, for example offline, that branch is skipped with a warning unless `strictCompileCheck` is on.
 
 ## `dependencies { }`
 
