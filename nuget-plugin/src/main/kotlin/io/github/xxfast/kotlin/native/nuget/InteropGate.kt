@@ -85,14 +85,16 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
       val inside: Boolean = top.conditionals > 0
       val atRoot: Boolean = top === root
       require(inside || atRoot) {
-        "[nuget] '$text' at offset ${directive.start} in $context belongs to an '#if' outside the " +
-          "region it sits in. A conditional may not cross a '$MARKER_OPEN' boundary."
+        "[nuget] '$text' at offset ${directive.start} in $context belongs to an '#if' " +
+          "outside the region it sits in. A conditional may not cross a '$MARKER_OPEN' boundary."
       }
       if (name == "#endif" && top.conditionals > 0) top.conditionals--
     }
     if (name == "#region") {
       if (words.getOrNull(1) != "knnuget") {
-        stack.addLast(OpenRegion(null, winrt = false, fallback = false, owns = emptyList(), open = null))
+        val plain: OpenRegion =
+          OpenRegion(null, winrt = false, fallback = false, owns = emptyList(), open = null)
+        stack.addLast(plain)
         return@forEach
       }
       val line: MarkerLine = markerLine(source, directive, context)
@@ -102,12 +104,15 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
         require(tags.size == 1) {
           "[nuget] '$text' at offset ${directive.start} in $context: an else arm takes no key."
         }
-        stack.addLast(OpenRegion(emptyList(), winrt = false, fallback = true, owns = emptyList(), open = line))
+        val arm: OpenRegion =
+          OpenRegion(emptyList(), winrt = false, fallback = true, owns = emptyList(), open = line)
+        stack.addLast(arm)
         return@forEach
       }
       val winrt: Boolean = tags.firstOrNull() == WINRT_TAG
       val rest: List<String> = tags.drop(if (winrt) 1 else 0)
-      val owns: List<String> = rest.filter { it.startsWith(ABI_TAG) }.map { it.removePrefix(ABI_TAG) }
+      val owns: List<String> =
+        rest.filter { it.startsWith(ABI_TAG) }.map { it.removePrefix(ABI_TAG) }
       val keys: List<String> = rest.filterNot { it.startsWith(ABI_TAG) }
       require(keys.isNotEmpty()) {
         "[nuget] '$text' at offset ${directive.start} in $context has no key."
@@ -134,7 +139,12 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
     val line: MarkerLine = markerLine(source, directive, context)
     lines += line
     val region = InteropRegion(
-      requireNotNull(top.keys), top.winrt, top.owns, requireNotNull(top.open), line, top.children.toList(),
+      keys = requireNotNull(top.keys),
+      winrt = top.winrt,
+      owns = top.owns,
+      open = requireNotNull(top.open),
+      close = line,
+      children = top.children.toList(),
     )
     if (!top.fallback) {
       parent.children += region
@@ -147,8 +157,8 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
     val follows: Boolean = unpaired && touching
     val leaf: Boolean = region.children.isEmpty()
     require(follows && leaf) {
-      "[nuget] '$MARKER_OPEN $ELSE_TAG' at offset ${region.open.start} in $context does not directly " +
-        "follow a marked region, or holds markers of its own."
+      "[nuget] '$MARKER_OPEN $ELSE_TAG' at offset ${region.open.start} in $context does not " +
+        "directly follow a marked region, or holds markers of its own."
     }
     parent.children[parent.children.lastIndex] = requireNotNull(primary).copy(fallback = region)
   }
@@ -350,7 +360,9 @@ internal fun stageForwardInterop(
   val (windowsRids: List<ForwardProducerContract>, others: List<ForwardProducerContract>) =
     contracts.partition { it.producer.rid.startsWith("win-") }
   if (windowsRids.size > 1) {
-    compareForwardContracts(windowsRids.map { it to csharpContractTokens(unmarked(it), it.context) })
+    val windowsTokens: List<Pair<ForwardProducerContract, List<String>>> =
+      windowsRids.map { it to csharpContractTokens(unmarked(it), it.context) }
+    compareForwardContracts(windowsTokens)
   }
   val windows: ForwardProducerContract? = windowsRids.firstOrNull()
   val elsewhere: Set<String>? = others
