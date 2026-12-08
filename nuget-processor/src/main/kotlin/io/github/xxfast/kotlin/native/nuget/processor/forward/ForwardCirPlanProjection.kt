@@ -479,6 +479,8 @@ internal object ForwardCirPlanProjection {
         result.forwardPublicCsharpType(), "IntPtr", result.lambdaDelegateRead(call),
       )
       is BridgeType.Interface -> held(interfaceReturnExpression(type, result.backingType))
+      is BridgeType.BoundInterface ->
+        ValueClassMemberBody(type, "IntPtr", result.wire.csharpTakeCall(type, call))
       is BridgeType.Collection -> ValueClassMemberBody(
         type, "IntPtr", componentCollectionRead(call, result, csharpType = { it.csharpType() }),
       )
@@ -503,6 +505,8 @@ internal object ForwardCirPlanProjection {
             .copy(returnType = "${inner.forwardPublicCsharpType()}?")
           is BridgeType.Interface ->
             held(present + interfaceReturnExpression(inner.csharpType(), inner.backingType))
+          is BridgeType.BoundInterface ->
+            held(inner.wire.csharpTakeNullable(inner.csharpType(), "nativeResult"))
           is BridgeType.Collection -> held(
             present +
                 componentCollectionRead("nativeResult", inner, csharpType = { it.csharpType() }),
@@ -523,7 +527,6 @@ internal object ForwardCirPlanProjection {
             }
 
           BridgeType.Unit,
-          is BridgeType.BoundInterface,
           is BridgeType.Nullable,
           is BridgeType.Callback,
           is BridgeType.AsyncCallback,
@@ -539,7 +542,6 @@ internal object ForwardCirPlanProjection {
 
       is BridgeType.Primitive,
       BridgeType.Char,
-      is BridgeType.BoundInterface,
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
       is BridgeType.FlowSource,

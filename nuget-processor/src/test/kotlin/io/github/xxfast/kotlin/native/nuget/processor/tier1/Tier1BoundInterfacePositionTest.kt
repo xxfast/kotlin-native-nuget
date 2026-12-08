@@ -312,6 +312,339 @@ class Tier1BoundInterfacePositionTest {
     }
   }
 
+  /** The consumer half of a C# compile: the bound interface the manifest names. */
+  private val consumerFeedable: String =
+    "namespace Test.Menagerie { public interface IFeedable { string Describe(); } }"
+
+  private fun assertCompiles(result: Tier1Result) {
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, consumerFeedable)
+    assertTrue(build.exitCode == 0, "expected the generated C# to compile:\n${build.log}")
+  }
+
+  /** The text of the C# member that starts at [head], up to its closing brace at member depth. */
+  private fun member(cs: String, head: String): String {
+    val start: Int = cs.indexOf(head)
+    assertTrue(start >= 0, "expected `$head` in the C#:\n$cs")
+    return cs.substring(start, cs.indexOf("\n        }\n", start))
+  }
+
+  /**
+   * A value class's members: a bound result rides the shipped no-error-slot value-class route, on
+   * the same GCHandle take a class member's result uses, nullable and not, getter and method. A
+   * bound ARGUMENT needs the ordinary route's hoisted prelude, so such a member moves there; the
+   * shipped route spells arguments inline and named a `feedableHandle` it never declared.
+   */
+  @Test
+  fun `a value class member binds a bound interface result and argument`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStub,
+        "Fixture.kt" to """
+          package tier1.boundvalueclass
+
+          import bound.menagerie.IFeedable
+
+          value class Paddock(val name: String) {
+            val goat: IFeedable? get() = null
+            val keeperOrNull: IFeedable get() = error("none")
+            fun keeper(): IFeedable = error("none")
+            fun lodge(feedable: IFeedable): String = name
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(
+      result.kspWarnings.none { "Paddock" in it },
+      "expected every Paddock member to bind; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = result.generatedCSharp
+    val take = "NugetMarshal.TakeGcHandle<global::Test.Menagerie.IFeedable>"
+    assertTrue(
+      "public global::Test.Menagerie.IFeedable Keeper() => $take(Native_Keeper(" in cs,
+      "expected the non-null method result's take:\n$cs",
+    )
+    assertTrue(
+      "public global::Test.Menagerie.IFeedable KeeperOrNull => $take(Native_GetKeeperOrNull(" in cs,
+      "expected the non-null getter's take:\n$cs",
+    )
+    val goat: String = member(cs, "public global::Test.Menagerie.IFeedable? Goat")
+    assertTrue(
+      "return nativeResult == IntPtr.Zero ? null : $take(nativeResult);" in goat,
+      "expected the nullable getter's null-pointer take:\n$goat",
+    )
+    val lodge: String = member(cs, "public string Lodge(")
+    assertTrue(
+      "IntPtr feedableHandle = IntPtr.Zero;" in lodge &&
+        "if (feedableHandle != IntPtr.Zero) GCHandle.FromIntPtr(feedableHandle).Free();" in lodge,
+      "expected the bound argument on the ordinary route's hoisted prelude:\n$lodge",
+    )
+    assertTrue(
+      "bound.menagerie.nugetIFeedableHandleOut(" in result.generated.orEmpty(),
+      "expected the Kotlin result to cross through the funnel; generated=${result.generated}",
+    )
+    assertCompiles(result)
+  }
+
+  /**
+   * ADR-245 decision 4 on the property route: a bound extension receiver's GCHandle is hoisted,
+   * zeroed after each call that consumes it and freed in the `finally` while still non-zero, so a
+   * setter value refused after it (`value ?? throw`, a null list element) cannot leak it. The
+   * ADR-079 two-call getter mints a fresh one for its `_value` call: the presence call's was
+   * Kotlin's from the moment it returned.
+   */
+  @Test
+  fun `a bound extension receiver is handed over per call and freed when the setter value throws`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStub,
+        "Fixture.kt" to """
+          package tier1.boundreceiver
+
+          import bound.menagerie.IFeedable
+
+          var IFeedable.nick: String get() = "" set(value) {}
+          var IFeedable.pals: List<String> get() = emptyList() set(value) {}
+          var IFeedable.weight: Int? get() = null set(value) {}
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    val cs: String = result.generatedCSharp
+    val give = "receiverHandle = GCHandle.ToIntPtr(GCHandle.Alloc(receiver));"
+    val handOver = "receiverHandle = IntPtr.Zero;"
+    val free = "if (receiverHandle != IntPtr.Zero) GCHandle.FromIntPtr(receiverHandle).Free();"
+    val nick: String = member(cs, "public string Nick")
+    val setter: String = nick.substring(nick.indexOf("set\n"))
+    val declared: Int = setter.indexOf("IntPtr receiverHandle = IntPtr.Zero;")
+    val given: Int = setter.indexOf(give)
+    val guard: Int = setter.indexOf("value ?? throw new ArgumentNullException(nameof(value))")
+    val handedOver: Int = setter.indexOf(handOver, guard)
+    val freed: Int = setter.indexOf(free)
+    assertTrue(
+      declared in 0 until given && given < guard && guard < handedOver && handedOver < freed &&
+        setter.lastIndexOf("finally", freed) > handedOver,
+      "expected the Nick setter to hoist, give, guard, hand over, then free in a finally:\n$setter",
+    )
+    val pals: String = member(cs, "public IReadOnlyList<string> Pals")
+    val palsSetter: String = pals.substring(pals.indexOf("set\n"))
+    assertTrue(
+      palsSetter.indexOf(give) < palsSetter.indexOf("valueHandle = NugetMarshal.CreateList(") &&
+        free in palsSetter,
+      "expected the receiver given before the list is built, and freed in the finally:\n$palsSetter",
+    )
+    val weight: String = member(cs, "public int? Weight")
+    val presence: Int = weight.indexOf("Native_IfeedableGetWeight(receiverHandle, out IntPtr error);")
+    val regiven: Int = weight.indexOf(give, presence)
+    val value: Int = weight.indexOf("Native_IfeedableGetWeightValue(receiverHandle, out IntPtr error2);")
+    assertTrue(
+      presence >= 0 && weight.indexOf(handOver, presence) < regiven && regiven < value &&
+        weight.indexOf(handOver, value) > value,
+      "expected the two-call getter to hand over, mint afresh, and hand over again:\n$weight",
+    )
+    // The has-value setter's two branches each call once, so each hands over after its own call:
+    // a branch without it would leave the `finally` freeing a handle Kotlin already took.
+    val dispatch: String = weight.substring(weight.indexOf("set\n"))
+    listOf(
+      "Native_IfeedableSetWeight(receiverHandle, value.Value, out IntPtr error);",
+      "Native_IfeedableSetWeightNull(receiverHandle, out IntPtr error);",
+    ).forEach { call ->
+      val at: Int = dispatch.indexOf(call)
+      assertTrue(
+        at >= 0 && dispatch.substring(at).lines()[1].trim() == handOver,
+        "expected `$handOver` as the statement after `$call`:\n$dispatch",
+      )
+    }
+    assertCompiles(result)
+  }
+
+  /**
+   * ADR-245 decision 4 on the legacy `Flow`, `StateFlow` and `SharedFlow` parameter routes: every
+   * call site (the collect delegate, the re-invoked mint, the `.Value` read, the held acquire, the
+   * nullable probe) declares the bound argument's handle, gives it inside the `try`, hands it over
+   * after the call and frees it in the `finally`. None mints it inline in the call any more.
+   */
+  @Test
+  fun `a bound argument on the Flow routes is hoisted and freed when a later argument throws`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStub,
+        "Fixture.kt" to """
+          package tier1.boundflow
+
+          import bound.menagerie.IFeedable
+          import kotlinx.coroutines.flow.*
+
+          class Herd {
+            fun watch(f: IFeedable, name: String): Flow<Int> = emptyFlow()
+            fun watchMaybe(f: IFeedable, name: String): Flow<Int>? = null
+            fun state(f: IFeedable, name: String): StateFlow<Int> = MutableStateFlow(0)
+            fun held(f: IFeedable, name: String): MutableStateFlow<Int> = MutableStateFlow(0)
+            fun shared(f: IFeedable, name: String): SharedFlow<Int> = MutableSharedFlow()
+          }
+
+          fun IFeedable.watchFrom(name: String): Flow<Int> = emptyFlow()
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+      libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
+    )
+
+    assertTrue(
+      result.kspWarnings.none { "Herd" in it || "watchFrom" in it },
+      "expected every Flow member to bind; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = result.generatedCSharp
+    val gives: List<String> = Regex("""[^\n]*GCHandle\.ToIntPtr\(GCHandle\.Alloc\((f|receiver)\)\)[^\n]*""")
+      .findAll(cs).map { it.value.trim() }.toList()
+    assertTrue(gives.size >= 10, "expected a give per Flow call site:\n${gives.joinToString("\n")}")
+    assertTrue(
+      gives.all { line -> Regex("""^(f|receiver)Handle = GCHandle""").containsMatchIn(line) },
+      "expected every give to be a hoisted statement, never inline in a call:\n" +
+        gives.joinToString("\n"),
+    )
+    val frees: Int = Regex("""if \((f|receiver)Handle != IntPtr\.Zero\) GCHandle\.FromIntPtr\((f|receiver)Handle\)\.Free\(\);""")
+      .findAll(cs).count()
+    assertTrue(frees == gives.size, "expected a finally free per give: ${gives.size} gives, $frees frees")
+    assertCompiles(result)
+  }
+
+  /**
+   * ADR-245 decision 4, Kotlin's half: C# stops owning a transfer GCHandle once the call returns,
+   * so Kotlin reads every bound argument before any lowering that can throw (an enum ordinal out
+   * of range, a value class's `init`). Otherwise the handle reaches neither side's release.
+   */
+  @Test
+  fun `Kotlin reads a bound argument before any other lowering`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStub,
+        "Fixture.kt" to """
+          package tier1.boundfirst
+
+          import bound.menagerie.IFeedable
+
+          enum class Mood { CALM }
+
+          value class Gate(val n: Int) { init { require(n > 0) } }
+
+          class Herd {
+            fun pick(mood: Mood, gate: Gate, f: IFeedable): Int = 0
+          }
+
+          var Gate.keeper: IFeedable
+            get() = error("none")
+            set(value) {}
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    val kotlin: String = result.generated.orEmpty()
+    val pick: String = kotlin.substring(kotlin.indexOf("herd_pick\")"))
+    val read: Int = pick.indexOf("(bound.menagerie.nugetIFeedableValue(f)).let { nugetBound0 ->")
+    assertTrue(
+      read >= 0 && read < pick.indexOf("Mood.entries[mood]") && read < pick.indexOf("Gate(gate)"),
+      "expected the bound read ahead of the enum and value class lowerings:\n${pick.take(600)}",
+    )
+    // A setter: the value's read comes before the value-class receiver is rebuilt.
+    val keeper: String = kotlin.substring(kotlin.indexOf("gate_set_keeper\")"))
+    val value: Int = keeper.indexOf("(bound.menagerie.nugetIFeedableValue(value)).let {")
+    assertTrue(
+      value >= 0 && value < keeper.indexOf("Gate(receiver)"),
+      "expected the setter's bound value read ahead of the receiver's lowering:\n${keeper.take(600)}",
+    )
+  }
+
+  /**
+   * The shipped value-class route spells its arguments inline, with no prelude, so a member taking
+   * an argument built into a call-scoped handle named a local it never declared (CS0103). Such a
+   * member now rides the ordinary route, as a bound argument does, with its prelude and `finally`.
+   */
+  @Test
+  fun `a value class member taking a handle-built argument rides the ordinary route`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.valueclassprelude
+
+          interface Pet { fun name(): String }
+
+          data class Point(val x: Int, val y: Int)
+
+          @JvmInline
+          value class Tag(val name: String) {
+            fun tags(names: List<String>): Int = names.size
+            fun bytes(data: ByteArray): Int = data.size
+            fun pet(pet: Pet): String = pet.name()
+            fun at(point: Point?): Int = point?.x ?: 0
+            fun plain(count: Int): Int = count
+          }
+        """.trimIndent(),
+      ),
+    )
+
+    assertTrue(
+      result.kspWarnings.none { "Tag" in it },
+      "expected every Tag member to bind; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = result.generatedCSharp
+    listOf("Tags", "Bytes", "Pet", "At").forEach { method ->
+      assertTrue(
+        Regex("""private static extern \w+ Native_$method\([^\n]*out IntPtr error\);""")
+          .containsMatchIn(cs),
+        "expected `$method` on the ordinary route's error-slot extern:\n$cs",
+      )
+    }
+    assertTrue(
+      Regex("""private static extern int Native_Plain\([^\n]*int count\);""").containsMatchIn(cs),
+      "expected an inline argument to keep the shipped value-class route:\n$cs",
+    )
+    assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
+    assertTrue(
+      Tier1CSharpCompile.compile(result, "").exitCode == 0,
+      "expected the generated C# to compile",
+    )
+  }
+
+  /**
+   * A legacy route's wire containers are declared zero before the `try` and built inside it, so a
+   * second build that throws (a null element) still reaches the `finally` that disposes the first.
+   */
+  @Test
+  fun `a legacy route builds every wire container inside its try`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.legacycontainers
+
+          class Shelf {
+            suspend fun both(a: List<String>, b: List<String>): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
+    )
+
+    val both: String = member(result.generatedCSharp, "public Task<int> BothAsync(")
+    val tryAt: Int = both.indexOf("try", both.indexOf("IntPtr bHandle = IntPtr.Zero;"))
+    listOf("a", "b").forEach { name ->
+      val declared: Int = both.indexOf("IntPtr ${name}Handle = IntPtr.Zero;")
+      val built: Int = both.indexOf("${name}Handle = NugetMarshal.CreateList(")
+      assertTrue(
+        declared in 0 until tryAt && built > tryAt,
+        "expected `$name`'s container declared before the try and built inside it:\n$both",
+      )
+    }
+    assertTrue(
+      Tier1CSharpCompile.compile(result, "").exitCode == 0,
+      "expected the generated C# to compile",
+    )
+  }
+
   private fun wrapFixtureCSharp(): String = Tier1Harness.run(
     sources = mapOf(
       "Bound.kt" to boundStub,

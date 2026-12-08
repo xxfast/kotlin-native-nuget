@@ -236,6 +236,108 @@ public class BoundInterfacePropertyTests
 
     [Trait("Direction", "Reverse")]
     [Fact]
+    public async Task Barn_LodgeWatch_BoundArgumentThenString_Collects()
+    {
+        using var barn = new Barn();
+
+        var lines = new List<string>();
+        await foreach (string line in barn.LodgeWatch(Mylo(), "Oreo")) lines.Add(line);
+
+        Assert.Equal(new[] { "Oreo lodges with Mylo, brown and creamy" }, lines);
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public async Task Barn_LodgeWatch_NullName_ThrowsTheNullGuardsException()
+    {
+        using var barn = new Barn();
+
+        ArgumentNullException refused = await Assert.ThrowsAsync<ArgumentNullException>(async () =>
+        {
+            await foreach (string _ in barn.LodgeWatch(Oreo(), null!)) { }
+        });
+
+        Assert.Equal("name", refused.ParamName);
+    }
+
+    // A value class's members: the getter and Keeper ride the shipped no-error-slot value-class
+    // route, Lodge and Echo the ordinary route (a bound argument needs its prelude).
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void Paddock_Goat_NullableValueClassGetter()
+    {
+        Assert.Equal(typeof(IFeedable), StaticType(new Paddock("north").Goat));
+        Assert.Null(new Paddock("").Goat);
+
+        IFeedable? billy = new Paddock("north").Goat;
+
+        Assert.NotNull(billy);
+        Assert.IsNotType<BarnCat>(billy);
+        Assert.Equal("Billy the barn goat", billy!.Describe());
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void Paddock_Keeper_ValueClassMethodResult()
+    {
+        Assert.Equal(typeof(IFeedable), StaticType(new Paddock("north").Keeper()));
+
+        IFeedable billy = new Paddock("north").Keeper();
+
+        Assert.Equal("Billy the barn goat", billy.Describe());
+        Assert.Equal(4, billy.Legs);
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void Paddock_LodgeAndEcho_BoundArgumentOnAValueClassMember()
+    {
+        var paddock = new Paddock("north");
+        BarnCat mylo = Mylo();
+
+        Assert.Equal("Oreo, black with a white middle lodges in north", paddock.Lodge(Oreo()));
+        Assert.Same(mylo, paddock.Echo(mylo));
+    }
+
+    // ADR-245 decision 4 on the property route: the receiver's GCHandle and the value's guard.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void BarnName_BoundExtensionReceiver_GetsAndSets()
+    {
+        BarnCat oreo = Oreo();
+
+        Assert.Equal("Oreo, black with a white middle", oreo.BarnName);
+        oreo.BarnName = "Cookie";
+
+        Assert.Equal("Cookie", oreo.Nickname);
+        Assert.Equal("Cookie", oreo.BarnName);
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void BarnName_NullValue_ThrowsTheNullGuardsException()
+    {
+        BarnCat oreo = Oreo();
+
+        ArgumentNullException refused = Assert.Throws<ArgumentNullException>(() => oreo.BarnName = null!);
+
+        Assert.Equal("value", refused.ParamName);
+        Assert.Null(oreo.Nickname);
+    }
+
+    // The two-call getter: the presence call and the value call each take their own GCHandle.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void LegsOrNone_TwoCallGetter_OverABoundReceiver_ReadsTwice()
+    {
+        BarnCat mylo = Mylo();
+
+        Assert.Equal(4, mylo.LegsOrNone);
+        Assert.Equal(4, mylo.LegsOrNone);
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
     public void Henhouse_KeeperAndLodger_ObjectOwner()
     {
         IFeedable? before = Henhouse.Lodger;

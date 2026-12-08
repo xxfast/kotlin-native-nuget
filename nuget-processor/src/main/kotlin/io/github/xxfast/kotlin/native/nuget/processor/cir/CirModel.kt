@@ -1730,7 +1730,7 @@ internal data class CirParameter(
   // the parameter is no C# variable (a struct's own member reads its receiver off `this`).
   val keepAlive: String? = null,
   // ADR-245 decision 4: a bound C# interface's transfer handle on a legacy route. Inline in the
-  // call ([nativeArgumentExpression]) everywhere but the `suspend` route, which hoists it
+  // call ([nativeArgumentExpression]) until the `suspend` and `Flow` routes hoist it
   // ([hoistingBoundTransfers]) so a later argument's throw frees what Kotlin never received.
   val boundTransfer: CirBoundTransfer? = null,
 ) {

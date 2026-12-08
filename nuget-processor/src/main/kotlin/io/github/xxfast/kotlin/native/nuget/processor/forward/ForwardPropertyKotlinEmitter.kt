@@ -479,6 +479,11 @@ private fun FileSpec.Builder.addSetter(
     assignsNull == true -> "$expression = null"
     trampoline != null && plan.type.unwrapNullable() is BridgeType.TypeParameter ->
       "$expression = ${plan.trampolinedValueExpression(trampoline)}"
+    // ADR-245 decision 4: the bound value's read takes its transfer GCHandle, which C# stops
+    // owning once this call returns, so it runs before the receiver's lowering (an enum ordinal,
+    // a value class's `init`) can throw.
+    plan.type.unwrapNullable() is BridgeType.BoundInterface ->
+      "(${plan.valueExpression()}).let { nugetBoundValue -> $expression = nugetBoundValue }"
     else -> "$expression = ${plan.valueExpression()}"
   }
   builder.addCode(unitBody(assignment, "errorOut"), cOpaquePointerVar, nugetHandles)

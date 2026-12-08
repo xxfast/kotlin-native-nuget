@@ -1,5 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.test.menagerie
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import test.menagerie.IFeedable
 
 // ADR-245 slice 2: the bound C# interface ([IFeedable], ADR-088) at the positions [Farm] leaves
@@ -53,6 +55,9 @@ class Barn {
 
   /** The `suspend` twin of [lodge]: the same sibling on the legacy `suspend` parameter route. */
   suspend fun lodgeLater(feedable: IFeedable, name: String): String = lodge(feedable, name)
+
+  /** The `Flow` twin of [lodge], on the legacy `Flow` parameter route: one line per collect. */
+  fun lodgeWatch(feedable: IFeedable, name: String): Flow<String> = flowOf(lodge(feedable, name))
 }
 
 /** The object owner: a nullable `var` and a Kotlin-implemented `val`. */
@@ -60,4 +65,23 @@ object Henhouse {
   val keeper: IFeedable = Billy()
 
   var lodger: IFeedable? = null
+}
+
+/**
+ * A bound interface on a value class's members. The getter and [keeper] ride the shipped
+ * no-error-slot value-class route; [lodge] and [echo] take a bound argument, so they ride the
+ * ordinary route, whose prelude owns the transfer handle.
+ */
+value class Paddock(val name: String) {
+  /** Nullable getter: null for an empty paddock, Billy otherwise. */
+  val goat: IFeedable? get() = if (name.isEmpty()) null else Billy()
+
+  /** Non-null method result: always Billy. */
+  fun keeper(): IFeedable = Billy()
+
+  /** A bound argument on a value-class member. */
+  fun lodge(feedable: IFeedable): String = "${feedable.describe()} lodges in $name"
+
+  /** A C# argument handed straight back: the same C# object must come out. */
+  fun echo(feedable: IFeedable): IFeedable = feedable
 }

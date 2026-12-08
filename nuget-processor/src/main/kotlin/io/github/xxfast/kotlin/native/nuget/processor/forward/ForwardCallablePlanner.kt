@@ -1756,9 +1756,22 @@ internal class ForwardCallablePlanner(
           method.hasNullableLegacyFlowReturn() -> ForwardPlanSkipReason.FLOW_PROTOCOL
           else -> null
         }
+        // ADR-245 decision 4: a bound argument's transfer handle needs the ordinary route's hoisted
+        // prelude and `finally`, and so does every argument built into a call-scoped handle (a
+        // collection, bytes, an interface's transfer handle, a value's transient instance). The
+        // shipped value-class route spells its arguments inline with no prelude, so it named a
+        // local it never declared (CS0103). On the ordinary route the member gains an error slot.
+        val takesPrelude: Boolean = method.parameters.any { parameter ->
+          val type: BridgeType = classifier.classifyParameter(parameter.type.resolve()).unwrapNullable()
+          type is BridgeType.BoundInterface || type is BridgeType.Collection ||
+            type == BridgeType.ByteArray || type is BridgeType.Interface ||
+            type is BridgeType.DataValue
+        }
         if (structuralReason != null) {
           ForwardCallableCatalogEntry.Skipped(symbol, structuralReason, node = method)
-        } else if (method.typeParameters.isNotEmpty() || method.isMemberExtension()) {
+        } else if (
+          method.typeParameters.isNotEmpty() || method.isMemberExtension() || takesPrelude
+        ) {
           // ADR-225: a member's own `T` rides ADR-197's boxed wire on the ordinary route, which
           // the shipped no-error-slot value-class emitter has no result arm for.
           // ADR-238: so does a member extension, its receiver leading the parameters.

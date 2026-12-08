@@ -326,7 +326,10 @@ class Tier1LegacyRouteCollectionParameterTest {
       "public Task<int> CountOfAsync(IReadOnlyList<string>? kinds, " +
           "IReadOnlyList<global::Interop.Treats.Treat>? treats",
       "public static Task<int> ForgetSomeAsync(IReadOnlySet<string>? ids",
-      "IntPtr kindsHandle = kinds != null ? NugetMarshal.CreateList(" +
+      // Declared zero ahead of the `try`, built inside it, so a later build that throws still
+      // reaches the `finally`.
+      "IntPtr kindsHandle = IntPtr.Zero;",
+      "kindsHandle = kinds != null ? NugetMarshal.CreateList(" +
         "global::System.Linq.Enumerable.Select(kinds, x => " +
         "${nonNullStringOrThrow("x", "kinds")})) : IntPtr.Zero;",
       "if (kindsHandle != IntPtr.Zero) NugetMarshal.Dispose(kindsHandle);",
@@ -362,7 +365,8 @@ class Tier1LegacyRouteCollectionParameterTest {
           "IReadOnlyList<string>?> tags = default, CancellationToken cancellationToken = default)",
       "public KotlinFlow<string> Picks(string cat, global::Kotlin.Native.Interop.KotlinOptional<" +
           "IReadOnlySet<string>?> tags = default)",
-      "IntPtr tagsHandle = tags.Value != null ? NugetMarshal.CreateList(" +
+      "IntPtr tagsHandle = IntPtr.Zero;",
+      "tagsHandle = tags.Value != null ? NugetMarshal.CreateList(" +
         "global::System.Linq.Enumerable.Select(tags.Value, x => " +
         "${nonNullStringOrThrow("x", "tags")})) : IntPtr.Zero;",
       "tags.HasValue, tagsHandle",

@@ -98,22 +98,34 @@ internal fun List<CirParameter>.hasCollectionHandles(): Boolean =
  * ADR-245 decision 4 on the legacy `suspend` route: every bound transfer handle (the receiver's
  * included) moves out of the call expression into a local [collectionScopedCall] owns, so a later
  * argument that throws (`name ?? throw`, inline in the same call) frees the handle Kotlin never
- * received. Every other legacy route keeps the inline mint.
+ * received.
  */
 internal fun CirMethod.hoistingBoundTransfers(): CirMethod {
   val all: List<CirParameter> = listOfNotNull(asyncReceiver) + parameters
   if (all.none { parameter -> parameter.boundTransfer != null }) return this
   val taken: MutableSet<String> = all.localScopeNames()
-  fun hoisted(parameter: CirParameter): CirParameter {
-    val transfer: CirBoundTransfer = parameter.boundTransfer ?: return parameter
-    val local: String = freshName("${parameter.name.removePrefix("@")}Handle", taken)
-      .also { local -> taken += local }
-    return parameter.copy(
-      nativeArgumentExpression = local,
-      boundTransfer = transfer.copy(local = local),
-    )
-  }
-  return copy(asyncReceiver = asyncReceiver?.let(::hoisted), parameters = parameters.map(::hoisted))
+  return copy(
+    asyncReceiver = asyncReceiver?.hoistedBoundTransfer(taken),
+    parameters = parameters.map { parameter -> parameter.hoistedBoundTransfer(taken) },
+  )
+}
+
+/**
+ * The legacy `Flow`/`StateFlow`/`SharedFlow` routes' twin of [CirMethod.hoistingBoundTransfers]:
+ * applied where the translator spells the call arguments, because those routes bake them into the
+ * member's body before any renderer runs. Every call site on those routes goes through
+ * [collectionScopedCall], which declares, gives, hands over and frees the hoisted local.
+ */
+internal fun List<CirParameter>.hoistingBoundTransfers(): List<CirParameter> {
+  if (none { parameter -> parameter.boundTransfer != null }) return this
+  val taken: MutableSet<String> = localScopeNames()
+  return map { parameter -> parameter.hoistedBoundTransfer(taken) }
+}
+
+private fun CirParameter.hoistedBoundTransfer(taken: MutableSet<String>): CirParameter {
+  val transfer: CirBoundTransfer = boundTransfer ?: return this
+  val local: String = freshName("${name.removePrefix("@")}Handle", taken).also { taken += it }
+  return copy(nativeArgumentExpression = local, boundTransfer = transfer.copy(local = local))
 }
 
 /**
@@ -147,14 +159,24 @@ internal fun List<CirParameter>.collectionScopedCall(
   }
   return buildList {
     add("$indent{")
+    // Every handle is declared zero ahead of the `try` and built inside it, so a later build that
+    // throws (a null element, a second `Wrap<T>`) still reaches the `finally` that frees the
+    // earlier ones. A box's `owned` flag is declared here too, for the `finally` to read.
     handles.forEach { parameter ->
-      val create = "IntPtr ${parameter.collectionHandleLocal} = ${parameter.collectionCreate};"
-      add("$indent    $create")
+      add("$indent    IntPtr ${parameter.collectionHandleLocal} = IntPtr.Zero;")
+      parameter.boxOwnedLocal?.let { owned -> add("$indent    bool $owned = false;") }
     }
     keys.forEach { parameter -> add("$indent    IntPtr ${parameter.asyncKeyLocal} = IntPtr.Zero;") }
     transfers.forEach { transfer -> add("$indent    IntPtr ${transfer.local} = IntPtr.Zero;") }
     add("$indent    try")
     add("$indent    {")
+    handles.forEach { parameter ->
+      val create: String = requireNotNull(parameter.collectionCreate).let { create ->
+        val owned: String = parameter.boxOwnedLocal ?: return@let create
+        create.replace("out bool $owned", "out $owned")
+      }
+      add("$indent        ${parameter.collectionHandleLocal} = $create;")
+    }
     keys.forEach { parameter ->
       add("$indent        ${parameter.asyncKeyLocal} = ${parameter.asyncKeyRegister};")
     }
@@ -611,7 +633,7 @@ internal fun legacyWireParameter(
     }
     // ADR-238: a fresh transfer GCHandle Kotlin's `nuget{Iface}Value` takes ownership of once the
     // call has it (the plan route's `boundInterfacePrelude`). ADR-245 decision 4: until then it is
-    // C#'s, which the `suspend` route acts on by hoisting [CirParameter.boundTransfer].
+    // C#'s, which the `suspend` and `Flow` routes act on by hoisting [CirParameter.boundTransfer].
     is BridgeType.BoundInterface -> {
       val alloc: String = inner.wire.csharpGive(value)
       val give: String = if (nullable) "($value) is null ? IntPtr.Zero : $alloc" else alloc

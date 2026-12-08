@@ -334,8 +334,11 @@ internal object ForwardCirPropertyProjection {
         plan.type,
       )
 
+      // ADR-245 decision 4: the presence call consumed a bound receiver's handle; the `_value`
+      // call gets a fresh one rather than a handle Kotlin already took.
       is ForwardPropertyGetter.LegacyTwoCall -> legacyGetter(
         nativeName(plan, getter.presence), nativeName(plan, getter.value), args, plan.type,
+        remint = receiverStep?.takeIf { step -> step.consumedPerCall }?.statement,
       )
     }
     // ADR-216 (second amendment): a getter fills every open slot its type nests on entry.
@@ -649,7 +652,13 @@ internal object ForwardCirPropertyProjection {
     return "new ${type.forwardPublicCsharpType()}($inner)"
   }
 
-  private fun legacyGetter(presence: String, value: String, args: String, type: BridgeType): String {
+  private fun legacyGetter(
+    presence: String,
+    value: String,
+    args: String,
+    type: BridgeType,
+    remint: String? = null,
+  ): String {
     val inner: BridgeType = (type as BridgeType.Nullable).type
     // ADR-079: a Primitive/Enum-underlying value class rides the same two-call getter; the
     // `_value` read's local type comes from the underlying's wire (`wireType()` delegates).
@@ -685,6 +694,7 @@ internal object ForwardCirPropertyProjection {
     return buildString {
       appendLine("            bool hasValue = $presence($presenceArgs);"); appendErrorCheck(this)
       appendLine("            if (!hasValue) return null;")
+      remint?.let { statement -> appendLine("            $statement") }
       appendLine("            ${inner.wireType().csharpWireType()} value = $value($valueArgs);")
       appendLine("            if (error2 != IntPtr.Zero)"); appendLine("            {")
       appendLine("                throw NugetErrorNative.BuildException(error2);"); appendLine("            }")
@@ -858,19 +868,24 @@ internal object ForwardCirPropertyProjection {
       }
 
       // ADR-088 / ADR-132 (2026-09-20): a bound C# interface receiver (and, ADR-245 slice 2, a
-      // setter value) crosses as a FRESH transfer GCHandle. Deliberately no cleanup below: the
-      // receiving side owns it (Kotlin's `nuget{Iface}Value` either frees it on a token-probe hit
-      // or hands it to the ADR-070 wrapper's cleaner), so freeing it here too would double-free,
-      // and not allocating a fresh one would let Kotlin store a handle C# then released.
-      // Unlike the callable route's `boundInterfacePrelude`, not hoisted for ADR-245 decision 4:
-      // a setter value is the last argument, so nothing after it can throw; the one sibling left
-      // is a receiver before a throwing value, and the two-call shapes (`NullableDispatch`,
-      // `LegacyTwoCall`) have no single call to hand over after.
+      // setter value) crosses as a FRESH transfer GCHandle, which the receiving side owns once the
+      // call has it (Kotlin's `nuget{Iface}Value` either frees it on a token-probe hit or hands it
+      // to the ADR-070 wrapper's cleaner). ADR-245 decision 4: until then it is C#'s, so it is
+      // hoisted, zeroed after each call that consumes it, and freed by [handleCleanup] while still
+      // non-zero: a receiver minted before a throwing value (`value ?? throw`, a null element in
+      // a list value) no longer leaks. A call consumes it, so the two-call getter mints a fresh
+      // one for its `_value` call ([ForwardCirHandleStep.consumedPerCall]).
       // ADR-238: a null `IFeedable?` receiver ships the null pointer and allocates nothing.
       is BridgeType.BoundInterface -> {
         val alloc: String = value.wire.csharpGive(name)
         val built: String = if (nullable) "$name != null ? $alloc : IntPtr.Zero" else alloc
-        ForwardCirHandleStep(flat = "IntPtr ${name}Handle = $built;")
+        ForwardCirHandleStep(
+          flat = "IntPtr ${name}Handle = $built;",
+          declarations = listOf("IntPtr ${name}Handle = IntPtr.Zero;"),
+          statement = "${name}Handle = $built;",
+          afterCall = "${name}Handle = IntPtr.Zero;",
+          consumedPerCall = true,
+        )
       }
 
       is BridgeType.Collection -> {
@@ -942,6 +957,9 @@ internal object ForwardCirPropertyProjection {
       BridgeType.ByteArray ->
         "if (${name}Handle != IntPtr.Zero) { NugetBytesNative.Dispose(${name}Handle); }"
 
+      // ADR-245 decision 4: only a handle no call consumed is still C#'s to free.
+      is BridgeType.BoundInterface -> value.wire.csharpReleaseUnsent("${name}Handle")
+
       is BridgeType.Collection -> {
         val native: String = when (value.kind) {
           CollectionKind.LIST, CollectionKind.MUTABLE_LIST -> "NugetListNative"
@@ -964,7 +982,6 @@ internal object ForwardCirPropertyProjection {
       BridgeType.Uuid,
       is BridgeType.Enum,
       is BridgeType.ObjectHandle,
-      is BridgeType.BoundInterface,
       is BridgeType.Nullable,
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
