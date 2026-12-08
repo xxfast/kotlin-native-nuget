@@ -56,6 +56,10 @@ internal data class ForwardBridgeTypeContext(
   val exportMarkers: Set<String> = emptySet(),
   /** ADR-222: names a generic interface's `NugetBridge` entry, the bridge planner's own rule. */
   val symbols: ForwardSymbolTable? = null,
+  /** ADR-245 decision 1: the plugin's `kotlin-winrt` name table (`nuget.winrtNames`), keyed by
+   *  Kotlin FQN. Null for every module that does not resolve `kotlin-winrt`, which then recognises
+   *  no WinRT type at all: its output is what it was before slice 4. */
+  val winrtNames: Map<String, WinRTName>? = null,
 )
 
 /**
@@ -126,6 +130,21 @@ internal class ForwardBridgeTypeClassifier(
 
   /** ADR-239: every bound C# interface a callback component or lambda type argument carries. */
   internal val boundInterfaces: MutableSet<BridgeType.BoundInterface> = linkedSetOf()
+
+  /** ADR-245: every bound wire a classified type carries, for the Kotlin imports its spellings
+   *  call ([kotlinImports]). */
+  internal val classifiedWires: MutableSet<BoundWire> = linkedSetOf()
+
+  /** ADR-245 decision 12: the C# spelling of every WinRT type classified onto the COM wire, which
+   *  the C# post-pass marks experimental and gates wherever a member names one. */
+  internal val winrtSpellings: MutableSet<String> = linkedSetOf()
+
+  /**
+   * ADR-245 decision 1: every `kotlin-winrt` type whose name-table row disagrees with its own
+   * `guidSignature`, by Kotlin FQN, to the table's name and the signature's. A stale or foreign
+   * table would spell a C# type that is not the object's, so the processor fails the build on any.
+   */
+  internal val winrtNameMismatches: MutableMap<String, Pair<String, String>> = sortedMapOf()
 
   /**
    * ADR-239: whether any callback component boxes a `ByteArray`, so `NugetMarshal` must render its
@@ -346,8 +365,11 @@ internal class ForwardBridgeTypeClassifier(
         csharpType = "global::${bound.csharpName}",
         implementable = bound.implementable,
         wire = BoundWire.GcHandle,
-      )
+      ).also { classifiedWires += it.wire }
     }
+    // ADR-245: a `kotlin-winrt` projected type, by the plugin's name table. Ahead of every scope
+    // test below: a projected type is never in the export set, and no `include(...)` repairs it.
+    winrtType(classDeclaration, qualifiedName)?.let { return it }
 
     // ADR-237: `kotlin.Any` is C# `object`, crossing on the box wire of an unconstrained `T`.
     if (qualifiedName == "kotlin.Any") return BridgeType.TypeParameter.ANY
@@ -758,6 +780,60 @@ internal class ForwardBridgeTypeClassifier(
     is BridgeType.AsyncCallback, is BridgeType.FlowSource, is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol, is BridgeType.RawKSType, is BridgeType.Unsupported,
     is BridgeType.RawCollection, is BridgeType.TypeParameter -> false
+  }
+
+  /**
+   * ADR-245 decisions 1 and 6: a `kotlin-winrt` projected type, or null for every other one (and
+   * for every type at all when the module has no name table). A projected type is one the table
+   * lists or one carrying `@WindowsRuntimeType`; its `guidSignature` decides the kind where it is
+   * readable and the table's kind otherwise. Slice 4 carries a non-generic runtime class whose
+   * WinRT name has a C# spelling: a Windows SDK class as `global::` plus its name, a CsWinRT-mapped
+   * one as its .NET class. Every other WinRT type is refused with its own skip code.
+   */
+  private fun winrtType(declaration: KSClassDeclaration, qualifiedName: String): BridgeType? {
+    val names: Map<String, WinRTName> = context.winrtNames ?: return null
+    val signature: String? = declaration.winrtSignature()
+    val row: WinRTName? = names[qualifiedName]
+    if (signature == null && row == null) return null
+
+    fun refuse(reason: ForwardPlanSkipReason, why: String): BridgeType =
+      BridgeType.Unsupported(rendered = qualifiedName, reason = why, winrtRefusal = reason)
+
+    val runtimeClass: Boolean =
+      signature?.startsWith(KotlinWinRTContract.RUNTIME_CLASS_PREFIX) ?: (row?.kind == RUNTIME_CLASS)
+    if (!runtimeClass || declaration.typeParameters.isNotEmpty()) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        "only a non-generic WinRT runtime class crosses yet",
+      )
+    }
+    if (row == null) {
+      return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
+    }
+    val signed: String? = signature
+      ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)?.substringBefore(';')
+    if (signed != null && signed != row.name) {
+      winrtNameMismatches[qualifiedName] = row.name to signed
+      return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table disagrees with it")
+    }
+    val projected: Boolean = row.name.startsWith(KotlinWinRTContract.WINDOWS_NAMESPACE) &&
+      KotlinWinRTContract.UNPROJECTED_NAMESPACES.none { prefix -> row.name.startsWith(prefix) }
+    if (!projected) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+        "`${row.name}` is outside the Windows SDK projection",
+      )
+    }
+    val mapped: String? = KotlinWinRTContract.MAPPED_CLASSES[row.name]
+    return BridgeType.BoundInterface(
+      qualifiedName = qualifiedName,
+      csharpType = "global::${mapped ?: row.name}",
+      implementable = true,
+      wire = BoundWire.Com(if (mapped != null) ComKind.MAPPED_CLASS else ComKind.RUNTIME_CLASS),
+    ).also { bound ->
+      classifiedWires += bound.wire
+      winrtSpellings += bound.csharpType
+    }
   }
 
   /**
@@ -2331,3 +2407,21 @@ private fun KSType.mentionsNullableTypeParameter(name: String): Boolean =
     val named: Boolean = (type.declaration as? KSTypeParameter)?.name?.asString() == name
     (named && type.isMarkedNullable) || type.mentionsNullableTypeParameter(name)
   }
+
+/** ADR-245 decision 1: the name table's kind for a runtime class. */
+private const val RUNTIME_CLASS: String = "RUNTIME_CLASS"
+
+/**
+ * ADR-245 decision 1: this declaration's `@WindowsRuntimeType(guidSignature)`, or null when it
+ * carries none (or KSP cannot read the argument, which leaves the kind to the name table). The
+ * short name is tested first so an unrelated annotation is never resolved.
+ */
+internal fun KSClassDeclaration.winrtSignature(): String? = annotations
+  .firstOrNull { annotation ->
+    annotation.shortName.asString() == KotlinWinRTContract.ANNOTATION.substringAfterLast('.') &&
+      annotation.annotationType.resolve().declaration.qualifiedName?.asString() ==
+      KotlinWinRTContract.ANNOTATION
+  }
+  ?.arguments
+  ?.firstOrNull { argument -> argument.name?.asString() == KotlinWinRTContract.SIGNATURE_ARGUMENT }
+  ?.value as? String

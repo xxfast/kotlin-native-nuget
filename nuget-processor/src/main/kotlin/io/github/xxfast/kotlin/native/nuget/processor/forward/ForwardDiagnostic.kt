@@ -262,6 +262,19 @@ internal enum class ForwardDiagnosticKind(
    *  inadmissible), so a Kotlin implementation of it cannot be handed back to C#. */
   SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE(ForwardDiagnosticSeverity.WARNING),
 
+  /** ADR-245 decision 1: a `kotlin-winrt` projected type the plugin's name table does not list,
+   *  so no WinRT name, and so no C# spelling, is known for it. */
+  SKIPPED_WINRT_UNNAMED_TYPE(ForwardDiagnosticSeverity.WARNING),
+
+  /** ADR-245 decision 13: a WinRT kind or position a later slice carries (an interface, enum,
+   *  struct or delegate, or a runtime class at a collection, `suspend`, `Flow`, `Result` or
+   *  `Any` position). */
+  SKIPPED_WINRT_UNSUPPORTED_SHAPE(ForwardDiagnosticSeverity.WARNING),
+
+  /** ADR-245 decision 6: a WinRT type outside the Windows SDK projection a
+   *  `net10.0-windows10.0.<B>.0` consumer gets, whose C# projection no package declares. */
+  SKIPPED_WINRT_UNDECLARED_PROJECTION(ForwardDiagnosticSeverity.WARNING),
+
   /** ADR-084: the forward twin of [SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE]. A reachable Kotlin
    *  interface with a member outside the bridge's slot vocabulary (a `var`, a `suspend` or `Flow`
    *  member, a type parameter, more than two parameters, a type the bridge cannot carry) plans
@@ -700,6 +713,14 @@ internal fun ForwardPlanSkipReason.toDiagnosticKind(
   ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE ->
     ForwardDiagnosticKind.SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE
 
+  ForwardPlanSkipReason.WINRT_UNNAMED_TYPE -> ForwardDiagnosticKind.SKIPPED_WINRT_UNNAMED_TYPE
+
+  ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
+    ForwardDiagnosticKind.SKIPPED_WINRT_UNSUPPORTED_SHAPE
+
+  ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
+    ForwardDiagnosticKind.SKIPPED_WINRT_UNDECLARED_PROJECTION
+
   ForwardPlanSkipReason.CHAR,
   ForwardPlanSkipReason.ENUM,
   ForwardPlanSkipReason.HANDLE,
@@ -1051,6 +1072,16 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
 
     ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE ->
       "it returns a bound C# interface that Kotlin cannot implement"
+
+    // ADR-245: the WinRT type is named when the classifier knew it.
+    ForwardPlanSkipReason.WINRT_UNNAMED_TYPE ->
+      "the kotlin-winrt name table has no WinRT name for ${detail?.let { "`$it`" } ?: "its type"}"
+
+    ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
+      "${detail?.let { "`$it`" } ?: "its WinRT type"} is not carried at this position yet"
+
+    ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
+      "no C# projection is declared for the WinRT type ${detail?.let { "`$it`" } ?: "it uses"}"
 
     // The type is what failed, so the sentence names it. Without this arm the author read
     // "its UNSUPPORTED type combination is not supported", which names a reason constant and no
@@ -1608,6 +1639,21 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
     "no mint{Interface}Bridge exists for this bound interface (ADR-085 inadmissible), so a " +
         "Kotlin implementation of it cannot be handed back to C#; take it as a parameter " +
         "instead, or return an interface the reverse bindings can bridge"
+
+  ForwardPlanSkipReason.WINRT_UNNAMED_TYPE ->
+    "the plugin's nugetExtractWinRTNames task reads every name from the kotlin-winrt klibs, so a " +
+        "missing one means the type has no TYPE_NAME (a struct, for one); expose a runtime class " +
+        "in its place"
+
+  ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
+    "a WinRT runtime class crosses as a parameter, return, property, receiver or lambda value; " +
+        "WinRT interfaces, enums, structs and delegates, and runtime classes in collections, " +
+        "suspend results, Flow elements, Result and Any, come in later releases. expose the " +
+        "value at one of the supported positions instead"
+
+  ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
+    "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +
+        "net10.0-windows consumer; expose a Windows SDK type instead"
 
   ForwardPlanSkipReason.SHADOWED_BY_MEMBER ->
     "rename the extension property so the member no longer shadows it, or expose a top-level " +

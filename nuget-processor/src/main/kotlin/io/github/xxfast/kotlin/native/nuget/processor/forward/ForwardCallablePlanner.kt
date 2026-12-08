@@ -299,6 +299,20 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  they only need `nuget{Iface}Value`. */
   UNIMPLEMENTABLE_BOUND_INTERFACE(droppedFromCSharp = true),
 
+  /** ADR-245 decision 1: a `kotlin-winrt` type with no row in the plugin's name table (no
+   *  `Metadata.TYPE_NAME` was read for it), so no C# spelling can be checked. */
+  WINRT_UNNAMED_TYPE(droppedFromCSharp = true),
+
+  /** ADR-245 decisions 1 and 13: a `kotlin-winrt` kind or position this slice does not cross: an
+   *  interface, enum, struct, delegate or type-parameterised type, or a runtime class at a
+   *  collection, `suspend`, `Flow`, `Result` or `Any` position. */
+  WINRT_UNSUPPORTED_SHAPE(droppedFromCSharp = true),
+
+  /** ADR-245 decision 13 / ADR-246 decision 6: a `kotlin-winrt` type outside the Windows SDK
+   *  projection a `-windows` consumer gets (a non-`Windows.` namespace, or UWP XAML) with no
+   *  declared projection package. */
+  WINRT_UNDECLARED_PROJECTION(droppedFromCSharp = true),
+
   /** ADR-115: the member itself carries a `@RequiresOptIn` marker. Not a bridge limitation: the
    *  declaration is fully supported and is out of scope by the author's own signal, the same
    *  *kind* of skip as [EXCLUDED_DEPENDENCY_TYPE]. */
@@ -3989,7 +4003,8 @@ internal class ForwardCallablePlanner(
           // ADR-201: the declared throwable spelling, for THROWABLE's reason line.
           ?: ineligibleType.throwableInputDetail()
           // ADR-210: a hot flow at a parameter, for its own sentence.
-          ?: ineligibleType.hotFlowInputDetail(),
+          ?: ineligibleType.hotFlowInputDetail()
+          ?: ineligibleType.winrtShapeDetail(),
         position = ForwardSkipPosition.INPUT,
         parameter = ineligible.first,
       )
@@ -4011,6 +4026,13 @@ internal class ForwardCallablePlanner(
     val resultView: ForwardValueClassView? = result.sealedAsHandle().valueClassViewOrNull()
     val plannedResult: BridgeType = resultView?.planned ?: result.sealedAsHandle()
     val unwrappedResult: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
+    // ADR-245 decision 13: a COM `Result` payload is a later slice's.
+    unwrappedResult?.laterSliceWinRTRefusal()?.let { refusal ->
+      return ForwardCallableCatalogEntry.Skipped(
+        symbol, ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE, node = node,
+        detail = refusal.rendered,
+      )
+    }
     val effectiveResult: BridgeType =
       if (unwrappedResult != null && unwrappedResult.shapeOrNull() != null) {
         unwrappedResult
@@ -4031,7 +4053,8 @@ internal class ForwardCallablePlanner(
           ?: plannedResult.undeclaredTypeDetail()
           ?: plannedResult.sealedTypeDetail()
           ?: plannedResult.collectionComponentDetail()
-          ?: plannedResult.unsupportedTypeDetail(),
+          ?: plannedResult.unsupportedTypeDetail()
+          ?: plannedResult.winrtShapeDetail(),
         // ADR-064 amendment (2026-09-13): the default already, stated explicitly because the
         // unrouted-position reclassification reads it — a `fun <T> f(): List<T>` and a
         // `fun f(): Flow<Int>` both have to report RETURN, and an implicit default is not
@@ -5429,9 +5452,10 @@ internal class ForwardCallablePlanner(
     is BridgeType.Callback -> null
     // ADR-210: a suspend lambda binds wherever the plan reaches (the entry builder refuses the
     // origins that cannot carry it), stored or not: its lifetime is Kotlin-owned.
-    is BridgeType.AsyncCallback -> null
+    // ADR-245 decision 13: except one carrying a COM value, a later slice's.
+    is BridgeType.AsyncCallback -> asyncWinRTRefusal()?.winrtRefusal
     // ADR-210: and a `Flow<T>` parameter, on the same terms.
-    is BridgeType.FlowSource -> null
+    is BridgeType.FlowSource -> asyncWinRTRefusal()?.winrtRefusal
 
     // ADR-106: Uuid is admissible at every input position, over the String wire.
     BridgeType.String, BridgeType.Char, BridgeType.Instant, BridgeType.Duration,
@@ -6742,9 +6766,7 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
   // Kotlin-implementable interface, so reaching here at a return position means exactly the
   // "no mint{Iface}Bridge" case. A collection element reaches here too, and takes the position
   // skip instead (collections of bound interfaces are deferred).
-  is BridgeType.BoundInterface ->
-    if (implementable) ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
-    else ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE
+  is BridgeType.BoundInterface -> positionSkipReason()
 
   is BridgeType.ValueClass -> ForwardPlanSkipReason.VALUE_CLASS
   is BridgeType.SpecializedProtocol -> when {
@@ -6768,6 +6790,9 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
     // ADR-115: checked first -- a marked type is refused for a reason no scope change and no
     // move-to-top-level can repair, so it must not pick up any of the hints below.
     optInMarker != null -> ForwardPlanSkipReason.OPT_IN_MARKER_TYPE
+    // ADR-245: a `kotlin-winrt` type's own limit, ahead of every scope hint below, none of which an
+    // author can act on for a projected Windows type.
+    winrtRefusal != null -> winrtRefusal
     isActualTypeAliasTarget -> ForwardPlanSkipReason.ACTUAL_TYPEALIAS_TARGET
     // The classifier sets exactly one of these two on an enum, and never both: a nested enum
     // (whichever module it lives in) is undeclarable rather than out of scope, so it must not
@@ -6826,6 +6851,12 @@ internal fun BridgeType.skipDetail(): String? = optInMarkerDetail()
   ?: undeclaredTypeDetail()
   ?: sealedTypeDetail()
   ?: unsupportedTypeDetail()
+  ?: winrtShapeDetail()
+
+/** ADR-245: a collection or map holding a COM value names the WinRT type it holds. */
+internal fun BridgeType.winrtShapeDetail(): String? = laterSliceWinRTRefusal()
+  ?.takeIf { skipReason() == ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE }?.rendered
+  ?: asyncWinRTRefusal()?.rendered
 
 /** ADR-210: [HOT_FLOW_INPUT_DETAIL] for a `StateFlow`, `SharedFlow` or `MutableStateFlow`. */
 internal fun BridgeType.hotFlowInputDetail(): String? =
