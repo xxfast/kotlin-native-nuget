@@ -1516,7 +1516,11 @@ internal fun translate(
   // here enables implicit usings.
   val usings: MutableList<String> =
     mutableListOf("System", "System.Runtime.InteropServices", "System.Threading")
-  if (tracker.needsList || tracker.needsMap || tracker.needsSet) {
+  // ADR-246: under `nuget.winrtSuperset` the order is a function of the set, so a producer that
+  // reaches `System.Collections.Generic` only through a flow places it where one with a `List`
+  // does. Without it the flow-only order stays as every other module has always rendered it.
+  val collections: Boolean = tracker.needsList || tracker.needsMap || tracker.needsSet
+  if (collections || (context.winrtSuperset && tracker.needsFlow)) {
     usings.add("System.Collections.Generic")
   }
   if (tracker.needsAsync) {
