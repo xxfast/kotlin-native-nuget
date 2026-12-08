@@ -1,0 +1,119 @@
+# Windows Runtime objects (experimental)
+
+A [`kotlin-winrt`](https://github.com/compose-fluent/kotlin-winrt) runtime class in a public Kotlin
+signature reaches C# as its CsWinRT projected type: the same COM object, with no wrapper, no
+`IntPtr` and no annotation. The bridge ships no WinRT projection of its own.
+
+```kotlin
+// mingwX64Main, with io.github.compose-fluent:winrt-projections-windows-sdk
+class Clip(val source: MediaSource) {
+  var understudy: MediaSource? = null
+  val origin: Uri = Uri("https://cattery.example/clips/oreo-and-mylo")
+
+  fun echo(candidate: MediaSource): MediaSource = candidate
+}
+```
+
+```C#
+MediaSource oreo = MediaSource.CreateFromUri(new Uri("http://127.0.0.1:9/oreo.mp4"));
+using var clip = new Clip(oreo);
+
+MediaSource source = clip.Source;          // the same object as oreo
+MediaSource back = clip.Echo(oreo);        // and the same object again
+clip.Understudy = null;                    // nullable stays nullable
+Uri origin = clip.Origin;                  // Windows.Foundation.Uri crosses as System.Uri
+```
+
+## Setup
+
+- Depend on the projection from the `mingwX64` source set only. The plugin detects `kotlin-winrt`
+  on the `mingwX64` compile classpath and turns the Windows support on for that module.
+- Keep `mavenCentral()` (or another repository that serves `kotlinx-metadata-klib` 0.0.6) in the
+  build's repositories. The plugin resolves the metadata reader from there when it reads the
+  projection's type names ([`nugetExtractWinRTNames`](gradle-tasks.md#nugetextractwinrtnames)).
+- A C# consumer targets `net10.0-windows10.0.<build>.0`. See
+  [`winrt { }`](nuget-dsl.md#winrt-superset) for which build and for what everyone else sees.
+- Opt in to the experimental marker (below).
+
+## Where a runtime class crosses
+
+A runtime class crosses wherever a Kotlin signature can carry it, nullable or not: parameters,
+returns and constructor parameters, properties (class, `object`, top-level, data class, sealed,
+extension), interface members and C#-implemented interface slots, value class members and secondary
+constructors, defaulted parameters, extension receivers, lambda payloads and results, and
+companions. `Windows.Foundation.Uri` is the one mapped class: it crosses as `System.Uri`.
+
+A callback may carry two or more runtime-class payloads; each is released on every path, including
+a payload read that throws before the lambda runs.
+
+A value class over a runtime class binds as a `record struct` over the projected type, crossing as
+the source's pointer. The generated struct is experimental, and `default(Reel)` has no source, so
+it throws `ArgumentException` before anything crosses.
+
+```kotlin
+value class Reel(val source: MediaSource) {
+  fun isOpen(): Boolean = source.isOpen
+}
+```
+
+## Experimental opt-in
+
+Every generated member that names a WinRT type carries
+`[Experimental("KNNUGETWINRT001")]`; a WinRT parameter marks its method or constructor, and each
+member of a C# 14 `extension` block is marked on its own. Members with no WinRT type are not marked.
+Opt in once per project:
+
+```xml
+<PropertyGroup>
+  <NoWarn>$(NoWarn);KNNUGETWINRT001</NoWarn>
+</PropertyGroup>
+```
+
+The API is outside the 1.0.0 stability guarantee.
+
+## What a consumer without the Windows projection sees
+
+The WinRT members of a package live in the same `net10.0` file as everything else, behind a gate
+that only a `net10.0-windows10.0.<build>.0` consumer satisfies. `net10.0` on any OS, and
+`net10.0-windows` below the gate build, get the members every target exports and none of the WinRT
+ones. A WinRT member on a class the other targets also have (`expect`/`actual`) is gated alone;
+the rest of the class stays. See [`winrt { }`](nuget-dsl.md#winrt-superset).
+
+## Ownership and identity
+
+Each crossing hands over one reference and the receiving side releases it, also when a later
+argument throws. A runtime class keeps its identity both ways: an object C# passes in comes back as
+the same C# object, and Kotlin sees its own instance when it gets its own object back. A
+`System.Uri` has no identity, because every crossing makes a new `Windows.Foundation.Uri`; compare
+by value. `null!` at a non-null position throws `ArgumentNullException` before anything reaches
+Kotlin.
+
+Each side owns its own reference. Disposing the Kotlin `Clip` releases Kotlin's hold and never
+closes the shared `MediaSource`.
+
+## What skips today
+
+A skipped member is absent from the C# surface, the build still succeeds, and the warning names the
+Kotlin type.
+
+| Kotlin | Diagnostic |
+|---|---|
+| a runtime class as a `suspend` result, `Flow` element, `Result`, collection element or `Any` | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| a WinRT interface, enum, struct or delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
+| a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
+| a Kotlin interface C# implements, with a `suspend` or `Flow` slot of a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
+
+The warnings are listed in the [Forward overview](forward-overview.md#where-these-messages-appear).
+
+## Limits
+
+- Under a single Windows producer, an interface whose members are all WinRT stays as an empty
+  interface on the `net10.0` floor.
+- A projection substituted by an included build under another name yields unnamed types, so every
+  member using one skips with `SKIPPED_WINRT_UNNAMED_TYPE`.
+- Adding an ignorable certificate error to `HttpBaseProtocolFilter` from Kotlin fails with
+  `E_INVALIDARG` in `kotlin-winrt` 0.1.0
+  ([kotlin-winrt#31](https://github.com/compose-fluent/kotlin-winrt/issues/31)), so a self-signed
+  HTTPS source cannot be built in Kotlin yet.
+- `win-x64` is the only Windows target. Kotlin/Native has no Windows arm64 target.
