@@ -48,6 +48,20 @@ class CirRegionKeyTest {
     )
   }
 
+  // A backticked `win thing` behind `@CSharpName` exports `kn_demo_win_thing_dispose` (ADR-117's
+  // `asCSymbol`); the tag must name that export, not the prefix with its space squeezed out.
+  @Test fun `a dispose tag is spelled as the export's C symbol`() {
+    val spaced = CirEnum("WinThing", "kn_demo", "kn_demo_win thing", entries = emptyList())
+    assertEquals(listOf("kn_demo_win_thing_dispose"), regionOwns(spaced))
+    val marked: String = buildString {
+      region("", "decl:Demo.WinThing", regionOwns(spaced)) { appendLine("x") }
+    }
+    assertEquals(
+      "#region knnuget abi:kn_demo_win_thing_dispose decl:Demo.WinThing\nx\n#endregion knnuget\n",
+      marked,
+    )
+  }
+
   @Test fun `stripping drops a fallback arm and keeps the primary`() {
     fun render(condition: Boolean): String = buildString {
       regionOrElse(
