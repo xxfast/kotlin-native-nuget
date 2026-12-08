@@ -7,12 +7,11 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTHelper
  * ADR-245 decisions 4 and 12, ADR-246 rule (a): the WinRT half of a marked `Interop.cs`, as one
  * post-pass over the rendered text. Every generated member that names a WinRT type in its
  * signature, or a generated type over one, carries `[Experimental("KNNUGETWINRT001")]`; every
- * member that names one anywhere, or
- * calls one that does, and every `[DllImport]` only such members call, sits in its own
- * `#region knnuget winrt` region, so a consumer without the Windows projection compiles none of
- * it (the single-producer case, where rule (b) has no other producer to compare against). The file
- * disables the diagnostic for itself, and the root namespace gains the `NugetWinRT` helper once
- * anything calls it.
+ * member that names one anywhere, or calls one that does, and every `[DllImport]` only such
+ * members call, sits in its own `#region knnuget winrt` region, so a consumer without the
+ * Windows projection compiles none of it (the single-producer case, where rule (b) has no other
+ * producer to compare against). The file disables the diagnostic for itself, and the root
+ * namespace gains the `NugetWinRT` helper once anything calls it.
  *
  * A post-pass rather than one more parameter on every member renderer: a member is a run of lines
  * at its type body's indentation, closed by a `}` or `;` at that indentation, which the renderers
@@ -22,7 +21,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTHelper
  * @param spellings the C# spelling of every WinRT type the classifier put on the COM wire.
  */
 internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: String): String {
-  val patterns: List<Regex> = spellings.map { spelling -> Regex(Regex.escape(spelling) + "(?!\\w)") }
+  val patterns: List<Regex> =
+    spellings.map { spelling -> Regex(Regex.escape(spelling) + "(?!\\w)") }
   val lines: List<String> = split('\n')
   val mentioned: Boolean = lines.any { line -> patterns.any { it.containsMatchIn(line) } }
   if (!mentioned) return this
@@ -184,8 +184,8 @@ private class WinRTMemberPass(
       // An extension block over a non-WinRT receiver is a body of its own: its members gate one
       // by one. Over a WinRT receiver it gates whole (see [wrap]).
       val head: String = lines[chunk.head]
-      val type: Boolean = (isTypeHead(head) || isExtensionHead(head)) && open != null &&
-        !mentions(chunk.head, chunk.head + 1)
+      val declaresBody: Boolean = isTypeHead(head) || isExtensionHead(head)
+      val type: Boolean = declaresBody && open != null && !mentions(chunk.head, chunk.head + 1)
       if (type) {
         val name: String = if (isExtensionHead(head)) chunk.name else typeName(head)
         val nested: String = owner?.let { "$it.$name" } ?: name
@@ -209,12 +209,13 @@ private class WinRTMemberPass(
       changed = false
       members.filterNot { it.gated }.forEach { chunk ->
         val calls: Boolean = members.any { other ->
-          other.gated && other !== chunk && other.name != type && references(chunk, other.name)
+          val gatedSibling: Boolean = other.gated && other !== chunk
+          gatedSibling && other.name != type && references(chunk, other.name)
         }
         val callers: List<Chunk> =
           members.filter { other -> other !== chunk && references(other, chunk.name) }
-        val externOnlyForGated: Boolean = isExtern(chunk) && callers.isNotEmpty() &&
-          callers.all { it.gated }
+        val onlyGatedCall: Boolean = callers.isNotEmpty() && callers.all { it.gated }
+        val externOnlyForGated: Boolean = isExtern(chunk) && onlyGatedCall
         if (calls || externOnlyForGated) {
           chunk.gated = true
           changed = true
@@ -238,8 +239,8 @@ private class WinRTMemberPass(
       val line: String = lines[index]
       // The head declares the chunk's own name; only what follows it (parameters) can call.
       val read: String = if (index == chunk.head) line.substringAfter(chunk.name, "") else line
-      !covered[index] && !isDoc(line) && statementRegion(chunk, index) == null &&
-        pattern.containsMatchIn(read)
+      val inCode: Boolean = !covered[index] && !isDoc(line)
+      inCode && statementRegion(chunk, index) == null && pattern.containsMatchIn(read)
     }
 
   /** The innermost keyed region inside [chunk] that holds line [index], if any. */
@@ -264,8 +265,8 @@ private class WinRTMemberPass(
   private val experimentalTypes: List<Regex> by lazy {
     bodies.flatMap { body -> body.members }
       .filter { chunk ->
-        chunk.gated && isTypeHead(lines[chunk.head]) &&
-          patterns.any { it.containsMatchIn(lines[chunk.head]) }
+        val namesWinRT: Boolean = patterns.any { it.containsMatchIn(lines[chunk.head]) }
+        chunk.gated && isTypeHead(lines[chunk.head]) && namesWinRT
       }
       .map { chunk ->
         Regex("::(?:\\w+\\.)*" + Regex.escape(typeName(lines[chunk.head])) + "(?!\\w)")
@@ -318,14 +319,15 @@ private class WinRTMemberPass(
       while (index < end) {
         val text: String = lines[index].trim()
         val level: Boolean = indentOf(lines[index]) == indent
-        val separator: Boolean =
-          text.isEmpty() || isMarker(lines[index]) && indentOf(lines[index]) <= indent
+        val outsideMarker: Boolean = isMarker(lines[index]) && indentOf(lines[index]) <= indent
+        val separator: Boolean = text.isEmpty() || outsideMarker
         if (!open && index > first && separator) break
         val attribute: Boolean = text.startsWith("[") || text.startsWith("///")
+        val endsMember: Boolean = text.endsWith(";") || oneLineBody(text)
         index++
         if (level && text == "{") open = true
         else if (level && open && text.startsWith("}")) break
-        else if (level && !open && !attribute && (text.endsWith(";") || oneLineBody(text))) break
+        else if (level && !open && !attribute && endsMember) break
       }
       val head: Int = (first until index).firstOrNull { line ->
         val text: String = lines[line].trim()

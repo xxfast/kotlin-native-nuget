@@ -464,7 +464,8 @@ internal fun BridgeType.laterSliceWinRTRefusal(): BridgeType.Unsupported? =
  */
 internal fun BridgeType.asyncWinRTRefusal(): BridgeType.Unsupported? {
   val inner: BridgeType = unwrapNullable()
-  val carried: List<BridgeType> = (inner as? BridgeType.AsyncCallback)?.let { it.parameters + it.result }
+  val carried: List<BridgeType> = (inner as? BridgeType.AsyncCallback)
+    ?.let { it.parameters + it.result }
     ?: (inner as? BridgeType.FlowSource)?.let { listOf(it.element) }
     ?: return null
   return carried.firstNotNullOfOrNull { value -> value.laterSliceWinRTRefusal() }

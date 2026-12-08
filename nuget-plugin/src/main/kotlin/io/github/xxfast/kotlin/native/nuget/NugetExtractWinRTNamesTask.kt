@@ -38,7 +38,10 @@ import javax.inject.Inject
  */
 @CacheableTask
 public abstract class NugetExtractWinRTNamesTask : DefaultTask() {
-  /** Every `kotlin-winrt` klib (`io.github.compose-fluent`) the `mingw` compile classpaths resolve. */
+  /**
+   * Every `kotlin-winrt` klib (`io.github.compose-fluent`) the `mingw` compile classpaths
+   * resolve.
+   */
   @get:InputFiles
   @get:PathSensitive(PathSensitivity.NAME_ONLY)
   public abstract val klibs: ConfigurableFileCollection

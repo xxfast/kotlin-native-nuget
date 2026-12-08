@@ -46,7 +46,8 @@ internal object KotlinWinRTContract {
    * ADR-245 decision 6: the WinRT runtime classes CsWinRT maps to a .NET class, by WinRT name, to
    * the .NET spelling. From CsWinRT's mapping table ("net mappings of WinRT types"): every other
    * mapped type there is a struct, an interface or a delegate, which this route does not carry,
-   * or a XAML event-argument class (`PropertyChangedEventArgs`, `NotifyCollectionChangedEventArgs`),
+   * or a XAML event-argument class (`PropertyChangedEventArgs`,
+   * `NotifyCollectionChangedEventArgs`),
    * which CsWinRT maps from `Microsoft.UI.Xaml` by default and from `Windows.UI.Xaml` only in a
    * UWP projection. Neither XAML namespace reaches a Windows SDK consumer, so both skip as
    * [UNPROJECTED_NAMESPACES] before this table is read.

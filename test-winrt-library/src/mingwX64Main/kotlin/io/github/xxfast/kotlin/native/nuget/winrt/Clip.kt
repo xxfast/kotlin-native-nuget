@@ -91,8 +91,8 @@ class Clip(val source: MediaSource) {
   }
 
   /**
-   * Invokes the lambda [keep] stored after C# let it go: the thunk's key lookup misses, so it drops the
-   * call and releases the reference Kotlin handed over for [source] (ADR-161 part C).
+   * Invokes the lambda [keep] stored after C# let it go: the thunk's key lookup misses, so it
+   * drops the call and releases the reference Kotlin handed over for [source] (ADR-161 part C).
    */
   fun lookAgain() {
     kept?.invoke(source)

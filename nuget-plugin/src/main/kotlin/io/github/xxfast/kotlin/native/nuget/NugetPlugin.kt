@@ -586,8 +586,14 @@ private fun winrtNamesTask(
     configuration.isVisible = false
     configuration.description = "kotlinx-metadata-klib, for ${NugetTaskNames.EXTRACT_WINRT_NAMES}."
     configuration.attributes { attributes ->
-      attributes.attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
-      attributes.attribute(Category.CATEGORY_ATTRIBUTE, project.objects.named(Category::class.java, Category.LIBRARY))
+      attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        project.objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+      )
+      attributes.attribute(
+        Category.CATEGORY_ATTRIBUTE,
+        project.objects.named(Category::class.java, Category.LIBRARY),
+      )
       attributes.attribute(
         LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
         project.objects.named(LibraryElements::class.java, LibraryElements.JAR),
@@ -602,7 +608,8 @@ private fun winrtNamesTask(
       )
     }
   }
-  val klibs: Provider<List<FileCollection>> = project.provider { mingwCompileConfigurations(project) }
+  val klibs: Provider<List<FileCollection>> = project
+    .provider { mingwCompileConfigurations(project) }
     .map { configurations ->
       configurations.map { configuration ->
         project.configurations.getByName(configuration).incoming.artifactView { view ->

@@ -242,9 +242,11 @@ class Tier1WinRTRuntimeClassTest {
       """if \($local != IntPtr\.Zero\) """ +
         """(global::System\.Runtime\.InteropServices\.)?Marshal\.Release\($local\);""",
     ).find(rename)?.range?.first ?: -1
+    val readInOrder: Boolean = declared in 0 until given.range.first && given.range.first < guard
+    val releasedAfterHandOver: Boolean = guard < handedOver && handedOver < released
+    val inFinally: Boolean = rename.lastIndexOf("finally", released) > handedOver
     assertTrue(
-      declared in 0 until given.range.first && given.range.first < guard && guard < handedOver &&
-        handedOver < released && rename.lastIndexOf("finally", released) > handedOver,
+      readInOrder && releasedAfterHandOver && inFinally,
       "expected Rename to hoist, give, guard, hand over, then release in a finally:\n$rename",
     )
   }
@@ -275,9 +277,10 @@ class Tier1WinRTRuntimeClassTest {
       "expected both wraps inside the try:\n$pair",
     )
     val tail: String = pair.substring(finally)
+    val namesA: Boolean = Regex("""\ba\b""").containsMatchIn(tail)
+    val namesB: Boolean = Regex("""\bb\b""").containsMatchIn(tail)
     assertTrue(
-      Regex("""\ba\b""").containsMatchIn(tail) && Regex("""\bb\b""").containsMatchIn(tail) &&
-        Regex("""releaseRaw\(""").findAll(tail).count() >= 2,
+      namesA && namesB && Regex("""releaseRaw\(""").findAll(tail).count() >= 2,
       "expected one finally releasing both `a` and `b`:\n$pair",
     )
   }
@@ -524,7 +527,8 @@ class Tier1WinRTRuntimeClassTest {
       assertTrue(token !in code(dropped), "expected no `$token` once winrt regions drop:\n$dropped")
     }
     assertTrue("public string Title" in dropped, "expected the plain member to stay:\n$dropped")
-    val view: Tier1Result = marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
+    val view: Tier1Result =
+      marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
     val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(view, "")
     assertTrue(build.succeeded, "expected the non-Windows view to compile: ${build.log}")
   }

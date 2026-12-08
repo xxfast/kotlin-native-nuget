@@ -469,7 +469,10 @@ private fun BridgeType.isLegacyWireUnderlying(): Boolean = when (this) {
     -> false
 }
 
-/** The values an asynchronous parameter carries: a lambda's arguments and result, a Flow's element. */
+/**
+ * The values an asynchronous parameter carries: a lambda's arguments and result, a Flow's
+ * element.
+ */
 private fun asyncComponents(type: BridgeType): List<BridgeType> {
   val inner: BridgeType = type.unwrapNullable()
   (inner as? BridgeType.Callback)?.let { return it.parameters + it.result }
@@ -504,7 +507,10 @@ internal fun ForwardBridgeTypeClassifier.legacyParameterShape(
       ) + arguments
       lowered.flatMap(::asyncComponents).firstNotNullOfOrNull { it.laterSliceWinRTRefusal() }
         ?.let { refusal ->
-          return ForwardLegacyParameterShape.Refused(type.expandAliases().legacyDescription(), refusal)
+          return ForwardLegacyParameterShape.Refused(
+            type.expandAliases().legacyDescription(),
+            refusal,
+          )
         }
     }
     if (suspends) {

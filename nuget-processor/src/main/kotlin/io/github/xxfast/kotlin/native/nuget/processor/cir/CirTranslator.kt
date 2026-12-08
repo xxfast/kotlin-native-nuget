@@ -118,8 +118,9 @@ internal data class NugetContext(
   // ADR-246 decision 3: `nuget.winrtSuperset`, set for every target of a module whose mingwX64
   // classpath resolves kotlin-winrt. Interop.cs then carries the `#region knnuget` markers.
   val winrtSuperset: Boolean = false,
-  // ADR-245 decision 1: `nuget.winrtNames`, the plugin's kotlin-winrt name table, passed only to the
-  // mingwX64 KSP task of a module that resolves kotlin-winrt. Null recognises no WinRT type.
+  // ADR-245 decision 1: `nuget.winrtNames`, the plugin's kotlin-winrt name table, passed only
+  // to the mingwX64 KSP task of a module that resolves kotlin-winrt. Null recognises no WinRT
+  // type.
   val winrtNames: Map<String, WinRTName>? = null,
 ) {
   /**

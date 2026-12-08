@@ -53,7 +53,8 @@ public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters>
     } catch (failure: Exception) {
       throw GradleException(
         "[nuget] ${NugetTaskNames.EXTRACT_WINRT_NAMES} could not read the klib metadata of " +
-          "'${klib.name}' with kotlinx-metadata-klib $WINRT_NAMES_READER_VERSION (ADR-245 decision " +
+          "'${klib.name}' with kotlinx-metadata-klib " +
+          "$WINRT_NAMES_READER_VERSION (ADR-245 decision " +
           "1). A kotlin-winrt projection built by a newer Kotlin may need a newer reader: " +
           "${failure.message}",
         failure,
@@ -111,7 +112,9 @@ public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters>
       File(root, "package_$fqName/$partName.knm").readBytes()
   }
 
-  private class ZipProvider(klib: File) : KlibModuleMetadata.MetadataLibraryProvider, AutoCloseable {
+  private class ZipProvider(klib: File) :
+    KlibModuleMetadata.MetadataLibraryProvider,
+    AutoCloseable {
     private val zip = ZipFile(klib)
 
     private val root: String = zip.entries().asSequence().map { it.name }
@@ -141,7 +144,8 @@ public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters>
   private companion object {
     const val MODULE: String = "linkdata/module"
     const val TYPE_NAME: String = "TYPE_NAME"
-    const val WINDOWS_RUNTIME_TYPE: String = "io/github/composefluent/winrt/runtime/WindowsRuntimeType"
+    const val WINDOWS_RUNTIME_TYPE: String =
+      "io/github/composefluent/winrt/runtime/WindowsRuntimeType"
   }
 }
 

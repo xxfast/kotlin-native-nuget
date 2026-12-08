@@ -809,7 +809,8 @@ internal class ForwardBridgeTypeClassifier(
       BridgeType.Unsupported(rendered = qualifiedName, reason = why, winrtRefusal = reason)
 
     val runtimeClass: Boolean =
-      signature?.startsWith(KotlinWinRTContract.RUNTIME_CLASS_PREFIX) ?: (row?.kind == RUNTIME_CLASS)
+      signature?.startsWith(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
+        ?: (row?.kind == RUNTIME_CLASS)
     if (!runtimeClass || declaration.typeParameters.isNotEmpty()) {
       return refuse(
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,

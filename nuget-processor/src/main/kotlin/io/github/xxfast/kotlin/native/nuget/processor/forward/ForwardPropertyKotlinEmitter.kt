@@ -618,7 +618,9 @@ private fun ForwardPropertyPlan.readExpression(): String {
  * a setter's value when [setter]), each only borrowed by its read, so released once the access is
  * over. Empty for every other receiver and value, which keeps their text byte for byte.
  */
-private fun ForwardPropertyPlan.receivedPointers(setter: Boolean = false): List<Pair<String, BridgeType>> =
+private fun ForwardPropertyPlan.receivedPointers(
+  setter: Boolean = false,
+): List<Pair<String, BridgeType>> =
   listOfNotNull(
     (receiver as? ForwardPropertyReceiver.Value)?.let { value -> "receiver" to value.type },
     ("value" to type).takeIf { setter },

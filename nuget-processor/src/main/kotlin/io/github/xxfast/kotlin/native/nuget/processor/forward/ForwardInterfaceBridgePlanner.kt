@@ -279,10 +279,16 @@ private sealed interface ForwardBridgeSlotOutcome {
  */
 private const val CARRIED_TYPES: String = "the types an ordinary class member takes and returns"
 
-/** ADR-245: the reason and hint refusing this type as a slot's `suspend` result or `Flow`
- *  element, spelled by its wire ([asyncSlotRefusal]); null when it is no bound type. */
-private fun KSType.boundAsyncRefusal(classifier: ForwardBridgeTypeClassifier): Pair<String, String>? =
-  (classifier.classify(this).unwrapNullable() as? BridgeType.BoundInterface)?.wire?.asyncSlotRefusal()
+/**
+ * ADR-245: the reason and hint refusing this type as a slot's `suspend` result or `Flow`
+ * element, spelled by its wire ([asyncSlotRefusal]); null when it is no bound type.
+ */
+private fun KSType.boundAsyncRefusal(
+  classifier: ForwardBridgeTypeClassifier,
+): Pair<String, String>? =
+  (classifier.classify(this).unwrapNullable() as? BridgeType.BoundInterface)
+    ?.wire
+    ?.asyncSlotRefusal()
 
 /**
  * ADR-084 / ADR-064: the named skip for a reachable interface whose walk refused, naming every
@@ -534,7 +540,9 @@ internal object ForwardInterfaceBridgePlanner {
     }
     // ADR-245: and a bound interface awaited by a suspend member, for the same reason.
     if (suspend) {
-      returnType?.boundAsyncRefusal(classifier)?.let { (reason, hint) -> return refuse(reason, hint) }
+      returnType?.boundAsyncRefusal(classifier)?.let { (reason, hint) ->
+        return refuse(reason, hint)
+      }
     }
     // ADR-232: a `Flow` result is a FLOW slot; a suspend member returning one awaits the C# task,
     // whose End thunk registers the flow it completed with.

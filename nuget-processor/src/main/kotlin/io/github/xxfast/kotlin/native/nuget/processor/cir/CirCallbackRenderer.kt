@@ -208,7 +208,8 @@ private fun ctxLookupPreamble(
 ): List<String> {
   val releases: List<String> = types.dropLast(1).mapIndexedNotNull { index, type ->
     slotReleases[index]?.let { release -> "    $release" }
-      ?: if (type == "IntPtr") "    if (a$index != IntPtr.Zero) NugetMarshal.Dispose(a$index);" else null
+      ?: if (type == "IntPtr") "    if (a$index != IntPtr.Zero) NugetMarshal.Dispose(a$index);"
+      else null
   }
   return listOf(
     "object? target = LookupCtx($ctx);",

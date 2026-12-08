@@ -212,9 +212,10 @@ internal data class ForwardValueClassView(val declared: BridgeType) {
       valueClass.underlyingPropertyName.replaceFirstChar { it.uppercase() }
     }
     val innermost: BridgeType = chain.last().underlying
-    val guarded: Boolean = innermost == BridgeType.ByteArray ||
-        innermost is BridgeType.Collection || innermost is BridgeType.Interface ||
-        innermost is BridgeType.BoundInterface
+    val arrayLike: Boolean = innermost == BridgeType.ByteArray || innermost is BridgeType.Collection
+    val handleLike: Boolean =
+        innermost is BridgeType.Interface || innermost is BridgeType.BoundInterface
+    val guarded: Boolean = arrayLike || handleLike
     if (!guarded) return if (isNullable) "($value?.$properties)" else "$value.$properties"
     val structName: String = chain.first().qualifiedName.substringAfterLast('.')
     if (!isNullable) return valueClassUnderlyingOrThrow(value, properties, structName, parameter)

@@ -245,7 +245,8 @@ internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
     val unspellable: BridgeType.Unsupported? = arguments.dropLast(1)
       .firstNotNullOfOrNull { argument ->
         val classified: BridgeType = classifier.classify(argument)
-        classified.laterSliceWinRTRefusal() ?: classified.unwrapNullable() as? BridgeType.Unsupported
+        classified.laterSliceWinRTRefusal()
+          ?: classified.unwrapNullable() as? BridgeType.Unsupported
       }
     val unspellableReason: ForwardPlanSkipReason? = unspellable?.skipReason()
     if (unspellable != null && unspellableReason != null) {

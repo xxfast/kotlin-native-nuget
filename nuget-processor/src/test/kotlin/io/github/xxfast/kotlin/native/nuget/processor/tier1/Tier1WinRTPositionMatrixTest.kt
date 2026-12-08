@@ -51,7 +51,8 @@ class Tier1WinRTPositionMatrixTest {
     listOf("public Task<int> RestAsync(", "public string Title", "public Deck()").forEach { kept ->
       assertTrue(kept in dropped, "expected `$kept` to stay outside every winrt region")
     }
-    val view: Tier1Result = marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
+    val view: Tier1Result =
+      marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
     val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(view, "")
     assertTrue(build.succeeded, "expected the non-Windows view to compile: ${build.log}")
   }
@@ -69,9 +70,15 @@ class Tier1WinRTPositionMatrixTest {
       val at: Int = cs.indexOf(first)
       assertTrue(at >= 0 && at < cs.indexOf(then, at), "expected `$first` before `$then`")
     }
-    order("public static T FromHandle<T>(IntPtr handle)", "if (handle == IntPtr.Zero) return default!;")
+    order(
+      "public static T FromHandle<T>(IntPtr handle)",
+      "if (handle == IntPtr.Zero) return default!;",
+    )
     order("if (handle == IntPtr.Zero) return default!;", "ComUnboxers.TryGetValue(typeof(T)")
-    order("internal static IntPtr Wrap<T>(T value, out bool owned)", "if (value == null) return IntPtr.Zero;")
+    order(
+      "internal static IntPtr Wrap<T>(T value, out bool owned)",
+      "if (value == null) return IntPtr.Zero;",
+    )
     order("if (value == null) return IntPtr.Zero;", "BoundBoxers.TryGetValue(typeof(T)")
   }
 
@@ -147,7 +154,8 @@ class Tier1WinRTPositionMatrixTest {
     }
     mapOf(
       "@CName(\"library_tier1_winrtmatrix__mediasource_clip\")" to listOf("receiver"),
-      "@CName(\"library_tier1_winrtmatrix__mediasource_shadow\")" to listOf("receiver", "nugetBound0"),
+      "@CName(\"library_tier1_winrtmatrix__mediasource_shadow\")" to
+        listOf("receiver", "nugetBound0"),
       "@CName(\"library_tier1_winrtmatrix__editor_rename\")" to listOf("nugetBound0"),
       // The value-class secondary constructor, which reads its bound input first.
       "tier1.winrtmatrix.Take(nugetBound0, offset)" to listOf("source"),
@@ -221,8 +229,9 @@ class Tier1WinRTPositionMatrixTest {
     ).forEach { member ->
       assertTrue(
         matrix.kspWarnings.any { warning ->
-          "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in warning && "$member:" in warning &&
-            "`windows.media.core.MediaSource`" in warning
+          val skipped: Boolean = "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in warning
+          val namesMember: Boolean = "$member:" in warning
+          skipped && namesMember && "`windows.media.core.MediaSource`" in warning
         },
         "expected WINRT_UNSUPPORTED_SHAPE naming MediaSource for $member; " +
           "kspWarnings=${matrix.kspWarnings}",
@@ -231,8 +240,10 @@ class Tier1WinRTPositionMatrixTest {
     // A C# implementer of `ILoader` cannot cross, and the refusal says why in WinRT terms.
     assertTrue(
       matrix.kspWarnings.any { warning ->
-        "SKIPPED_UNIMPLEMENTABLE_INTERFACE" in warning && "winrtmatrix.Loader:" in warning &&
-          "awaits or emits a WinRT runtime class" in warning && "C# interface" !in warning
+        val skipped: Boolean = "SKIPPED_UNIMPLEMENTABLE_INTERFACE" in warning
+        val namesLoader: Boolean = "winrtmatrix.Loader:" in warning
+        val inWinRTTerms: Boolean = "awaits or emits a WinRT runtime class" in warning
+        skipped && namesLoader && inWinRTTerms && "C# interface" !in warning
       },
       "expected the ILoader implementer bridge refused; kspWarnings=${matrix.kspWarnings}",
     )
@@ -253,9 +264,11 @@ class Tier1WinRTPositionMatrixTest {
     assertTrue("public Task<int> RestAsync(" in cs, "expected a plain suspend member to bind:\n$cs")
   }
 
-  /** ADR-245 decision 12: a member whose signature names a WinRT type, or the record struct of a
-   *  value class over one, is experimental; so is that struct, which covers its own members. A
-   *  C# 14 `extension(...)` block takes no attribute (CS7014), so each member inside one does. */
+  /**
+   * ADR-245 decision 12: a member whose signature names a WinRT type, or the record struct of a
+   * value class over one, is experimental; so is that struct, which covers its own members. A
+   * C# 14 `extension(...)` block takes no attribute (CS7014), so each member inside one does.
+   */
   @Test
   fun `every member naming a WinRT type is experimental, extension members included`() {
     val lines: List<String> = code(matrix.generatedCSharp).lines()
@@ -265,24 +278,32 @@ class Tier1WinRTPositionMatrixTest {
     val heads: List<Int> = lines.indices.filter { index ->
       val line: String = lines[index].trim()
       // An interface member has no modifier; it sits at type-member depth, a local deeper.
-      val member: Boolean = line.startsWith("public ") ||
-        lines[index].startsWith(" ".repeat(8) + line) && lines[index].length - line.length == 8 &&
-        Regex("""^(bool|void|$MEDIA_PATTERN)\b""").containsMatchIn(line)
-      member && " extern " !in line && !line.startsWith("public sealed class") &&
-        index !in struct..structEnd &&
-        (MEDIA in line || "global::System.Uri" in line || "global::Interop.Reel" in line)
+      val publicMember: Boolean = line.startsWith("public ")
+      val memberDepth: Boolean =
+        lines[index].startsWith(" ".repeat(8) + line) && lines[index].length - line.length == 8
+      val typedReturn: Boolean = Regex("""^(bool|void|$MEDIA_PATTERN)\b""").containsMatchIn(line)
+      val member: Boolean = publicMember || memberDepth && typedReturn
+      val declared: Boolean = " extern " !in line && !line.startsWith("public sealed class")
+      val concrete: Boolean = declared && index !in struct..structEnd
+      val namesWinRT: Boolean =
+        MEDIA in line || "global::System.Uri" in line || "global::Interop.Reel" in line
+      member && concrete && namesWinRT
     }
     assertTrue(heads.size > 20, "expected the matrix's WinRT members; found ${heads.size}")
-    heads.forEach { head -> assertTrue(experimental(lines, head), "not experimental: ${lines[head]}") }
+    heads.forEach { head ->
+      assertTrue(experimental(lines, head), "not experimental: ${lines[head]}")
+    }
     listOf("public string Tag", "public string MaybeTag").forEach { member ->
       val head: Int = lines.indexOfFirst { it.trim() == member }
       assertTrue(head > 0 && experimental(lines, head), "expected `$member` experimental")
     }
+    val noInlineAttribute: Boolean =
+      lines.none { line -> line.trim().startsWith("extension(") && "Experimental" in line }
+    val noPrecedingAttribute: Boolean = lines.indices.none { index ->
+      lines[index].trim().startsWith("extension(") && "Experimental" in lines[index - 1]
+    }
     assertTrue(
-      lines.none { line -> line.trim().startsWith("extension(") && "Experimental" in line } &&
-        lines.indices.none { index ->
-          lines[index].trim().startsWith("extension(") && "Experimental" in lines[index - 1]
-        },
+      noInlineAttribute && noPrecedingAttribute,
       "an extension block must carry no attribute",
     )
   }
@@ -318,7 +339,8 @@ class Tier1WinRTPositionMatrixTest {
     // by value and needs neither.
     val mixed: String = bodies.single { body -> "FromHandle<string>" in body }
     assertEquals(
-      "try { look(${claim("a0", "NugetMarshal.FromHandle<string>")}, ${claim("a1", adopt)}, a2); }" +
+      "try { look(${claim("a0", "NugetMarshal.FromHandle<string>")}, " +
+        "${claim("a1", adopt)}, a2); }" +
         " finally { if (a0 != IntPtr.Zero) NugetMarshal.Dispose(a0); " +
         "if (a1 != IntPtr.Zero) $release(a1); }",
       mixed,
@@ -400,7 +422,8 @@ class Tier1WinRTPositionMatrixTest {
   /**
    * The thunk's ctx miss (ADR-161 part C) frees every payload slot the delegate never read. A COM
    * slot is an owned pointer, not a `StableRef`, so it has its own delegate segment (`Com`) and
-   * thunk, whose miss releases it; `NugetMarshal.Dispose` would hand it to `asStableRef().dispose()`.
+   * thunk, whose miss releases it; `NugetMarshal.Dispose` would hand it to
+   * `asStableRef().dispose()`.
    */
   @Test
   fun `a runtime-class payload's thunk releases it on a ctx miss`() {
@@ -412,15 +435,17 @@ class Tier1WinRTPositionMatrixTest {
       return cs.substring(cs.indexOf("if (target is null)", start), cs.indexOf("return;", start))
     }
     val pair: String = miss("NugetComComVoidCallback")
+    val releasesFirst: Boolean = "if (a0 != IntPtr.Zero) $release(a0);" in pair
+    val releasesSecond: Boolean = "if (a1 != IntPtr.Zero) $release(a1);" in pair
     assertTrue(
-      "if (a0 != IntPtr.Zero) $release(a0);" in pair && "if (a1 != IntPtr.Zero) $release(a1);" in pair &&
-        "NugetMarshal.Dispose" !in pair,
+      releasesFirst && releasesSecond && "NugetMarshal.Dispose" !in pair,
       "expected both COM slots released on a miss:\n$pair",
     )
     val mixed: String = miss("NugetStringComIntVoidCallback")
+    val disposesBox: Boolean = "if (a0 != IntPtr.Zero) NugetMarshal.Dispose(a0);" in mixed
+    val releasesCom: Boolean = "if (a1 != IntPtr.Zero) $release(a1);" in mixed
     assertTrue(
-      "if (a0 != IntPtr.Zero) NugetMarshal.Dispose(a0);" in mixed &&
-        "if (a1 != IntPtr.Zero) $release(a1);" in mixed && "a2)" !in mixed,
+      disposesBox && releasesCom && "a2)" !in mixed,
       "expected the box disposed, the COM slot released and the scalar left alone:\n$mixed",
     )
   }
@@ -445,12 +470,15 @@ class Tier1WinRTPositionMatrixTest {
       }
       val indent: Int = line.length - line.trimStart().length
       val owner: String = (index - 1 downTo 0).map { lines[it] }.first { candidate ->
-        candidate.isNotBlank() && candidate.length - candidate.trimStart().length < indent &&
-          typeDeclaration.containsMatchIn(candidate)
+        val shallower: Boolean = candidate.length - candidate.trimStart().length < indent
+        candidate.isNotBlank() && shallower && typeDeclaration.containsMatchIn(candidate)
       }
       if (owner.trim().startsWith("public ")) "${owner.trim()} -> ${line.trim()}" else null
     }
-    assertTrue(exposed.isEmpty(), "expected no public raw-pointer member on a public type:\n$exposed")
+    assertTrue(
+      exposed.isEmpty(),
+      "expected no public raw-pointer member on a public type:\n$exposed",
+    )
     assertTrue(
       lines.any { line -> line.trim().startsWith("public static T FromHandle<T>(IntPtr handle)") },
       "expected the `FromHandle<T>` this pins",

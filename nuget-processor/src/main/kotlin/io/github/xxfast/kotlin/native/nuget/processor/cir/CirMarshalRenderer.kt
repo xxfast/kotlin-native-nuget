@@ -291,7 +291,10 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine("        {")
     comBoxes.forEach { (index, bound) ->
       val adopted: String =
-        bound.wire.csharpTakeCall(bound.csharpType, "${boundUnboxName(helper, index, bound)}(handle)")
+        bound.wire.csharpTakeCall(
+          bound.csharpType,
+          "${boundUnboxName(helper, index, bound)}(handle)",
+        )
       appendLine("            [typeof(${bound.csharpType})] = static handle => $adopted,")
     }
     appendLine("        };")
@@ -410,7 +413,11 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   }
   // ADR-245 decision 3: ahead of `BoundUnboxers`, so a COM type never reaches its GCHandle read.
   // The Kotlin box is disposed whatever the adopt does; the adopt releases the pointer itself.
-  if (comBoxes.isNotEmpty()) region("            ", "helper:NugetMarshal.FromHandle.com", winrt = true) {
+  if (comBoxes.isNotEmpty()) region(
+    "            ",
+    "helper:NugetMarshal.FromHandle.com",
+    winrt = true,
+  ) {
     appendLine("            if (ComUnboxers.TryGetValue(typeof(T), out Func<IntPtr, object>? unboxCom))")
     appendLine("            {")
     appendLine("                try")
