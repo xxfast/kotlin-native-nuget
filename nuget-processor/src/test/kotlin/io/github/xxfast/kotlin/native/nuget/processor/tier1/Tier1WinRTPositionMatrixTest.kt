@@ -333,6 +333,71 @@ class Tier1WinRTPositionMatrixTest {
   }
 
   /**
+   * A claiming delegate frees each unread slot by its own kind, so a bound C# interface beside a
+   * runtime class frees its GCHandle, never `NugetMarshal.Dispose` (a `StableRef` dispose).
+   */
+  @Test
+  fun `a claiming delegate frees a bound interface slot by its own wire`() {
+    val manifest: java.io.File = java.nio.file.Files.createTempFile("nuget-bound-types-", ".json")
+      .toFile().apply {
+        deleteOnExit()
+        writeText(
+          """{ "interfaces": [ { "kotlinName": "bound.menagerie.IFeedable", """ +
+            """"csharpName": "Test.Menagerie.IFeedable", "implementable": true } ] }""",
+        )
+      }
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to """
+          package bound.menagerie
+
+          import kotlinx.cinterop.COpaquePointer
+
+          interface IFeedable {
+            fun describe(): String
+          }
+
+          internal fun nugetIFeedableValue(handle: COpaquePointer): IFeedable = TODO()
+          internal fun nugetIFeedableHandleOut(value: IFeedable): COpaquePointer = TODO()
+        """.trimIndent(),
+        "Fixture.kt" to """
+          package tier1.winrtbound
+
+          import bound.menagerie.IFeedable
+          import windows.media.core.MediaSource
+
+          class Kennel {
+            fun inspect(look: (IFeedable, MediaSource) -> Unit) {}
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.boundTypesManifest" to manifest.absolutePath,
+      ),
+      libraries = listOf(winrtStubs),
+    )
+
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    val body: String = result.generatedCSharp.lines().map { line -> line.trim() }
+      .single { line -> line.startsWith("try { look(") }
+    val release = "global::System.Runtime.InteropServices.Marshal.Release"
+    assertTrue(
+      body.endsWith(
+        "finally { if (a0 != IntPtr.Zero) GCHandle.FromIntPtr(a0).Free(); " +
+          "if (a1 != IntPtr.Zero) $release(a1); }",
+      ),
+      "expected the GCHandle freed and the COM pointer released:\n$body",
+    )
+    val consumer: String = CSWINRT_STUBS +
+      "\nnamespace Test.Menagerie { public interface IFeedable { string Describe(); } }"
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, consumer, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  /**
    * The thunk's ctx miss (ADR-161 part C) frees every payload slot the delegate never read. A COM
    * slot is an owned pointer, not a `StableRef`, so it has its own delegate segment (`Com`) and
    * thunk, whose miss releases it; `NugetMarshal.Dispose` would hand it to `asStableRef().dispose()`.

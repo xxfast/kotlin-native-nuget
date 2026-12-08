@@ -190,7 +190,8 @@ private fun forwardCallbackBody(
   lambdaNames: List<String>,
 ): String {
   // ADR-245: with a payload its own wire frees, each pointer slot is claimed before its read, and
-  // the `finally` frees the slots no read reached: an earlier COM conversion that throws strands
+  // the `finally` frees the slots no read reached, each by its own kind (a bound payload by its
+  // wire, any other pointer as the `StableRef` box it is): an earlier read that throws strands
   // none of them. Without one the delegate keeps its shipped text.
   val claims: Boolean = type.parameters.any { parameter -> parameter.ownedSlotWire() != null }
   val claimed: String = freshName("nugetClaimed", (lambdaNames + name.removePrefix("@")).toSet())
@@ -211,7 +212,7 @@ private fun forwardCallbackBody(
     .filter { (_, parameter) -> parameter.callbackWireCsharpType() == "IntPtr" }
     .joinToString(" ") { (index, parameter) ->
       val slot: String = lambdaNames[index]
-      parameter.ownedSlotWire()?.csharpReleaseUnsent(slot)
+      (parameter as? BridgeType.BoundInterface)?.wire?.csharpReleaseUnsent(slot)
         ?: "if ($slot != IntPtr.Zero) NugetMarshal.Dispose($slot);"
     }
   return "try { $body } finally { $releases }"
