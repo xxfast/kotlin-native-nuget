@@ -511,6 +511,9 @@ internal sealed interface BridgeType {
     /** ADR-245: a `kotlin-winrt` type refused for a WinRT limit; one of the three `WINRT_*`
      *  reasons, and [reason] says which type and why. */
     val winrtRefusal: ForwardPlanSkipReason? = null,
+    /** ADR-245: [rendered] is a bound C# interface at a position no route marshals yet (a
+     *  `suspend` result, a `Flow` element), refused for the position and not the type. */
+    val isBoundInterfacePosition: kotlin.Boolean = false,
   ) : BridgeType
 
   /** A collection whose component type was lost during classification. */

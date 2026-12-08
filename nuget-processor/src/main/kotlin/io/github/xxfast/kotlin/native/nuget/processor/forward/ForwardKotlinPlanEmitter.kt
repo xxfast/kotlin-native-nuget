@@ -15,6 +15,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.exports.cNameAnnotation
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cOpaquePointer
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cOpaquePointerVar
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetHandles
+import io.github.xxfast.kotlin.native.nuget.processor.freshName
 
 /**
  * KotlinPoet projection for planned ordinary callables. Value-class positions use a dedicated
@@ -434,7 +435,11 @@ internal fun FileSpec.Builder.addForwardValueClassPlanExport(plan: ForwardCallab
       val underlyingProp: String = requireNotNull(plan.invocation.receiver) {
         "Value-class constructor plan ${plan.invocation.symbol} is missing underlying property name"
       }
-      "$owner($arguments).$underlyingProp"
+      // ADR-245 decision 4: a bound argument is read before any other argument's lowering.
+      plan.readingBoundFirst { lowering ->
+        val lowered: String = plan.publicSignature.parameters.joinToString(", ") { lowering(it) }
+        "$owner($lowered).$underlyingProp"
+      }
     }
 
     isProperty -> {
@@ -1337,16 +1342,20 @@ private fun cVarType(kind: PrimitiveKind): ClassName = ClassName(
  * fall to a bare-name `else` arm and render an unresolved Kotlin reference. There is no `else` any
  * more: an un-lowerable receiver hits [loweredArgument]'s `error`, i.e. a loud build failure,
  * rather than a name passed through. The ADR-077 value-class and ADR-105 nullable-handle spellings
- * are unchanged — [loweredArgument] emits the same strings those arms did.
+ * are unchanged: [loweredArgument] emits the same strings those arms did.
  */
-private fun receiverExpression(plan: ForwardCallablePlan, receiver: ForwardAbiParameter): String {
+private fun receiverExpression(
+  plan: ForwardCallablePlan,
+  receiver: ForwardAbiParameter,
+  lowering: (ForwardPublicParameter) -> String,
+): String {
   // ADR-132 amendment: lowered from the plan's public receiver, never from the RECEIVER slot. A
   // has-value fan-out receiver's value slot carries the non-null inner type, so lowering off it
   // spells a bare `receiver.f()` that compiles clean, never reads the flag, and hands Kotlin `0`
   // (or the non-null twin overload) where the caller passed `null`.
   val parameter: ForwardPublicParameter = plan.publicSignature.receiver
     ?: ForwardPublicParameter(receiver.name, receiver.transfer.type)
-  val lowered: String = loweredArgument(parameter)
+  val lowered: String = lowering(parameter)
   // A conditional lowering (`if (receiverHasValue) receiver else null`) is not a postfix
   // expression: unparenthesized, the member call would bind to the `else` branch. Every other
   // lowering is already postfix (a name, a call, or a safe-call chain) and is left byte-identical.
@@ -1845,33 +1854,63 @@ private val KOTLIN_HARD_KEYWORDS: Set<String> = setOf(
  * the single positional call it always was.
  */
 private fun dispatchedInvocation(plan: ForwardCallablePlan, receiver: ForwardAbiParameter?): String {
-  // ADR-245 decision 4: a bound argument's read takes ownership of its transfer GCHandle, and C#
-  // stops owning it once this call returns. So every bound argument is read first, into a `let`
-  // around the call, and a lowering that throws later (an enum ordinal out of range, a value
-  // class's `init`) cannot leave a handle nobody frees.
-  val bound: List<ForwardPublicParameter> = plan.publicSignature.parameters
-    .filter { parameter -> parameter.type.unwrapNullable() is BridgeType.BoundInterface }
+  // A bound extension receiver too: it is read in the call itself, after the defaulted
+  // parameters' locals, so a throwing default lowering would otherwise run before it.
+  val boundReceiver: ForwardPublicParameter? = plan.publicSignature.receiver
+    ?.takeIf { receiver != null && it.type.unwrapNullable() is BridgeType.BoundInterface }
   // A COM pointer is only borrowed by its read, so the transferred reference is released once the
   // call is over, receiver included, success or not.
   val read: ForwardPublicParameter? = receiver?.let { slot ->
     plan.publicSignature.receiver ?: ForwardPublicParameter(slot.name, slot.transfer.type)
   }
   val received: List<Pair<String, BridgeType>> =
-    (listOfNotNull(read) + bound).map { parameter -> parameter.ref to parameter.type }
-  if (bound.isEmpty()) {
-    return kotlinReleasing(received, dispatchedInvocation(plan, receiver) { loweredArgument(it) })
-  }
-  val locals: Map<ForwardPublicParameter, String> =
-    bound.withIndex().associate { (index, parameter) -> parameter to "nugetBound$index" }
-  val call: String = dispatchedInvocation(plan, receiver) { parameter ->
-    locals[parameter] ?: loweredArgument(parameter)
-  }
+    (listOfNotNull(read) + plan.publicSignature.parameters).map { parameter ->
+      parameter.ref to parameter.type
+    }
   return kotlinReleasing(
     received,
-    bound.foldRight(call) { parameter, inner ->
-      "(${loweredArgument(parameter)}).let { ${locals.getValue(parameter)} -> $inner }"
+    plan.readingBoundFirst(listOfNotNull(boundReceiver)) { lowering ->
+      dispatchedInvocation(plan, receiver, lowering)
     },
   )
+}
+
+/**
+ * ADR-245 decision 4: [call] with every bound input read first. A bound argument's read takes
+ * ownership of its transfer GCHandle, and C# stops owning it once the call returns, so each is
+ * read into a `let` around the call and a lowering that throws later (an enum ordinal out of
+ * range, a value class's `init`) cannot leave a handle nobody frees. [leading] are the bound
+ * inputs outside the declared parameters (an extension receiver), read before them.
+ */
+private fun ForwardCallablePlan.readingBoundFirst(
+  leading: List<ForwardPublicParameter> = emptyList(),
+  call: ((ForwardPublicParameter) -> String) -> String,
+): String {
+  val bound: List<ForwardPublicParameter> = leading + publicSignature.parameters
+    .filter { parameter -> parameter.type.unwrapNullable() is BridgeType.BoundInterface }
+  if (bound.isEmpty()) return call { parameter -> loweredArgument(parameter) }
+  // Minted off every name the body reads (ABI slots, dispatcher locals), so a user parameter
+  // spelled `nugetBound0` keeps reaching its own slot.
+  val taken: MutableSet<String> = dispatcherNames().toMutableSet()
+  val locals: Map<ForwardPublicParameter, String> =
+    bound.withIndex().associate { (index, parameter) ->
+      parameter to freshName("nugetBound$index", taken).also { taken += it }
+    }
+  val inner: String = call { parameter -> locals[parameter] ?: loweredArgument(parameter) }
+  return bound.foldRight(inner) { parameter, body ->
+    "(${loweredArgument(parameter)}).let { ${locals.getValue(parameter)} -> $body }"
+  }
+}
+
+/** Every name an export body's call can read: its ABI slots and the ADR-164 dispatcher locals. */
+private fun ForwardCallablePlan.dispatcherNames(): Set<String> = buildSet {
+  nativeExports.forEach { call -> call.parameters.forEach { parameter -> add(parameter.name) } }
+  publicSignature.receiver?.let { parameter -> add(parameter.name) }
+  publicSignature.parameters.forEach { parameter ->
+    add(parameter.name)
+    add(parameter.defaultLocal)
+  }
+  add(publicSignature.dispatchMask)
 }
 
 private fun dispatchedInvocation(
@@ -1889,7 +1928,7 @@ private fun dispatchedInvocation(
   if (defaulted.isEmpty()) {
     return invocationExpression(
       plan, receiver, parameters.joinToString(", ") { parameter -> loweredArgument(parameter) },
-      extension,
+      extension, loweredArgument,
     )
   }
   // The planner minted these apart from every ABI slot of this export, so neither can shadow a
@@ -1910,7 +1949,7 @@ private fun dispatchedInvocation(
     )
   }
   val arms: List<String> = forwardMaskArms(arguments) { call ->
-    invocationExpression(plan, receiver, call, extension)
+    invocationExpression(plan, receiver, call, extension, loweredArgument)
   }
   return buildString {
     appendLine("run {")
@@ -1990,8 +2029,10 @@ private fun invocationExpression(
   arguments: String,
   // ADR-238: a member extension's lowered receiver.
   extension: String? = null,
+  // Lowers the receiver: a hoisted bound receiver reads its `let` local.
+  lowered: (ForwardPublicParameter) -> String,
 ): String {
-  val call: String = declaredInvocationExpression(plan, receiver, arguments, extension)
+  val call: String = declaredInvocationExpression(plan, receiver, arguments, extension, lowered)
   return plan.publicSignature.resultView?.kotlinUnwrap(call) ?: call
 }
 
@@ -2000,6 +2041,7 @@ private fun declaredInvocationExpression(
   receiver: ForwardAbiParameter?,
   arguments: String,
   extension: String?,
+  lowered: (ForwardPublicParameter) -> String,
 ): String {
   // ADR-090: an overload's symbol carries the `_2` suffix so catalog keys stay unique; the Kotlin
   // call site must say the declared name. `member` is null for every unnumbered callable.
@@ -2031,7 +2073,7 @@ private fun declaredInvocationExpression(
     // ADR-006 amendment: an enum member is called exactly like an extension on the enum value,
     // which is also how Kotlin spells a member call, so per-entry `abstract fun` bodies dispatch.
     ForwardCallableOrigin.ENUM_MEMBER ->
-      "${receiverExpression(plan, requireNotNull(receiver))}." +
+      "${receiverExpression(plan, requireNotNull(receiver), lowered)}." +
         (scoped ?: "$functionName($arguments)")
     // Called through the alias `addForwardExtensionImport` imports it under: the declared name
     // resolves to an applicable member of the same name first (exact, defaulted, vararg, generic,
@@ -2040,7 +2082,7 @@ private fun declaredInvocationExpression(
       val alias: String = requireNotNull(plan.invocation.extensionImportAlias) {
         "Forward extension plan ${plan.invocation.symbol} carries no import alias"
       }
-      "${receiverExpression(plan, requireNotNull(receiver))}.$alias($arguments)"
+      "${receiverExpression(plan, requireNotNull(receiver), lowered)}.$alias($arguments)"
     }
     // ADR-163: fully qualified, never imported by simple name. Two `rollCall()` in two packages
     // both become exported symbols now that the C name is package-qualified, and a bare call with
@@ -2071,7 +2113,10 @@ private fun declaredInvocationExpression(
         if (owner != null) constructorTypeName(plan, owner)
         else requireNotNull(plan.invocation.target)
       if (receiver == null) "$target($arguments)"
-      else "${receiverExpression(plan, receiver)}.${target.innerConstructorName()}($arguments)"
+      else {
+        val outer: String = receiverExpression(plan, receiver, lowered)
+        "$outer.${target.innerConstructorName()}($arguments)"
+      }
     }
     ForwardCallableOrigin.COPY -> ownerCall(plan, "copy($arguments)")
 

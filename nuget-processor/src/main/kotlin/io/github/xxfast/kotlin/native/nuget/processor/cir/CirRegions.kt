@@ -1,5 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.asCSymbol
+
 /**
  * ADR-246 decision 3: the region markers every producer of a `kotlin-winrt` module carries, so the
  * plugin's `nugetStageInterop` can tell which regions exist only on the Windows producer and gate
@@ -154,4 +156,5 @@ internal fun regionOwns(declaration: CirDeclaration): List<String> = when (decla
 }
 
 private fun disposals(nativePrefix: String, nested: List<CirDeclaration>): List<String> =
-  listOf("${nativePrefix}_dispose") + nested.flatMap(::regionOwns)
+  // Spelled as the `@CName` the export carries (ADR-117), not as a marker word.
+  listOf("${nativePrefix}_dispose".asCSymbol()) + nested.flatMap(::regionOwns)

@@ -2331,6 +2331,11 @@ public class CollectabilityTests
 
         Assert.Equal(4, goat.LegsOrNone);
         Assert.Equal(4, goat.LegsOrNone);
+        // And over Billy's bridge, whose presence call's GCHandle the token probe frees at once:
+        // reusing it for the value call would read a freed handle.
+        using var barn = new TestLibrary.Menagerie.Barn();
+        Assert.Equal(4, barn.Greeter.LegsOrNone);
+        Assert.Equal(4, barn.Greeter.LegsOrNone);
         return new WeakReference(goat);
     }
 
@@ -2367,6 +2372,9 @@ public class CollectabilityTests
     public async Task FlowBoundInterfaceArgument_LaterArgumentFailsItsNullGuard_IsCollected()
     {
         WeakReference goat = await LodgeWatchWithANullName();
+        // Under NativeAOT the continuation can run inline in the helper's last `MoveNext`, whose
+        // frame still holds the caught exception; the yield polls from a fresh stack.
+        await Task.Yield();
 
         Assert.True(
             MarkerCollectedWithin(goat, TimeSpan.FromSeconds(5)),

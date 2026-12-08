@@ -33,6 +33,8 @@ class CirStableBoundNamesTest {
   @Test fun `without the superset a box keeps its positional names`() {
     val source: String = render(stable = false, windowsOnly, shared)
     assertTrue("Native_bound_box_1(" in source, source)
+    assertTrue("Native_bound_unbox_1(" in source, source)
     assertTrue("Native_kn_shared_box" !in source, source)
+    assertTrue("Native_kn_shared_unbox" !in source, source)
   }
 }

@@ -73,15 +73,50 @@ object Henhouse {
  * ordinary route, whose prelude owns the transfer handle.
  */
 value class Paddock(val name: String) {
+  /**
+   * A secondary constructor over a bound argument: C# declares the transfer handle before its
+   * `CreateChecked` call and frees it if the call never takes it.
+   */
+  constructor(feedable: IFeedable) : this(feedable.describe())
+
   /** Nullable getter: null for an empty paddock, Billy otherwise. */
   val goat: IFeedable? get() = if (name.isEmpty()) null else Billy()
 
   /** Non-null method result: always Billy. */
   fun keeper(): IFeedable = Billy()
 
+  /** Nullable method result: null for an empty paddock, Billy otherwise. */
+  fun stray(): IFeedable? = if (name.isEmpty()) null else Billy()
+
   /** A bound argument on a value-class member. */
   fun lodge(feedable: IFeedable): String = "${feedable.describe()} lodges in $name"
 
   /** A C# argument handed straight back: the same C# object must come out. */
   fun echo(feedable: IFeedable): IFeedable = feedable
+}
+
+/**
+ * A value-class secondary constructor over a list: its C# parameter is `IReadOnlyList<string>`,
+ * built into a list handle its `CreateChecked` declares and disposes.
+ */
+value class Tag(val name: String) {
+  constructor(names: List<String>, sep: Char) : this(names.joinToString(sep.toString()))
+}
+
+/**
+ * A Kotlin interface whose property is a bound interface. A C#-implemented [Herdsman] answers
+ * [tenant] through `NugetMarshal.Wrap<IFeedable>` and takes it through `FromHandle<IFeedable>`,
+ * both of which need the `BoundBoxers` / `BoundUnboxers` entry.
+ */
+interface Herdsman {
+  var tenant: IFeedable
+}
+
+/** Reads and writes a [Herdsman]'s tenant from Kotlin. */
+class Stable {
+  fun inspect(herdsman: Herdsman): IFeedable = herdsman.tenant
+
+  fun install(herdsman: Herdsman, feedable: IFeedable) {
+    herdsman.tenant = feedable
+  }
 }

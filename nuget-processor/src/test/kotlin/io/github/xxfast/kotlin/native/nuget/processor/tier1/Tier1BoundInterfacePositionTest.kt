@@ -46,6 +46,25 @@ class Tier1BoundInterfacePositionTest {
     """.trimIndent()
 
   /**
+   * [boundStub] with the reverse pipeline's two funnel functions, at the signatures
+   * `nugetGenerateBindings` emits, so the generated Kotlin can be compiled. `internal`, so the
+   * processor does not export them.
+   */
+  private val boundStubWithFunnel: String =
+    """
+    package bound.menagerie
+
+    import kotlinx.cinterop.COpaquePointer
+
+    interface IFeedable {
+      fun describe(): String
+    }
+
+    internal fun nugetIFeedableValue(handle: COpaquePointer): IFeedable = TODO()
+    internal fun nugetIFeedableHandleOut(value: IFeedable): COpaquePointer = TODO()
+    """.trimIndent()
+
+  /**
    * ADR-238: a nullable bound interface parameter binds, the null riding the null pointer. Kotlin
    * reads a present one through `nugetIFeedableValue`, which a Tier 1 fixture does not have, so
    * the generated Kotlin is pinned here and the call is proven by the `BowlsOrNone` rows.
@@ -226,18 +245,7 @@ class Tier1BoundInterfacePositionTest {
       Regex("""BoundBoxers\.TryGetValue\(typeof\(T\), out Func<object, IntPtr>\? (\w+)\)""")
         .find(cs, start)
     ) { "expected the bound boxer lookup in Wrap<T>" }
-    val boxer: String = lookup.groupValues[1]
-    val call: Int = cs.indexOf("$boxer(value", lookup.range.last)
-    assertTrue(call >= 0, "expected `$boxer(value` after the bound boxer lookup")
-    val lastWrite: String? = Regex("""owned = (true|false);""")
-      .findAll(cs.substring(start, call))
-      .lastOrNull()
-      ?.value
-    assertTrue(
-      lastWrite == "owned = false;",
-      "expected `owned` to read false while the bound boxer runs; the last write before " +
-        "`$boxer(value` is `$lastWrite`:\n${cs.substring(start, call + 40)}",
-    )
+    assertOwnedFalseBefore(cs, start, "${lookup.groupValues[1]}(value", lookup.range.last)
   }
 
   /**
@@ -349,6 +357,7 @@ class Tier1BoundInterfacePositionTest {
             val goat: IFeedable? get() = null
             val keeperOrNull: IFeedable get() = error("none")
             fun keeper(): IFeedable = error("none")
+            fun stray(): IFeedable? = null
             fun lodge(feedable: IFeedable): String = name
           }
         """.trimIndent(),
@@ -376,11 +385,23 @@ class Tier1BoundInterfacePositionTest {
       "return nativeResult == IntPtr.Zero ? null : $take(nativeResult);" in goat,
       "expected the nullable getter's null-pointer take:\n$goat",
     )
+    val stray: String = member(cs, "public global::Test.Menagerie.IFeedable? Stray()")
+    assertTrue(
+      "return nativeResult == IntPtr.Zero ? null : $take(nativeResult);" in stray,
+      "expected the nullable method result's null-pointer take:\n$stray",
+    )
     val lodge: String = member(cs, "public string Lodge(")
     assertTrue(
       "IntPtr feedableHandle = IntPtr.Zero;" in lodge &&
         "if (feedableHandle != IntPtr.Zero) GCHandle.FromIntPtr(feedableHandle).Free();" in lodge,
       "expected the bound argument on the ordinary route's hoisted prelude:\n$lodge",
+    )
+    // Kotlin owns the handle once `Native_Lodge` returns: without the hand-over the `finally`
+    // frees a handle Kotlin already took.
+    val call: Int = lodge.indexOf("Native_Lodge(")
+    assertTrue(
+      call >= 0 && lodge.substring(call).lines()[1].trim() == "feedableHandle = IntPtr.Zero;",
+      "expected `feedableHandle = IntPtr.Zero;` as the statement after `Native_Lodge(`:\n$lodge",
     )
     assertTrue(
       "bound.menagerie.nugetIFeedableHandleOut(" in result.generated.orEmpty(),
@@ -520,6 +541,13 @@ class Tier1BoundInterfacePositionTest {
       frees == gives.size,
       "expected a finally free per give: ${gives.size} gives, $frees frees",
     )
+    // Kotlin owns the handle once the call returns, so each give is handed over after its call;
+    // a free without the hand-over would release a handle Kotlin already took (a double free).
+    val handOvers: Int = Regex("""(?m)^\s*(f|receiver)Handle = IntPtr\.Zero;""").findAll(cs).count()
+    assertTrue(
+      handOvers == gives.size,
+      "expected a hand-over per give: ${gives.size} gives, $handOvers hand-overs",
+    )
     assertCompiles(result)
   }
 
@@ -587,6 +615,12 @@ class Tier1BoundInterfacePositionTest {
 
           data class Point(val x: Int, val y: Int)
 
+          @JvmInline value class Names(val items: List<String>)
+
+          @JvmInline value class Spot(val point: Point)
+
+          @JvmInline value class Box<T>(val item: T)
+
           @JvmInline
           value class Tag(val name: String) {
             fun tags(names: List<String>): Int = names.size
@@ -594,6 +628,10 @@ class Tier1BoundInterfacePositionTest {
             fun pet(pet: Pet): String = pet.name()
             fun at(point: Point?): Int = point?.x ?: 0
             fun plain(count: Int): Int = count
+            // A value class crosses as its underlying, so it needs the prelude its underlying does.
+            fun grouped(names: Names): Int = 0
+            fun spotted(spot: Spot): Int = 0
+            fun boxed(box: Box<*>): Int = 0
           }
         """.trimIndent(),
       ),
@@ -604,7 +642,7 @@ class Tier1BoundInterfacePositionTest {
       "expected every Tag member to bind; kspWarnings=${result.kspWarnings}",
     )
     val cs: String = result.generatedCSharp
-    listOf("Tags", "Bytes", "Pet", "At").forEach { method ->
+    listOf("Tags", "Bytes", "Pet", "At", "Grouped", "Spotted", "Boxed").forEach { method ->
       assertTrue(
         Regex("""private static extern \w+ Native_$method\([^\n]*out IntPtr error\);""")
           .containsMatchIn(cs),
@@ -657,6 +695,264 @@ class Tier1BoundInterfacePositionTest {
     )
   }
 
+  /**
+   * ADR-245 decision 4 for a bound extension RECEIVER: C# hands its GCHandle over once the call
+   * returns, so Kotlin reads it before a defaulted parameter's lowering (here a value class's
+   * `init`) can throw. It used to be read inside the call, after the default locals.
+   */
+  @Test
+  fun `Kotlin reads a bound extension receiver before a defaulted parameter's lowering`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundreceiverfirst
+
+          import bound.menagerie.IFeedable
+
+          @JvmInline value class Gate(val n: Int) { init { require(n > 0) } }
+
+          fun IFeedable.greet(gate: Gate = Gate(1)): String = ""
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    val kotlin: String = result.generated.orEmpty()
+    val greet: String = kotlin.substring(kotlin.indexOf("ifeedable_greet\")"))
+    val read: Int =
+      greet.indexOf("(bound.menagerie.nugetIFeedableValue(receiver)).let { nugetBound0 ->")
+    assertTrue(
+      read >= 0 && read < greet.indexOf("val default_gate = "),
+      "expected the receiver read ahead of the default's lowering:\n${greet.take(700)}",
+    )
+    assertTrue(
+      "nugetBound0.nuget_ext_" in greet,
+      "expected the call made on the hoisted receiver:\n${greet.take(700)}",
+    )
+    assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
+  }
+
+  /**
+   * The read-first locals are minted off the names the export body reads, so a user parameter
+   * spelled `nugetBound0` or a top-level property spelled `nugetBoundValue` keeps its own value
+   * instead of being shadowed by the generator's local.
+   */
+  @Test
+  fun `a bound read-first local never shadows a user name`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundshadow
+
+          import bound.menagerie.IFeedable
+
+          class Barn {
+            fun lodge(a: IFeedable, nugetBound0: String): String = nugetBound0
+            fun pair(a: IFeedable, nugetBound0: IFeedable): Int = 0
+          }
+        """.trimIndent(),
+        "Default.kt" to """
+          import bound.menagerie.IFeedable
+
+          var nugetBoundValue: IFeedable
+            get() = error("none")
+            set(value) {}
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    val kotlin: String = result.generated.orEmpty()
+    assertTrue(
+      ".lodge(nugetBound0_, nugetBound0)" in kotlin,
+      "expected the user's `nugetBound0` passed through untouched:\n$kotlin",
+    )
+    assertTrue(
+      "nugetBoundValue = nugetBoundValue_" in kotlin,
+      "expected the setter to assign the property, not the local to itself:\n$kotlin",
+    )
+    assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
+  }
+
+  /**
+   * A value class's secondary constructor names a call-scoped handle (a bound transfer GCHandle,
+   * a collection) in its `CreateChecked` call, so it declares it before the `try`, builds it
+   * inside, hands a GCHandle over after the call and releases what is left in the `finally`. It
+   * named the local without declaring it (CS0103), and an `IReadOnlyList<>` parameter had no
+   * `using` (CS0246).
+   */
+  @Test
+  fun `a value class secondary constructor declares and releases its call-scoped handles`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundvalueconstructor
+
+          import bound.menagerie.IFeedable
+
+          @JvmInline value class Paddock(val name: String) {
+            constructor(feedable: IFeedable) : this(feedable.describe())
+            constructor(names: List<String>, sep: Char) : this(names.joinToString(sep.toString()))
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    val cs: String = result.generatedCSharp
+    val bound: String = member(cs, "private static IntPtr CreateChecked_2(")
+    val declared: Int = bound.indexOf("IntPtr feedableHandle = IntPtr.Zero;")
+    val given: Int = bound.indexOf("feedableHandle = GCHandle.ToIntPtr(GCHandle.Alloc(feedable));")
+    val call: Int = bound.indexOf("Native_Create_2(feedableHandle, out IntPtr error);")
+    val free = "if (feedableHandle != IntPtr.Zero) GCHandle.FromIntPtr(feedableHandle).Free();"
+    val freed: Int = bound.indexOf(free)
+    assertTrue(
+      declared in 0 until given && given < call && call < freed &&
+        bound.substring(call).lines()[1].trim() == "feedableHandle = IntPtr.Zero;" &&
+        bound.lastIndexOf("finally", freed) > call,
+      "expected the constructor to hoist, give, hand over, then free in a finally:\n$bound",
+    )
+    val list: String = member(cs, "private static IntPtr CreateChecked_3(")
+    assertTrue(
+      "IntPtr namesHandle = IntPtr.Zero;" in list &&
+        "if (namesHandle != IntPtr.Zero) { NugetListNative.Dispose(namesHandle); }" in list,
+      "expected the list constructor to declare and dispose its handle:\n$list",
+    )
+    assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
+    assertCompiles(result)
+  }
+
+  /**
+   * An interface-bridge slot boxes a bound interface through `NugetMarshal.Wrap<T>` (a C# getter's
+   * result) and `FromHandle<T>` (a setter's argument), which find it in `BoundBoxers` /
+   * `BoundUnboxers`. Those were filled only from lambda types, so in a module with no lambda over
+   * `IFeedable` a C#-implemented `IKeeper.Tenant` threw `NotSupportedException` on first use.
+   */
+  @Test
+  fun `a bound interface on an interface-bridge slot registers its box and unbox`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundslot
+
+          import bound.menagerie.IFeedable
+
+          interface Keeper {
+            var tenant: IFeedable
+          }
+
+          class Kennel {
+            fun inspect(keeper: Keeper): IFeedable = keeper.tenant
+            fun install(keeper: Keeper, feedable: IFeedable) { keeper.tenant = feedable }
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    val cs: String = result.generatedCSharp
+    listOf("BoundBoxers", "BoundUnboxers").forEach { table ->
+      val start: Int = cs.indexOf("$table =")
+      val body: String = cs.substring(start, cs.indexOf("};", start))
+      assertTrue(
+        "[typeof(global::Test.Menagerie.IFeedable)] =" in body,
+        "expected `$table` to carry IFeedable:\n$body",
+      )
+    }
+    assertTrue(
+      "_IFeedable_box\")" in result.generated.orEmpty() &&
+        "_IFeedable_unbox\")" in result.generated.orEmpty(),
+      "expected the Kotlin box and unbox exports:\n${result.generated}",
+    )
+    assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
+    assertCompiles(result)
+  }
+
+  /**
+   * ADR-245 slice 5 binds a bound interface as a `suspend` result and a `Flow` element. Until then
+   * each skips with the position's own diagnostic, nullable or not, at a method, a property and
+   * top level. They used to spell `Task<IFeedable>` (CS0246) and
+   * `KotlinFlow<global::Interop.IFeedable>` (CS0234).
+   */
+  @Test
+  fun `a bound interface suspend result or Flow element skips with SKIPPED_BOUND_TYPE_POSITION`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundasync
+
+          import bound.menagerie.IFeedable
+          import kotlinx.coroutines.flow.*
+
+          class Later {
+            suspend fun later(): IFeedable? = null
+            suspend fun now(): IFeedable = error("none")
+            fun flowMaybe(): Flow<IFeedable?> = emptyFlow()
+            fun flow(): Flow<IFeedable> = emptyFlow()
+            val stream: Flow<IFeedable> get() = emptyFlow()
+            fun state(): StateFlow<IFeedable?> = MutableStateFlow(null)
+          }
+
+          suspend fun adopted(): IFeedable = error("none")
+
+          interface Waiter {
+            suspend fun serve(): IFeedable?
+            fun watch(): Flow<IFeedable>
+            val queue: Flow<IFeedable?>
+            fun name(): String
+          }
+
+          // Reachable, so `IWaiter` gets a C# implementer bridge that must not name the members.
+          class Diner {
+            fun seat(waiter: Waiter): String = waiter.name()
+          }
+
+          @JvmInline value class Trough(val name: String) {
+            suspend fun fill(): IFeedable = error("none")
+            fun stream(): Flow<IFeedable> = emptyFlow()
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+      libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
+    )
+
+    listOf(
+      "Later.later", "Later.now", "Later.flowMaybe", "Later.flow", "Later.stream", "Later.state",
+      "adopted", "Waiter.serve", "Waiter.watch", "Waiter.queue",
+      // A value class's async member is static on its C# owner, named bare like an object's.
+      "fill", "stream",
+    ).forEach { member ->
+      assertTrue(
+        result.kspWarnings.any { warning ->
+          ForwardDiagnosticKind.SKIPPED_BOUND_TYPE_POSITION.name in warning &&
+            "Skipping $member:" in warning
+        },
+        "expected SKIPPED_BOUND_TYPE_POSITION for $member; kspWarnings=${result.kspWarnings}",
+      )
+    }
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        ForwardDiagnosticKind.SKIPPED_UNIMPLEMENTABLE_INTERFACE.name in warning &&
+          "awaits or emits a bound C# interface" in warning
+      },
+      "expected the C# implementer bridge refused; kspWarnings=${result.kspWarnings}",
+    )
+    // Declarations only: a doc remark may name the skipped member.
+    val emitted: List<String> = result.generatedCSharp.lines().filter { line ->
+      !line.trimStart().startsWith("///") && "IFeedable" in line &&
+        ("Task<" in line || "Flow<" in line)
+    }
+    assertTrue(emitted.isEmpty(), "expected no async member over IFeedable:\n$emitted")
+    assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
+    assertCompiles(result)
+  }
+
   private fun wrapFixtureCSharp(): String = Tier1Harness.run(
     sources = mapOf(
       "Bound.kt" to boundStub,
@@ -673,6 +969,10 @@ class Tier1BoundInterfacePositionTest {
     processorOptions = manifestOption(),
   ).generatedCSharp
 
+  /**
+   * `owned` reads false while [marker] runs, and turns true only through `Owning(...)` once it
+   * has returned: a call reported without `Owning` leaves the minted box undisposed.
+   */
   private fun assertOwnedFalseBefore(cs: String, start: Int, marker: String, from: Int) {
     assertTrue(start >= 0, "expected NugetMarshal.Wrap<T> in the C#")
     val call: Int = cs.indexOf(marker, from)
@@ -685,6 +985,11 @@ class Tier1BoundInterfacePositionTest {
       lastWrite == "owned = false;",
       "expected `owned` to read false while `$marker` runs; the last write before it is " +
         "`$lastWrite`:\n${cs.substring(start, call + 40)}",
+    )
+    val line: String = cs.substring(cs.lastIndexOf('\n', call) + 1, cs.indexOf('\n', call))
+    assertTrue(
+      "return Owning($marker" in line && line.trimEnd().endsWith(", out owned);"),
+      "expected `$marker` reported through `Owning(..., out owned)`:\n$line",
     )
   }
 

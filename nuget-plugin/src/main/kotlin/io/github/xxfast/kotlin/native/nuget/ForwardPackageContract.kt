@@ -218,7 +218,9 @@ internal fun lexCsharp(source: String, context: String = "Interop.cs"): CsharpLe
     if (source.getOrNull(quote) == '"' || (quote == index && char == '\'')) {
       var count = 0
       while (source.getOrNull(quote + count) == '"') count++
-      if (count >= 3) {
+      // `@""""` is a verbatim string holding one quote, never a raw string's delimiter.
+      val verbatim: Boolean = source.substring(start, quote).contains('@')
+      if (count >= 3 && !verbatim) {
         require(!source.substring(start, quote).contains('$')) {
           "[nuget] Unsupported raw interpolated C# literal at offset $index in $context; use the producer's supported generated source syntax."
         }
@@ -230,7 +232,7 @@ internal fun lexCsharp(source: String, context: String = "Interop.cs"): CsharpLe
         index = quoted(
           quote,
           source[quote],
-          source.substring(start, quote).contains('@'),
+          verbatim,
           source.substring(start, quote).contains('$'),
         )
       }

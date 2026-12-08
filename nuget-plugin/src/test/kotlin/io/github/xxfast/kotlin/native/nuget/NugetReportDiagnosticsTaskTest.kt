@@ -1,5 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget
 
+import java.io.File
+import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -15,6 +17,20 @@ import kotlin.test.assertTrue
 class NugetReportDiagnosticsTaskTest {
   private fun file(vararg entries: String): String =
     """{ "schemaVersion": 1, "diagnostics": [ ${entries.joinToString(",\n")} ] }"""
+
+  // ADR-246: a WinRT module reads the first producer and its `win-` producers, and every shared
+  // diagnostic is in each of them.
+  @Test
+  fun `a diagnostic repeated across producers is reported once`() {
+    val shared = """{"severity":"WARNING","kind":"K","declaration":"d","message":"shared"}"""
+    val windowsOnly = """{"severity":"WARNING","kind":"K","declaration":"w","message":"windows"}"""
+    val linux: File = createTempDirectory("diag-linux").toFile()
+    val windows: File = createTempDirectory("diag-windows").toFile()
+    File(linux, "NugetDiagnostics.json").writeText(file(shared))
+    File(windows, "NugetDiagnostics.json").writeText(file(shared, windowsOnly))
+    val lines: List<String> = forwardDiagnosticLines(setOf(linux, windows))
+    assertEquals(2, lines.size, lines.toString())
+  }
 
   @Test
   fun `parses a rendered diagnostic verbatim`() {

@@ -125,16 +125,16 @@ private fun winrtModulesOf(root: ResolvedComponentResult): Map<String, String> {
     val component: ResolvedComponentResult = queue.removeFirst()
     if (!seen.add(component)) continue
     component.dependencies.forEach { dependency ->
-      if (dependency is ResolvedDependencyResult) {
-        val selected: ModuleVersionIdentifier? = dependency.selected.moduleVersion
-        if (selected?.group == KOTLIN_WINRT_GROUP) found[selected.name] = selected.version
-        queue.addLast(dependency.selected)
-        return@forEach
+      // The coordinate asked for counts even when an included build substitutes a project of
+      // another name for it; the selected module's version, when it has one, wins.
+      val requested: ModuleComponentSelector? = dependency.requested as? ModuleComponentSelector
+      if (requested?.group == KOTLIN_WINRT_GROUP) {
+        found.putIfAbsent(requested.module, requested.version)
       }
-      val requested: ModuleComponentSelector =
-        dependency.requested as? ModuleComponentSelector ?: return@forEach
-      if (requested.group != KOTLIN_WINRT_GROUP) return@forEach
-      found.putIfAbsent(requested.module, requested.version)
+      if (dependency !is ResolvedDependencyResult) return@forEach
+      val selected: ModuleVersionIdentifier? = dependency.selected.moduleVersion
+      if (selected?.group == KOTLIN_WINRT_GROUP) found[selected.name] = selected.version
+      queue.addLast(dependency.selected)
     }
   }
   return found
@@ -825,10 +825,11 @@ private fun registerPublish(
   val superset: Provider<Boolean> = winrtSuperset(extension.winrtModules)
   val projectDir: File = project.layout.projectDirectory.asFile
   // ADR-246 decision 7: kspOutputDir is the first producer by RID, so a WinRT module's
-  // Windows-only diagnostics come from the win-x64 producer too.
+  // Windows-only diagnostics come from every `win-` producer too.
   val windowsDiagnostics: Provider<List<File>> = superset
     .zip(contractDirs) { enabled, dirs ->
-      if (enabled) listOfNotNull(dirs["win-x64"]).map { projectDir.resolve(it) } else emptyList()
+      if (!enabled) emptyList()
+      else dirs.filterKeys { it.startsWith("win-") }.toSortedMap().values.map(projectDir::resolve)
     }
     .zip(kspOutputDir) { windows, first -> windows.filter { it != first.asFile } }
   val reportDiagnostics: TaskProvider<NugetReportDiagnosticsTask> = project.tasks

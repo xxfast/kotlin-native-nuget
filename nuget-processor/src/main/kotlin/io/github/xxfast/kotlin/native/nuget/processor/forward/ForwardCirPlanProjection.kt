@@ -64,6 +64,9 @@ internal object ForwardCirPlanProjection {
       // parameter imports as `int` and is passed as `(int)name`, matching the Kotlin export.
       nativeParameters = plan.nativeInCirParameters(nativeCall.parameters),
       nativeArguments = plan.publicSignature.parameters.flatMap { plan.callArgument(it) },
+      // ADR-245 decision 4: the handles those arguments name, declared and released here.
+      prelude = plan.constructorPrelude(plan.publicSignature.parameters),
+      cleanup = plan.constructorCleanup(plan.publicSignature.parameters),
       // ADR-150 amendment: the same `cirDoc()` every other planned callable projects, so a value
       // class's constructor documents itself exactly as an ordinary class's does.
       doc = plan.publicSignature.cirDoc(),
@@ -595,25 +598,8 @@ internal object ForwardCirPlanProjection {
         doc = plan.publicSignature.cirDoc(),
       )
     }
-    val prelude: List<ForwardCirHandleStep> =
-      inputs.mapNotNull { parameter -> parameter.optionalPrelude() } +
-          inputs.unwrapped().zip(inputs).mapNotNull { (parameter, declared) ->
-            dataValuePrelude(parameter)
-              ?: plan.bytesPrelude(parameter)
-              ?: plan.collectionPrelude(parameter, named = declared.csharpName)
-              ?: plan.interfacePrelude(parameter)
-              ?: plan.boundInterfacePrelude(parameter)
-              ?: plan.typeParameterPrelude(parameter)
-              ?: asyncPrelude(parameter)
-          }
-    val cleanup: List<String> =
-      inputs.unwrapped().mapNotNull {
-        dataValueCleanup(it) ?: plan.bytesCleanup(it) ?: plan.collectionCleanup(it)
-          ?: plan.interfaceCleanup(it)
-          ?: boundInterfaceCleanup(it)
-          ?: plan.typeParameterCleanup(it)
-          ?: asyncCleanup(it)
-      }
+    val prelude: List<ForwardCirHandleStep> = plan.constructorPrelude(inputs)
+    val cleanup: List<String> = plan.constructorCleanup(inputs)
     val argumentList: List<String> = inputs.flatMap { plan.inputArguments(it) }
     val callArgs: String = (argumentList + "out IntPtr error").joinToString(", ")
     val body: String = forwardCirHandleScope(
@@ -633,6 +619,35 @@ internal object ForwardCirPlanProjection {
       nativeParameters = plan.nativeInCirParameters(nativeCall.parameters),
       doc = plan.publicSignature.cirDoc(),
     )
+  }
+
+  /**
+   * The call-scoped handles a constructor builds before its native call: an ordinary class's and
+   * (ADR-245 decision 4) a value class's `CreateChecked`, which named them without declaring any.
+   */
+  private fun ForwardCallablePlan.constructorPrelude(
+    inputs: List<ForwardPublicParameter>,
+  ): List<ForwardCirHandleStep> =
+    inputs.mapNotNull { parameter -> parameter.optionalPrelude() } +
+      inputs.unwrapped().zip(inputs).mapNotNull { (parameter, declared) ->
+        dataValuePrelude(parameter)
+          ?: bytesPrelude(parameter)
+          ?: collectionPrelude(parameter, named = declared.csharpName)
+          ?: interfacePrelude(parameter)
+          ?: boundInterfacePrelude(parameter)
+          ?: typeParameterPrelude(parameter)
+          ?: asyncPrelude(parameter)
+      }
+
+  /** Releases what [constructorPrelude] built, on every exit path. */
+  private fun ForwardCallablePlan.constructorCleanup(
+    inputs: List<ForwardPublicParameter>,
+  ): List<String> = inputs.unwrapped().mapNotNull {
+    dataValueCleanup(it) ?: bytesCleanup(it) ?: collectionCleanup(it)
+      ?: interfaceCleanup(it)
+      ?: boundInterfaceCleanup(it)
+      ?: typeParameterCleanup(it)
+      ?: asyncCleanup(it)
   }
 
   fun static(plan: ForwardCallablePlan, libraryName: String): List<CirMember> {
