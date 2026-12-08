@@ -1687,10 +1687,11 @@ internal object ForwardCirPlanProjection {
     parameter: ForwardPublicParameter,
   ): ForwardCirHandleStep? {
     val type: BridgeType = parameter.type
-    val nullable: Boolean = type is BridgeType.Nullable && type.type is BridgeType.BoundInterface
-    if (type !is BridgeType.BoundInterface && !nullable) return null
+    val bound: BridgeType.BoundInterface =
+      type.unwrapNullable() as? BridgeType.BoundInterface ?: return null
+    val nullable: Boolean = type is BridgeType.Nullable
     val name: String = parameter.csharpName
-    val alloc = "GCHandle.ToIntPtr(GCHandle.Alloc($name))"
+    val alloc: String = bound.wire.csharpGive(name)
     // ADR-238: a null `IFeedable?` ships the null pointer and allocates nothing.
     val built: String = if (nullable) "$name != null ? $alloc : IntPtr.Zero" else alloc
     // No cleanup, so nothing to hoist: the local stays declared where it is used.
@@ -1875,7 +1876,7 @@ internal object ForwardCirPlanProjection {
         body = checkedPointerBody(
           nativeName,
           callArguments,
-          boundInterfaceReturnStatements(result.csharpType(), exit),
+          result.wire.csharpTakeReturn(result.csharpType(), exit),
           prelude,
           cleanup,
           exit,
@@ -2744,21 +2745,6 @@ internal fun interfaceReturnExpression(
 ): String =
   "(NugetMarshal.TryResolveCSharp($handle, out $csharpType csharpOriginal) " +
       "? csharpOriginal : new $backingType($handle, out _))"
-
-/**
- * ADR-088: resolve the fresh transfer GCHandle Kotlin returned, then free it. `Target!` is safe by
- * construction: Kotlin's `nuget{Iface}HandleOut` never yields a handle over null (it `require`s a
- * non-null result), and the null pointer case is already excluded because v1 does not marshal a
- * nullable bound interface.
- *
- * The indentation matches [checkedPointerBody]'s own 12-space statement column; only the first
- * line is placed by the caller.
- */
-private fun boundInterfaceReturnStatements(csharpType: String, exit: CirBodyExit): String =
-  "GCHandle resultGcHandle = GCHandle.FromIntPtr(nativeResult);\n" +
-      "            $csharpType resultValue = ($csharpType)resultGcHandle.Target!;\n" +
-      "            resultGcHandle.Free();\n" +
-      "            ${exit.returning("resultValue")}"
 
 /**
  * The C# names a `Result<T>` `TryX` twin adds: its `out T value` (null for `Result<Unit>`), its

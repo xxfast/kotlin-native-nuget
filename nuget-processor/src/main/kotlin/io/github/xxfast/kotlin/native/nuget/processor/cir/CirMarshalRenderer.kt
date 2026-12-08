@@ -1,5 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpErasedTakeCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembers
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
 
 internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
@@ -234,7 +237,8 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>>")
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
-    appendLine("            [typeof(${bound.csharpType})] = static value => Native_bound_box_$index(GiveGcHandle(value)),")
+    val given: String = bound.wire.csharpGiveCall("value", inMarshal = true)
+    appendLine("            [typeof(${bound.csharpType})] = static value => Native_bound_box_$index($given),")
   }
   appendLine("        };")
   appendLine()
@@ -267,16 +271,8 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine()
   // ADR-239: a bound C# interface at a callback position crosses as a GCHandle (ADR-088): the
   // receiving side takes the target and frees the handle; the sending side allocates a fresh one.
-  appendLine("        internal static T TakeGcHandle<T>(IntPtr handle)")
-  appendLine("        {")
-  appendLine("            GCHandle gcHandle = GCHandle.FromIntPtr(handle);")
-  appendLine("            T value = (T)gcHandle.Target!;")
-  appendLine("            gcHandle.Free();")
-  appendLine("            return value;")
-  appendLine("        }")
-  appendLine()
-  appendLine("        internal static IntPtr GiveGcHandle(object value) => GCHandle.ToIntPtr(GCHandle.Alloc(value));")
-  appendLine()
+  helper.boundBoxes.map { bound -> bound.wire }.csharpHelperMembers()
+    .forEach { line -> appendLine(line) }
   renderAnyWire(helper)
   appendLine("        internal static T Materialize<T>(IntPtr handle)")
   appendLine("        {")
@@ -355,7 +351,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            {")
   appendLine("                IntPtr boundGcHandle = unboxBound(handle);")
   appendLine("                Native_dispose(handle);")
-  appendLine("                return TakeGcHandle<T>(boundGcHandle);")
+  val taken: String = helper.boundBoxes.map { bound -> bound.wire }
+    .csharpErasedTakeCall("T", "boundGcHandle")
+  appendLine("                return $taken;")
   appendLine("            }")
   appendLine("            if (CollectionReaders.TryGetValue(typeof(T), out Func<IntPtr, object>? readCollection))")
   appendLine("                return (T)readCollection(handle);")

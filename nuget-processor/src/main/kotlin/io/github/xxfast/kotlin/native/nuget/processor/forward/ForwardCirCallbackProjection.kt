@@ -185,8 +185,6 @@ private fun forwardCallbackBody(
     .mapIndexed { index, parameter -> parameter.callbackArgumentExpression(lambdaNames[index]) }
     .joinToString(", ")
   val call: String = if (omittable) "$name!($arguments)" else "$name($arguments)"
-  // ADR-239: a bound C# interface result is a fresh GCHandle Kotlin's `nuget{Iface}Value` takes.
-  if (type.result is BridgeType.BoundInterface) return "return NugetMarshal.GiveGcHandle($call);"
   return when (val result: BridgeType = type.result) {
     BridgeType.Unit -> "$call;"
     // `WrapString` mints a StableRef box over the managed string; the Kotlin side reads it and
@@ -215,7 +213,9 @@ private fun forwardCallbackBody(
     BridgeType.ByteArray ->
       "return NugetMarshal.WrapOwned<${result.forwardPublicCsharpType()}>($call);"
 
-    is BridgeType.BoundInterface,
+    // ADR-239: a bound C# interface result is a fresh handle Kotlin's `nuget{Iface}Value` takes.
+    is BridgeType.BoundInterface -> "return ${result.wire.csharpGiveCall(call)};"
+
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
@@ -278,7 +278,7 @@ internal fun forwardCallbackArguments(name: String, type: BridgeType.Callback): 
  */
 private fun BridgeType.callbackArgumentExpression(slot: String): String {
   // ADR-239: a bound C# interface crosses as the GCHandle the reverse pipeline mints (ADR-088).
-  if (this is BridgeType.BoundInterface) return "NugetMarshal.TakeGcHandle<$csharpType>($slot)"
+  if (this is BridgeType.BoundInterface) return wire.csharpTakeCall(csharpType, slot)
   // ADR-239: a `Throwable?` payload is the ADR-107 envelope, or no handle for `null`.
   if (this is BridgeType.Nullable && type is BridgeType.Throwable) {
     return "$slot == IntPtr.Zero ? null : NugetErrorNative.BuildException($slot)"
@@ -423,14 +423,46 @@ internal fun BridgeType.AsyncCallback.forwardAsyncEndName(): String =
     result.isBoxedCallbackResult() -> "NugetAsyncObjectEnd"
     // ADR-239: one End per bound interface, since each reads its own `Task<IFace>`.
     result is BridgeType.BoundInterface -> {
-      val bound: String = result.csharpType.substringAfterLast(".").filter { it.isLetterOrDigit() }
-      "NugetAsyncBound${bound}End"
+      val namesakes: Set<String> = ForwardWriteClassifier.current?.boundAsyncEndNamesakes.orEmpty()
+      "NugetAsyncBound${boundAsyncEndToken(result.csharpType, namesakes)}End"
     }
     // ADR-239: a `Throwable` result reads its `Task<Exception>` and boxes the managed-exception
     // text.
     result is BridgeType.Throwable -> "NugetAsyncExceptionEnd"
     else -> "NugetAsync${result.wireSuffix()}End"
   }
+
+/** A bound C# name's simple name as an End name spells it: no `global::`, letters and digits. */
+private fun boundSimpleName(csharpName: String): String =
+  csharpName.removePrefix("global::").substringAfterLast('.').filter { it.isLetterOrDigit() }
+
+/**
+ * ADR-239: the simple names (as [boundAsyncEndToken] spells them) that two of [csharpNames] share.
+ *
+ * Taken over every bound C# name the classifier can mint rather than over the async results that
+ * end up emitted: an End name is rendered while members translate, before that set exists, so a
+ * namesake that never reaches an async result still renames the other's thunk.
+ */
+internal fun boundNamesakes(csharpNames: Collection<String>): Set<String> =
+  csharpNames.map { name -> name.removePrefix("global::") }.distinct()
+    .groupBy(::boundSimpleName)
+    .filterValues { names -> names.size > 1 }
+    .keys
+
+/**
+ * ADR-239: the bound part of an End name: the simple name, or for one of [namesakes] the full C#
+ * name with `_` escaped as `__` and `.` as `_0`, so two full names never spell one token (`A._B`
+ * and `A_.B` would under a bare `_`). Characters other than letters, digits, `.` and `_` (a
+ * nested `+`) are dropped; `distinctAsyncEnds` fails generation if that ever merges two Ends.
+ */
+internal fun boundAsyncEndToken(csharpType: String, namesakes: Set<String>): String {
+  val name: String = csharpType.removePrefix("global::")
+  val simple: String = boundSimpleName(name)
+  if (simple !in namesakes) return simple
+  return name.filter { it.isLetterOrDigit() || it == '.' || it == '_' }
+    .replace("_", "__")
+    .replace(".", "_0")
+}
 
 internal fun BridgeType.AsyncCallback.forwardAsyncBegin(): CirAsyncBegin =
   CirAsyncBegin(
@@ -459,7 +491,7 @@ internal fun BridgeType.AsyncCallback.forwardAsyncEnd(): CirAsyncEnd {
   // ADR-239: a bound C# interface result, read typed and handed over as a fresh GCHandle.
   if (result is BridgeType.BoundInterface) {
     val read: String = "NugetTasks.End<${result.csharpType}>(a0)"
-    return CirAsyncEnd(name, "IntPtr", "NugetMarshal.GiveGcHandle($read)")
+    return CirAsyncEnd(name, "IntPtr", result.wire.csharpGiveCall(read))
   }
   return when (val result: BridgeType = result) {
     BridgeType.Unit -> CirAsyncEnd(name, "void", "NugetTasks.End(a0)")

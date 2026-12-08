@@ -1350,6 +1350,7 @@ internal fun translate(
           bound.csharpType,
           context.symbols.boundBoxExport(bound),
           context.symbols.boundUnboxExport(bound),
+          bound.wire,
         )
       },
     ),
@@ -1435,8 +1436,12 @@ internal fun translate(
         asyncBegins =
           (asyncCallbacks.map { callback -> callback.forwardAsyncBegin() } + bridgeBegins)
           .distinctBy { begin -> begin.name },
-        asyncEnds = (asyncCallbacks.map { callback -> callback.forwardAsyncEnd() } + bridgeEnds)
-          .distinctBy { end -> end.name },
+        // The bridge Ends stay deduplicated by name alone: two interfaces' suspend `Flow<String>`
+        // members already share `NugetBridgeAsyncFlowStringEnd` with different member labels.
+        asyncEnds = (
+          distinctAsyncEnds(asyncCallbacks.map { callback -> callback.forwardAsyncEnd() }) +
+            bridgeEnds
+          ).distinctBy { end -> end.name },
         asyncCurrents = (flowSources.map { flow -> flow.forwardAsyncCurrent() } + bridgeCurrents)
           .distinctBy { current -> current.name },
         boxesObjects = boxesAsync,
@@ -1576,6 +1581,24 @@ internal fun translate(
   // after `withSkipRemarks` and can spare a holder that carries a remark. Translation returns what
   // the declarations produced, husks included.
   return CirFile(usings = usings, namespaces = namespaces, rootNamespace = context.rootNamespace)
+}
+
+/**
+ * ADR-210: one suspend lambda End thunk per name, in first-occurrence order. Two shapes may share
+ * an End only when they render the same thunk; two different thunks under one name would leave the
+ * second shape reading the first's task type, so that fails generation instead.
+ */
+internal fun distinctAsyncEnds(ends: List<CirAsyncEnd>): List<CirAsyncEnd> {
+  ends.groupBy { end -> end.name }.values
+    .map { named -> named.distinct() }
+    .firstOrNull { named -> named.size > 1 }
+    ?.let { clashing ->
+      error(
+        "[nuget] two async End thunks share the name `${clashing.first().name}` but differ: " +
+          clashing.joinToString("; ") { end -> "${end.returnType} ${end.invocation}" },
+      )
+    }
+  return ends.distinctBy { end -> end.name }
 }
 
 /**
