@@ -212,12 +212,36 @@ is `Inspect(Func<IFeedable, int>)`, and the lambda receives the same object you 
 result your lambda returns is the one Kotlin reads. See
 [Lambdas and callbacks](lambdas-and-callbacks.md#callback-vocabulary).
 
-Supported today: a non-nullable bound interface at an ordinary parameter or a method/top-level
-function return. Not supported, each named on a build warning instead of silently skipped:
+A bound interface also works as a property (`val` or `var`, on a class, an `object`, at top level,
+as an extension property, on a data class, a sealed type or a value class) and as a nullable return or property
+(`IFeedable?`). The object you set comes back as the same C# instance, and a Kotlin implementation
+resolves to the original Kotlin object:
 
-- A nullable interface-typed position (`IFeedable?`).
-- An interface-typed property.
-- An interface as a collection component (`List<IFeedable>`).
+```kotlin
+// Barn.kt
+class Barn {
+  val greeter: IFeedable = Billy()
+  var tenant: IFeedable = greeter
+  var stray: IFeedable? = null
+
+  fun strayOrNone(): IFeedable? = stray
+}
+```
+
+```C#
+// IntegrationTests/BoundInterfacePropertyTests.cs
+using var barn = new Barn();
+barn.Tenant = oreo;
+Assert.Same(oreo, barn.Tenant);
+
+barn.Stray = null;
+Assert.Null(barn.StrayOrNone());
+```
+
+Not supported, each named on a build warning instead of silently skipped:
+
+- An interface as a collection component (`List<IFeedable>`), a `suspend` return, a `Flow`
+  element (`suspend fun later(): IFeedable?`, `Flow<IFeedable>`) or `Any`.
 - A bound **class** at a forward position (`fun sanctuary(): Sanctuary`): not attempted at all.
 - A return of a Kotlin implementation of an interface that has no C#-side bridge for it (see
   [Implementing a C#-declared interface in Kotlin](#implementing-a-c-declared-interface-in-kotlin)

@@ -479,6 +479,8 @@ internal object ForwardCirPlanProjection {
         result.forwardPublicCsharpType(), "IntPtr", result.lambdaDelegateRead(call),
       )
       is BridgeType.Interface -> held(interfaceReturnExpression(type, result.backingType))
+      is BridgeType.BoundInterface ->
+        ValueClassMemberBody(type, "IntPtr", result.wire.csharpTakeCall(type, call))
       is BridgeType.Collection -> ValueClassMemberBody(
         type, "IntPtr", componentCollectionRead(call, result, csharpType = { it.csharpType() }),
       )
@@ -503,6 +505,8 @@ internal object ForwardCirPlanProjection {
             .copy(returnType = "${inner.forwardPublicCsharpType()}?")
           is BridgeType.Interface ->
             held(present + interfaceReturnExpression(inner.csharpType(), inner.backingType))
+          is BridgeType.BoundInterface ->
+            held(inner.wire.csharpTakeNullable(inner.csharpType(), "nativeResult"))
           is BridgeType.Collection -> held(
             present +
                 componentCollectionRead("nativeResult", inner, csharpType = { it.csharpType() }),
@@ -523,7 +527,6 @@ internal object ForwardCirPlanProjection {
             }
 
           BridgeType.Unit,
-          is BridgeType.BoundInterface,
           is BridgeType.Nullable,
           is BridgeType.Callback,
           is BridgeType.AsyncCallback,
@@ -539,7 +542,6 @@ internal object ForwardCirPlanProjection {
 
       is BridgeType.Primitive,
       BridgeType.Char,
-      is BridgeType.BoundInterface,
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
       is BridgeType.FlowSource,
@@ -608,6 +610,7 @@ internal object ForwardCirPlanProjection {
       inputs.unwrapped().mapNotNull {
         dataValueCleanup(it) ?: plan.bytesCleanup(it) ?: plan.collectionCleanup(it)
           ?: plan.interfaceCleanup(it)
+          ?: boundInterfaceCleanup(it)
           ?: plan.typeParameterCleanup(it)
           ?: asyncCleanup(it)
       }
@@ -1677,11 +1680,17 @@ internal object ForwardCirPlanProjection {
         }
 
   /**
-   * ADR-088: a bound C# interface argument crosses as a fresh transfer GCHandle. There is
-   * deliberately no matching cleanup: the RECEIVING side owns it. Kotlin's `nuget{Iface}Value`
-   * either frees the handle itself (token-probe hit, the value was a Kotlin object all along) or
-   * hands it to the ADR-070 wrapper's cleaner. Freeing it here as well would double-free, and NOT
-   * allocating a fresh one would let a Kotlin `Farm` store a handle C# then released.
+   * ADR-088: a bound C# interface argument crosses as a fresh transfer GCHandle the RECEIVING side
+   * owns once the native call has it: Kotlin's `nuget{Iface}Value` either frees the handle itself
+   * (token-probe hit) or hands it to the ADR-070 wrapper's cleaner, so freeing it after the call
+   * would double-free.
+   *
+   * ADR-245 decision 4 (the throwing sibling): until then it is C#'s. A later argument's
+   * conversion can throw first (`name ?? throw` sits inside the call expression), so the local is
+   * hoisted, zeroed the moment the call returns ([ForwardCirHandleStep.afterCall], ADR-210's
+   * hand-over) and freed in the `finally` ([boundInterfaceCleanup]) only while still non-zero.
+   * Zeroing after the call, not a `sent` flag set before it: the inline guards throw from inside
+   * the call statement, after any "before the call" line has run.
    */
   private fun ForwardCallablePlan.boundInterfacePrelude(
     parameter: ForwardPublicParameter,
@@ -1694,8 +1703,20 @@ internal object ForwardCirPlanProjection {
     val alloc: String = bound.wire.csharpGive(name)
     // ADR-238: a null `IFeedable?` ships the null pointer and allocates nothing.
     val built: String = if (nullable) "$name != null ? $alloc : IntPtr.Zero" else alloc
-    // No cleanup, so nothing to hoist: the local stays declared where it is used.
-    return ForwardCirHandleStep("IntPtr ${parameter.csharpLocal}Handle = $built;")
+    val handle = "${parameter.csharpLocal}Handle"
+    return ForwardCirHandleStep(
+      flat = "IntPtr $handle = $built;",
+      declarations = listOf("IntPtr $handle = IntPtr.Zero;"),
+      statement = "$handle = $built;",
+      afterCall = "$handle = IntPtr.Zero;",
+    )
+  }
+
+  /** ADR-245 decision 4: [boundInterfacePrelude]'s handle, freed only if Kotlin never got it. */
+  private fun boundInterfaceCleanup(parameter: ForwardPublicParameter): String? {
+    val bound: BridgeType.BoundInterface =
+      parameter.type.unwrapNullable() as? BridgeType.BoundInterface ?: return null
+    return bound.wire.csharpReleaseUnsent("${parameter.csharpLocal}Handle")
   }
 
   // ADR-073: load-bearing, not cosmetic. All three Dispose members bind to the same
@@ -1787,6 +1808,7 @@ internal object ForwardCirPlanProjection {
           ?: bytesCleanup(parameter)
           ?: collectionCleanup(parameter)
           ?: interfaceCleanup(parameter)
+          ?: boundInterfaceCleanup(parameter)
           ?: typeParameterCleanup(parameter)
           ?: callbackCleanup(parameter)
           ?: asyncCleanup(parameter)
@@ -2216,8 +2238,22 @@ internal object ForwardCirPlanProjection {
           ),
         )
 
+        // ADR-245 slice 2: a null pointer is the null; anything else is the transfer GCHandle the
+        // non-null return reads and frees.
+        is BridgeType.BoundInterface -> CirResultProjection(
+          returnType = "${type.csharpType()}?",
+          nativeReturnType = "IntPtr",
+          body = checkedPointerBody(
+            nativeName,
+            callArguments,
+            exit.returning(type.wire.csharpTakeNullable(type.csharpType(), "nativeResult")),
+            prelude,
+            cleanup,
+            exit,
+          ),
+        )
+
         BridgeType.Unit,
-        is BridgeType.BoundInterface,
         is BridgeType.Nullable,
         is BridgeType.Callback,
         is BridgeType.AsyncCallback,

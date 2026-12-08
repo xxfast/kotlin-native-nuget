@@ -647,13 +647,15 @@ internal fun warnDroppedForwardProperties(
         member = dropped.memberName,
       )
     } else if (dropped.boundInterface) {
+      // ADR-245 slice 2: a bound interface property binds, so the one left here is a getter with
+      // no `mint{Iface}Bridge` to hand a Kotlin implementation out through.
       ForwardDiagnostic(
-        kind = ForwardDiagnosticKind.SKIPPED_BOUND_TYPE_POSITION,
+        kind = ForwardDiagnosticKind.SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE,
         symbol = dropped.node,
         declaration = dropped.symbol,
-        reason = "the bound C# interface ${dropped.typeDescription} is not marshalled at a " +
-            "property position",
-        hint = ForwardPlanSkipReason.BOUND_INTERFACE_POSITION.diagnosticHint(),
+        reason = "its getter would return the bound C# interface ${dropped.typeDescription}, " +
+            "which Kotlin cannot implement",
+        hint = ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE.diagnosticHint(),
         owner = dropped.owner,
         member = dropped.memberName,
       )

@@ -170,7 +170,7 @@ if (ComUnboxers.TryGetValue(typeof(T), out Func<IntPtr, object>? unboxCom))
 
 The `finally` disposes the Kotlin handle even when the unbox or the adoption throws (today's `BoundUnboxers` arm disposes only on success; that is left alone).
 
-**The boxer `owned` order (slice 2).** `Wrap<T>` sets `owned = true` (`cir/CirMarshalRenderer.kt:590`) before calling a bound boxer (`:598`). If the boxer throws inside `CreateList`/`CreateSet`/`CreateMap`, the element loop's `finally` (`:1012-1016`, `:756-762`) disposes `IntPtr.Zero`, which aborts the host; the `Boxers` arm (`:637-643`) already sets `owned` only after the box returns. Slice 2 moves the bound arm to the same order. It is ungated shared C#, so `Interop.cs` changes for every package with a bound interface; slice 2 is a behaviour change anyway. `NugetWinRT.Give` can throw (decision 4), so this lands before any COM boxer exists.
+**The boxer `owned` order (slice 2, as built).** `Wrap<T>` used to set `owned = true` before calling a bound boxer, so a boxer that threw inside `CreateList`/`CreateSet`/`CreateMap` made the element loop's `finally` dispose `IntPtr.Zero`, which aborted the host. Every minting arm now reports `owned` through one `Owning` helper that runs only after the producing call returns; the `Boxers` and generic value class arms keep their `owned = false`, mint, `owned = true` order. It is ungated shared C#, so `Interop.cs` changes for every package with a bound interface. `NugetWinRT.Give` can throw (decision 4), so this landed before any COM boxer exists.
 
 **The guard** replaces the earlier generated-C# lint: a processor **source** test, scoped to `BoundInterface` emission. `GCHandle.Alloc(` appears on 24 lines in 13 files of `nuget-processor/src/main` (**verified**, `grep -rn "GCHandle.Alloc("`) for callbacks, flows and lambdas, and `GiveGcHandle` is defined in `cir/CirMarshalRenderer.kt:278`, so a blanket ban cannot pass. The test fails if a bound-interface code path spells a GCHandle literal outside the funnel. "Bound-interface code path" is two things: a branch on `is BridgeType.BoundInterface`, **and** the bound helper text in `cir/CirMarshalRenderer.kt` that is not under any such branch: the `BoundBoxers`/`BoundUnboxers` tables and lambdas (`:216-245`), the `Wrap<T>` bound arm (`:598`) and the `FromHandle<T>` bound arm (`:354-359`, plain `appendLine` text, **verified** by reading). A test scoped to the branches alone would miss the `FromHandle<T>` site. Its exact form belongs to slice 1, which is being built. Plus one Tier 1 cell per position and wire.
 
@@ -199,27 +199,27 @@ The Kotlin receiver releases in a `finally`, so a failing `wrap` (or the interfa
 - **Untyped adoption, `ComWrappersSupport.createRcwForOwnedComObject(pointer)`** (`ComWrappersSupport.kt:344`): when it was the first call into the projection, it adopted the reference correctly but returned a generic wrapper, not a `MediaSource` (`kind=0`). After touching `MediaSource.Metadata.TYPE_HANDLE` first (the companion `init` registers the projection), it returned a `MediaSource` (`kind=1`), used it after C# dropped, and counts returned to the probe (**verified**, both versions). So untyped adoption works for registered types. Typed positions use typed `wrap`; `Any` uses untyped adoption (decision 5).
 - **Mapped classes have no identity**: a `System.Uri` given twice produces two `Windows.Foundation.Uri` objects (`kind=2`, not Kotlin's original, **verified**); a `System.Uri` is a .NET value-like object. Documented.
 - **Null at a non-null position.** `Give(object value)` throws `ArgumentNullException` (`ArgumentNullException.ThrowIfNull`) before anything crosses; `GiveNullable(object? value)` returns `IntPtr.Zero` for `null` and is used only at nullable positions. A `null!` from C# never reaches a non-null Kotlin pointer parameter.
-- **A sibling argument that throws after `Give`.** C# has produced one owned pointer, then a later argument's conversion throws before the P/Invoke. The generated call releases it. Shape, per COM argument `x`:
+- **A sibling argument that throws after `Give`.** C# has produced one owned pointer, then a later argument's conversion throws before the P/Invoke. The generated call releases it. There is no `sent` flag: the handle local is hoisted above the `try`, zeroed after the consuming call, and freed in the `finally` when it is still non-zero. Shape, per COM argument `x`:
 
   ```csharp
   IntPtr xAbi = IntPtr.Zero;   // hoisted above the try, so the finally sees every argument
-  bool sent = false;
   try
   {
       xAbi = NugetWinRT.Give(x);
       IntPtr yAbi = ...;           // a later argument; may throw
-      sent = true;                 // the statement immediately before the native call
-      return Native_swap(handle, xAbi, yAbi);
+      var result = Native_swap(handle, xAbi, yAbi);
+      xAbi = IntPtr.Zero;          // consumed: Kotlin owns it now
+      return result;
   }
   finally
   {
-      if (!sent && xAbi != IntPtr.Zero) Marshal.Release(xAbi);
+      if (xAbi != IntPtr.Zero) Marshal.Release(xAbi);
   }
   ```
 
-  One `sent` flag per call; the `!= IntPtr.Zero` guard stops `Marshal.Release(IntPtr.Zero)` (which throws `ArgumentNullException`) from masking the real exception. The same shape covers every C#-to-Kotlin COM site: the plan routes, the legacy `suspend`/`Flow` parameter routes (`cir/CirCollectionParameters.kt:575-581`, which today allocate a `GCHandle` with no cleanup), and the boxer path (covered by the `owned` order fix, decision 3).
+  The `!= IntPtr.Zero` guard also stops `Marshal.Release(IntPtr.Zero)` (which throws `ArgumentNullException`) from masking the real exception. The same shape covers every C#-to-Kotlin COM site: the plan routes, the legacy `suspend`/`Flow` parameter routes (`cir/CirCollectionParameters.kt:575-581`, which today allocate a `GCHandle` with no cleanup), and the boxer path (covered by the `owned` order fix, decision 3).
 - **Kotlin to C# with several COM payloads** (a callback with two WinRT arguments, `forward/ForwardCirCallbackProjection.kt:182-188`): each argument is adopted in order; if adopting the first throws, the later owned pointers are released in a `finally` (the same flag shape, mirrored: a `taken` flag per pointer, set when its `Adopt` returns).
-- **The GCHandle wire has the same gaps** (`forward/ForwardCirPlanProjection.kt:1680-1684`: receiver-owned, no cleanup by design; `CirCollectionParameters.kt:575-581`). Slice 2, the first behaviour-changing slice on that wire, applies the same `finally` there (`GCHandle.FromIntPtr(h).Free()` in place of `Marshal.Release`). It changes `Interop.cs` for every package with a bound interface.
+- **The GCHandle wire had the same gaps** (`forward/ForwardCirPlanProjection.kt:1680-1684`: receiver-owned, no cleanup by design; `CirCollectionParameters.kt:575-581`). Slice 2, as built, applies the same hoisted `finally` there (`GCHandle.FromIntPtr(h).Free()` in place of `Marshal.Release`), on the plan route, the legacy `suspend`, `Flow`, `StateFlow` and `SharedFlow` parameter routes and extension-property setters. It changes `Interop.cs` for every package with a bound interface.
 - **Inferred**: none of this is spiked (it needs the generator); leak row 3 throws from the second argument and asserts the count, on both wires.
 
 **The C# helper** (`internal static unsafe class NugetWinRT`, in the gated region, emitted only when a COM position exists):

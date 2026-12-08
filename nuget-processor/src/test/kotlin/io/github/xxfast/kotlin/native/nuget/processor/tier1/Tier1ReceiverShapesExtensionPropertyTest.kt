@@ -788,7 +788,9 @@ class Tier1ReceiverShapesExtensionPropertyTest {
 
   /**
    * ADR-088 at the receiver position: a bound C# interface crosses as a fresh transfer GCHandle
-   * that KOTLIN owns, so there is deliberately no `finally` disposing it on the C# side.
+   * that KOTLIN owns once the call returns, so the C# side never disposes it. ADR-245 decision 4:
+   * until then it is C#'s, so it is hoisted, zeroed after the call, and freed in the `finally`
+   * only while still non-zero.
    *
    * Not `compiledClean`, by the same rule `Tier1BoundInterfacePositionTest` states: an admitted
    * bound-interface position emits Kotlin calling the reverse pipeline's own `nugetIFeedableValue`,
@@ -836,7 +838,11 @@ class Tier1ReceiverShapesExtensionPropertyTest {
       "extension(global::Test.Menagerie.IFeedable receiver)\n        {\n" +
         "            public string FeedingNote\n",
     )
-    assertContains(cs, "IntPtr receiverHandle = GCHandle.ToIntPtr(GCHandle.Alloc(receiver));")
+    assertContains(cs, "receiverHandle = GCHandle.ToIntPtr(GCHandle.Alloc(receiver));")
+    assertContains(cs, "receiverHandle = IntPtr.Zero;")
+    assertContains(
+      cs, "if (receiverHandle != IntPtr.Zero) GCHandle.FromIntPtr(receiverHandle).Free();",
+    )
     assertContains(cs, "Native_IfeedableGetFeedingNote(IntPtr receiver")
     // The receiving side owns it: a `Dispose` here would double-free against the ADR-070 cleaner.
     assertFalse(

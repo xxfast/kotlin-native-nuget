@@ -567,7 +567,16 @@ internal fun FileSpec.Builder.addForwardValueClassPlanExport(plan: ForwardCallab
       }
     }
 
-    is BridgeType.BoundInterface,
+    // The ordinary route's GCHandle hand-over, through the funnel: the export owns the handle the
+    // C# side frees on take.
+    is BridgeType.BoundInterface -> {
+      builder.returns(cOpaquePointer.copy(nullable = true))
+      builder.addCode(
+        errorHandlingValueBody(result.handleOutExpression(invocation), error?.name, "null"),
+        *errorTypes(error?.name),
+      )
+    }
+
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
@@ -1250,8 +1259,20 @@ private fun addNullableResult(
       )
     }
 
+    // ADR-245 slice 2: the non-null GCHandle result behind `?.let`, so a null ships the null
+    // pointer and mints nothing.
+    is BridgeType.BoundInterface -> {
+      require(call.result == ForwardAbiWireType.POINTER) {
+        "Forward Kotlin nullable bound-interface result must use POINTER"
+      }
+      builder.returns(cOpaquePointer.copy(nullable = true))
+      builder.addCode(
+        errorHandlingValueBody(type.nullableHandleOutExpression(invocation), errorName, "null"),
+        *errorTypes(errorName),
+      )
+    }
+
     BridgeType.Unit,
-    is BridgeType.BoundInterface,
     is BridgeType.Nullable,
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
@@ -1821,6 +1842,28 @@ private val KOTLIN_HARD_KEYWORDS: Set<String> = setOf(
  * the single positional call it always was.
  */
 private fun dispatchedInvocation(plan: ForwardCallablePlan, receiver: ForwardAbiParameter?): String {
+  // ADR-245 decision 4: a bound argument's read takes ownership of its transfer GCHandle, and C#
+  // stops owning it once this call returns. So every bound argument is read first, into a `let`
+  // around the call, and a lowering that throws later (an enum ordinal out of range, a value
+  // class's `init`) cannot leave a handle nobody frees.
+  val bound: List<ForwardPublicParameter> = plan.publicSignature.parameters
+    .filter { parameter -> parameter.type.unwrapNullable() is BridgeType.BoundInterface }
+  if (bound.isEmpty()) return dispatchedInvocation(plan, receiver) { loweredArgument(it) }
+  val locals: Map<ForwardPublicParameter, String> =
+    bound.withIndex().associate { (index, parameter) -> parameter to "nugetBound$index" }
+  val call: String = dispatchedInvocation(plan, receiver) { parameter ->
+    locals[parameter] ?: loweredArgument(parameter)
+  }
+  return bound.foldRight(call) { parameter, inner ->
+    "(${loweredArgument(parameter)}).let { ${locals.getValue(parameter)} -> $inner }"
+  }
+}
+
+private fun dispatchedInvocation(
+  plan: ForwardCallablePlan,
+  receiver: ForwardAbiParameter?,
+  loweredArgument: (ForwardPublicParameter) -> String,
+): String {
   // ADR-238: a member extension's receiver is its first parameter, called on, never passed.
   val declared: List<ForwardPublicParameter> = plan.publicSignature.parameters
   val extension: String? =

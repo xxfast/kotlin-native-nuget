@@ -19,6 +19,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterSha
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isLegacyDefaulted
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGive
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpReleaseUnsent
+import io.github.xxfast.kotlin.native.nuget.processor.freshName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardPublicCsharpType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCollectionCreate
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShape
@@ -85,11 +87,46 @@ internal fun List<CirParameter>.nativeImportParameters(): List<CirParameter> =
 internal fun List<CirParameter>.localScopeNames(): MutableSet<String> =
   (map { parameter -> parameter.name.removePrefix("@") } +
       filter { parameter -> parameter.collectionCreate != null }
-        .map { parameter -> parameter.collectionHandleLocal }).toMutableSet()
+        .map { parameter -> parameter.collectionHandleLocal } +
+      mapNotNull { parameter -> parameter.boundTransfer?.local }).toMutableSet()
 
 /** Whether any parameter needs a wire handle built before the native call. */
 internal fun List<CirParameter>.hasCollectionHandles(): Boolean =
-  any { it.collectionCreate != null || it.asyncKeyLocal != null }
+  any { it.collectionCreate != null || it.asyncKeyLocal != null || it.boundTransfer?.local != null }
+
+/**
+ * ADR-245 decision 4 on the legacy `suspend` route: every bound transfer handle (the receiver's
+ * included) moves out of the call expression into a local [collectionScopedCall] owns, so a later
+ * argument that throws (`name ?? throw`, inline in the same call) frees the handle Kotlin never
+ * received.
+ */
+internal fun CirMethod.hoistingBoundTransfers(): CirMethod {
+  val all: List<CirParameter> = listOfNotNull(asyncReceiver) + parameters
+  if (all.none { parameter -> parameter.boundTransfer != null }) return this
+  val taken: MutableSet<String> = all.localScopeNames()
+  return copy(
+    asyncReceiver = asyncReceiver?.hoistedBoundTransfer(taken),
+    parameters = parameters.map { parameter -> parameter.hoistedBoundTransfer(taken) },
+  )
+}
+
+/**
+ * The legacy `Flow`/`StateFlow`/`SharedFlow` routes' twin of [CirMethod.hoistingBoundTransfers]:
+ * applied where the translator spells the call arguments, because those routes bake them into the
+ * member's body before any renderer runs. Every call site on those routes goes through
+ * [collectionScopedCall], which declares, gives, hands over and frees the hoisted local.
+ */
+internal fun List<CirParameter>.hoistingBoundTransfers(): List<CirParameter> {
+  if (none { parameter -> parameter.boundTransfer != null }) return this
+  val taken: MutableSet<String> = localScopeNames()
+  return map { parameter -> parameter.hoistedBoundTransfer(taken) }
+}
+
+private fun CirParameter.hoistedBoundTransfer(taken: MutableSet<String>): CirParameter {
+  val transfer: CirBoundTransfer = boundTransfer ?: return this
+  val local: String = freshName("${name.removePrefix("@")}Handle", taken).also { taken += it }
+  return copy(nativeArgumentExpression = local, boundTransfer = transfer.copy(local = local))
+}
 
 /**
  * The native call [call] wrapped in create-then-`finally`-dispose for every collection parameter,
@@ -108,9 +145,13 @@ internal fun List<CirParameter>.collectionScopedCall(
   // that throws, a second registration that throws and a P/Invoke that throws before reaching
   // Kotlin all release every key registered so far.
   val keys: List<CirParameter> = filter { it.asyncKeyLocal != null }
-  if (handles.isEmpty() && keys.isEmpty()) return null
+  // ADR-245 decision 4: a hoisted bound transfer handle, the same hand-over over a GCHandle.
+  val transfers: List<CirBoundTransfer> = mapNotNull { parameter ->
+    parameter.boundTransfer?.takeIf { transfer -> transfer.local != null }
+  }
+  if (handles.isEmpty() && keys.isEmpty() && transfers.isEmpty()) return null
   // A returning call holds its result across the hand-over (the Flow-return route's shape).
-  val handsOver: Boolean = returns && keys.isNotEmpty()
+  val handsOver: Boolean = returns && (keys.isNotEmpty() || transfers.isNotEmpty())
   val body: String = when {
     handsOver -> "var nugetResult = $call;"
     returns -> "return $call;"
@@ -118,20 +159,34 @@ internal fun List<CirParameter>.collectionScopedCall(
   }
   return buildList {
     add("$indent{")
+    // Every handle is declared zero ahead of the `try` and built inside it, so a later build that
+    // throws (a null element, a second `Wrap<T>`) still reaches the `finally` that frees the
+    // earlier ones. A box's `owned` flag is declared here too, for the `finally` to read.
     handles.forEach { parameter ->
-      val create = "IntPtr ${parameter.collectionHandleLocal} = ${parameter.collectionCreate};"
-      add("$indent    $create")
+      add("$indent    IntPtr ${parameter.collectionHandleLocal} = IntPtr.Zero;")
+      parameter.boxOwnedLocal?.let { owned -> add("$indent    bool $owned = false;") }
     }
     keys.forEach { parameter -> add("$indent    IntPtr ${parameter.asyncKeyLocal} = IntPtr.Zero;") }
+    transfers.forEach { transfer -> add("$indent    IntPtr ${transfer.local} = IntPtr.Zero;") }
     add("$indent    try")
     add("$indent    {")
+    handles.forEach { parameter ->
+      val create: String = requireNotNull(parameter.collectionCreate).let { create ->
+        val owned: String = parameter.boxOwnedLocal ?: return@let create
+        create.replace("out bool $owned", "out $owned")
+      }
+      add("$indent        ${parameter.collectionHandleLocal} = $create;")
+    }
     keys.forEach { parameter ->
       add("$indent        ${parameter.asyncKeyLocal} = ${parameter.asyncKeyRegister};")
     }
+    transfers.forEach { transfer -> add("$indent        ${transfer.local} = ${transfer.give};") }
     add("$indent        $body")
     keys.forEach { parameter ->
       add("$indent        ${forwardAsyncCallbackHandOver(requireNotNull(parameter.asyncKeyLocal))}")
     }
+    // Kotlin owns the handle once the call has returned; zeroed, the `finally` leaves it alone.
+    transfers.forEach { transfer -> add("$indent        ${transfer.local} = IntPtr.Zero;") }
     if (handsOver) add("$indent        return nugetResult;")
     add("$indent    }")
     add("$indent    finally")
@@ -152,6 +207,9 @@ internal fun List<CirParameter>.collectionScopedCall(
     }
     keys.forEach { parameter ->
       add("$indent        ${forwardAsyncCallbackCleanup(requireNotNull(parameter.asyncKeyLocal))}")
+    }
+    transfers.forEach { transfer ->
+      add("$indent        ${transfer.wire.csharpReleaseUnsent(requireNotNull(transfer.local))}")
     }
     add("$indent    }")
     add("$indent}")
@@ -573,12 +631,13 @@ internal fun legacyWireParameter(
       }
       minted(create, owned)
     }
-    // ADR-238: a fresh transfer GCHandle Kotlin's `nuget{Iface}Value` takes ownership of, so
-    // nothing is released here (the plan route's `boundInterfacePrelude`).
+    // ADR-238: a fresh transfer GCHandle Kotlin's `nuget{Iface}Value` takes ownership of once the
+    // call has it (the plan route's `boundInterfacePrelude`). ADR-245 decision 4: until then it is
+    // C#'s, which the `suspend` and `Flow` routes act on by hoisting [CirParameter.boundTransfer].
     is BridgeType.BoundInterface -> {
       val alloc: String = inner.wire.csharpGive(value)
-      if (nullable) scalar("IntPtr", "($value) is null ? IntPtr.Zero : $alloc")
-      else scalar("IntPtr", alloc)
+      val give: String = if (nullable) "($value) is null ? IntPtr.Zero : $alloc" else alloc
+      scalar("IntPtr", give).copy(boundTransfer = CirBoundTransfer(give, inner.wire))
     }
     BridgeType.Unit,
     BridgeType.Char,

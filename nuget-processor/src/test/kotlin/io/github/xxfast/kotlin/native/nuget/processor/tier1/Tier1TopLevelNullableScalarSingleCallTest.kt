@@ -230,11 +230,18 @@ class Tier1TopLevelNullableScalarSingleCallTest {
     val cs: String = bound.generatedCSharp
     val body: String = cs.substringAfter("public static int? Portions(")
       .substringBefore("\n        }\n")
-    // The same GCHandle prelude the member route renders (ADR-088), declared before the call.
-    assertContains(body, "IntPtr feedableHandle = GCHandle.ToIntPtr(GCHandle.Alloc(feedable));")
+    // The same GCHandle prelude the member route renders (ADR-088), declared before the call and
+    // (ADR-245 decision 4) handed over to Kotlin only once the single call has returned.
+    assertContains(body, "IntPtr feedableHandle = IntPtr.Zero;")
+    assertContains(body, "feedableHandle = GCHandle.ToIntPtr(GCHandle.Alloc(feedable));")
     assertContains(
       body,
-      "bool hasValue = Native_Portions(feedableHandle, out int valueOut, out IntPtr error);",
+      "bool hasValue = Native_Portions(feedableHandle, out int valueOut, out IntPtr error);\n" +
+        "                feedableHandle = IntPtr.Zero;",
+    )
+    assertContains(
+      body,
+      "if (feedableHandle != IntPtr.Zero) GCHandle.FromIntPtr(feedableHandle).Free();",
     )
     assertFalse("_has_value" in cs)
   }

@@ -20,6 +20,16 @@ internal fun BoundWire.csharpGive(value: String): String = when (this) {
 }
 
 /**
+ * C#: free what [csharpGive] minted into [handle] when Kotlin never received it (ADR-245 decision
+ * 4's throwing sibling: a later argument threw before the native call). Guarded on the zero a
+ * hoisted local starts at and is put back to once the call returns, so a call that completed, or
+ * a throw before the mint, frees nothing.
+ */
+internal fun BoundWire.csharpReleaseUnsent(handle: String): String = when (this) {
+  BoundWire.GcHandle -> "if ($handle != IntPtr.Zero) GCHandle.FromIntPtr($handle).Free();"
+}
+
+/**
  * The wire the always-emitted `NugetMarshal` text is spelled for when a module has no bound box:
  * [csharpHelperMembers] and [csharpErasedTakeCall] render it either way, dead or not.
  */
@@ -67,9 +77,20 @@ internal fun Collection<BoundWire>.csharpErasedTakeCall(
 }
 
 /**
+ * C#: a nullable [csharpType] read from [handle], the null pointer being the null (ADR-245 slice 2:
+ * a nullable result, the mirror of ADR-238's nullable parameter). One expression, so a getter and a
+ * method return compose it into their own exits.
+ */
+internal fun BoundWire.csharpTakeNullable(csharpType: String, handle: String): String =
+  when (this) {
+    BoundWire.GcHandle ->
+      "$handle == IntPtr.Zero ? null : ${csharpTakeCall(csharpType, handle)}"
+  }
+
+/**
  * C#: a synchronous return's statements, reading `nativeResult` as a [csharpType] and releasing it
  * before [exit]. `Target!` is safe by construction: Kotlin's `nuget{Iface}HandleOut` never yields a
- * handle over null, and v1 does not marshal a nullable bound interface result.
+ * handle over null; a nullable result takes [csharpTakeNullable] instead.
  *
  * The indentation matches `checkedPointerBody`'s own 12-space statement column; only the first
  * line is placed by the caller.
@@ -129,3 +150,7 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
       "${qualifiedName.substringBeforeLast('.')}." +
           "nuget${qualifiedName.substringAfterLast('.')}HandleOut($invocation)"
   }
+
+/** Kotlin: [handleOutExpression] for a nullable [invocation], null handing out the null pointer. */
+internal fun BridgeType.BoundInterface.nullableHandleOutExpression(invocation: String): String =
+  "$invocation?.let { ${handleOutExpression("it")} }"

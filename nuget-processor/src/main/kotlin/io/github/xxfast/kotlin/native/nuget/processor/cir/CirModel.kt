@@ -1732,6 +1732,10 @@ internal data class CirParameter(
   // ADR-240: what the `finally` keeps alive past the call instead of the parameter itself, when
   // the parameter is no C# variable (a struct's own member reads its receiver off `this`).
   val keepAlive: String? = null,
+  // ADR-245 decision 4: a bound C# interface's transfer handle on a legacy route. Inline in the
+  // call ([nativeArgumentExpression]) until the `suspend` and `Flow` routes hoist it
+  // ([hoistingBoundTransfers]) so a later argument's throw frees what Kotlin never received.
+  val boundTransfer: CirBoundTransfer? = null,
 ) {
   /** The parameter as an extern derived from the public signature spells it. */
   val nativeName: String get() = abiName ?: name
@@ -1740,6 +1744,18 @@ internal data class CirParameter(
   val declaration: String
     get() = if (defaultValue == null) "$type $name" else "$type $name = $defaultValue"
 }
+
+/**
+ * ADR-245 decision 4: [give] mints a bound value's transfer handle over [wire]. [local] is null
+ * while the handle is minted inline in the call; once hoisted it names the local the call passes,
+ * which `collectionScopedCall` declares, assigns in its `try`, zeroes once the call returns, and
+ * frees in its `finally` while still non-zero.
+ */
+internal data class CirBoundTransfer(
+  val give: String,
+  val wire: BoundWire,
+  val local: String? = null,
+)
 
 internal data class CirConst(
   val name: String,
