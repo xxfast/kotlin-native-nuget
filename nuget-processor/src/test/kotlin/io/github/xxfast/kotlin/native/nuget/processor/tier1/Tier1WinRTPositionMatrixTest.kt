@@ -360,6 +360,38 @@ class Tier1WinRTPositionMatrixTest {
     )
   }
 
+  /**
+   * The COM arm of `NugetMarshal.FromHandle<T>` and every other member that takes or returns a
+   * raw pointer is `public` only inside an `internal` type, so its effective accessibility is the
+   * generated assembly's own (`Interop.cs` compiles into the consumer). The surface gains no
+   * public raw-pointer entry.
+   */
+  @Test
+  fun `no public type exposes a raw pointer`() {
+    val lines: List<String> = code(matrix.generatedCSharp).lines()
+    val typeDeclaration = Regex("""\b(class|struct|interface|record)\s+\w""")
+    val exposed: List<String> = lines.indices.mapNotNull { index ->
+      val line: String = lines[index]
+      // The declaration alone: not a body, nor a constructor initializer's arguments.
+      val signature: String = line.substringBefore("=>").substringBefore("{")
+        .substringBefore(" : base(").substringBefore(" : this(")
+      if (!line.trim().startsWith("public ") || " extern " in line || "IntPtr" !in signature) {
+        return@mapNotNull null
+      }
+      val indent: Int = line.length - line.trimStart().length
+      val owner: String = (index - 1 downTo 0).map { lines[it] }.first { candidate ->
+        candidate.isNotBlank() && candidate.length - candidate.trimStart().length < indent &&
+          typeDeclaration.containsMatchIn(candidate)
+      }
+      if (owner.trim().startsWith("public ")) "${owner.trim()} -> ${line.trim()}" else null
+    }
+    assertTrue(exposed.isEmpty(), "expected no public raw-pointer member on a public type:\n$exposed")
+    assertTrue(
+      lines.any { line -> line.trim().startsWith("public static T FromHandle<T>(IntPtr handle)") },
+      "expected the `FromHandle<T>` this pins",
+    )
+  }
+
   /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
   private fun code(cs: String): String =
     cs.lineSequence().filterNot { it.trimStart().startsWith("///") }.joinToString("\n")
