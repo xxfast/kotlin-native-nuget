@@ -157,11 +157,11 @@ internal fun interopMarkers(source: String, context: String = "Interop.cs"): Int
       parent.children += region
       return@forEach
     }
+    // Measured from the primary's own close, so a second arm (the first arm's text between them)
+    // never follows: one arm per region needs no check of its own.
     val primary: InteropRegion? = parent.children.lastOrNull()
-    val unpaired: Boolean = primary != null && primary.fallback == null
-    val touching: Boolean =
+    val follows: Boolean =
       primary != null && source.substring(primary.close.end, region.open.start).isBlank()
-    val follows: Boolean = unpaired && touching
     val leaf: Boolean = region.children.isEmpty()
     require(follows && leaf) {
       "[nuget] '$MARKER_OPEN $ELSE_TAG' at offset ${region.open.start} in $context does not " +
