@@ -20,10 +20,11 @@ import kotlin.test.assertTrue
  *
  * - Task `nugetExtractWinRTNames` (the `nuget<Verb><Noun>` shape of `nugetExtractApi`, its reverse
  *   twin, which extracts names from .NET metadata) writes the table to
- *   `build/nuget-winrt/names.tsv` and is an input of every `kspKotlin<Target>` task.
- * - The KSP option `nuget.winrtNames` is that file's absolute path, set only when the module's
- *   `mingwX64` compile classpath resolves `kotlin-winrt` (ADR-246 decision 1). Otherwise it is
- *   absent or empty, and the processor's output is byte-identical to before.
+ *   `build/nuget-winrt/names.tsv` and is an input of each `mingw` `kspKotlin<Target>` task.
+ * - The KSP option `nuget.winrtNames` is that file's `file:` URI (KSP2 refuses whitespace in a
+ *   per-task argument), set only on a `mingw` KSP task and only when the module's `mingwX64`
+ *   compile classpath resolves `kotlin-winrt` (ADR-246 decision 1). The extension-wide option and
+ *   every other target's task never carry it, so their output is byte-identical to before.
  * - Format: UTF-8, LF. Line 1 is `# knnuget-winrt-names 1`. Then one
  *   `<Kotlin FQN>\t<KIND>\t<WinRT name>` per line, sorted by Kotlin FQN, one per class carrying
  *   both `@WindowsRuntimeType` and a `Metadata.TYPE_NAME`. `KIND` is the `guidSignature` prefix:
@@ -69,6 +70,7 @@ class NugetWinRTNameTableTest {
             sharedLib()
           }
         }
+        iosArm64()
         $dependency
       }
       nuget {
@@ -81,9 +83,19 @@ class NugetWinRTNameTableTest {
         }
       }
       tasks.register('printWinRTNames') {
+        mustRunAfter tasks.matching { it.name == 'nugetExtractWinRTNames' }
         doLast {
           def ksp = project.extensions.getByName('ksp')
-          println('WINRT_NAMES=' + ksp.arguments['nuget.winrtNames'])
+          println('SHARED_WINRT_NAMES=' + ksp.arguments['nuget.winrtNames'])
+          ['MingwX64', 'LinuxX64', 'IosArm64'].each { target ->
+            def task = tasks.findByName("kspKotlin" + target)
+            def arguments = task == null ? [] :
+              task.commandLineArgumentProviders.get().collectMany { it.asArguments().toList() }
+            def value = arguments.find { it.startsWith('nuget.winrtNames=') }
+              ?.substring('nuget.winrtNames='.length())
+            def path = value == null ? 'null' : new File(new URI(value)).path
+            println((target == 'MingwX64' ? 'WINRT_NAMES=' : 'WINRT_NAMES_' + target + '=') + path)
+          }
         }
       }
       """.trimIndent(),
@@ -95,10 +107,21 @@ class NugetWinRTNameTableTest {
     .withPluginClasspath()
     .withArguments(tasks.toList() + "--stacktrace")
 
-  private fun option(result: BuildResult): String =
-    requireNotNull(Regex("""WINRT_NAMES=(.*)""").find(result.output)) {
+  /** The option on [prefix]'s KSP task: `WINRT_NAMES` is `kspKotlinMingwX64`'s. */
+  private fun option(result: BuildResult, prefix: String = "WINRT_NAMES"): String =
+    requireNotNull(Regex("""(?m)^$prefix=(.*)""").find(result.output)) {
       "printWinRTNames printed nothing:\n${result.output}"
     }.groupValues[1].trim()
+
+  /**
+   * Only the mingw KSP task reads the table: the extension-wide option every target shares stays
+   * unset, and the Linux and iOS tasks get none.
+   */
+  private fun assertNoOtherOption(result: BuildResult) {
+    listOf("SHARED_WINRT_NAMES", "WINRT_NAMES_LinuxX64", "WINRT_NAMES_IosArm64").forEach { prefix ->
+      assertEquals("null", option(result, prefix), "expected no nuget.winrtNames from $prefix")
+    }
+  }
 
   @Test
   fun `the table maps each kotlin-winrt type to its WinRT name and kind`(@TempDir dir: File) {
@@ -106,6 +129,7 @@ class NugetWinRTNameTableTest {
 
     val result: BuildResult = runner(dir, "nugetExtractWinRTNames", "printWinRTNames").build()
 
+    assertNoOtherOption(result)
     val path: String = option(result)
     val table = File(path)
     assertTrue(table.isFile, "expected nuget.winrtNames to name the written table, got `$path`")
@@ -175,8 +199,14 @@ class NugetWinRTNameTableTest {
   fun `a module without kotlin-winrt gets no name table option`(@TempDir dir: File) {
     fixture(dir, winrt = false)
 
-    val value: String = option(runner(dir, "printWinRTNames").build())
+    val result: BuildResult = runner(dir, "nugetExtractWinRTNames", "printWinRTNames").build()
+    val value: String = option(result)
 
     assertTrue(value == "null" || value.isEmpty(), "expected no nuget.winrtNames, got `$value`")
+    assertNoOtherOption(result)
+    assertTrue(
+      !File(dir, "build/nuget-winrt/names.tsv").exists(),
+      "expected no table without kotlin-winrt",
+    )
   }
 }
