@@ -4,15 +4,22 @@ package io.github.xxfast.kotlin.native.nuget.processor.cir
 internal const val KOTLIN_HANDLE: String = "NugetKotlinHandle"
 
 internal class CirRenderer {
-  fun render(file: CirFile): String =
+  fun render(file: CirFile): String = renderMarked(file).withoutRegionMarkers()
+
+  /** ADR-246: [render] with the `#region knnuget` markers a `kotlin-winrt` module ships. */
+  fun renderMarked(file: CirFile): String =
     renderFile(file).withUtf8StringParameters().checkSpellableInCSharp()
 
   private fun renderFile(file: CirFile): String = buildString {
     appendLine("#nullable enable")
     appendLine()
 
-    for (using in (file.usings + "Kotlin.Native.Interop").distinct()) {
-      appendLine("using $using;")
+    // ADR-246: every marked file carries at least this region, so a producer without markers is
+    // told apart from one that marked nothing.
+    region("", "helper:usings") {
+      for (using in (file.usings + "Kotlin.Native.Interop").distinct()) {
+        appendLine("using $using;")
+      }
     }
 
     appendLine()
@@ -153,13 +160,23 @@ internal class CirRenderer {
   }
 
   private fun StringBuilder.renderNamespace(namespace: CirNamespace, root: Boolean) {
+    region("", "namespace:${namespace.name}") { renderNamespaceBlock(namespace, root) }
+    appendLine()
+  }
+
+  private fun StringBuilder.renderNamespaceBlock(namespace: CirNamespace, root: Boolean) {
     appendLine("namespace ${namespace.name}")
     appendLine("{")
 
     if (root) renderHandleHelpers()
 
+    // ADR-246: one region per declaration, keyed by its identity, so a declaration only one
+    // producer emits can be gated as a whole.
     for (declaration in namespace.declarations) {
-      renderDeclaration(declaration, held = namespace.declarations.heldBacking(declaration))
+      val rendered: String = buildString {
+        renderDeclaration(declaration, held = namespace.declarations.heldBacking(declaration))
+      }
+      region("    ", regionKey(namespace.name, declaration, rendered)) { append(rendered) }
     }
 
     // ADR-133: an extension class cannot be nested (CS1109), so a NESTED enum's extensions are
@@ -170,12 +187,13 @@ internal class CirRenderer {
         .filter { it.extensionMembers.isNotEmpty() }
         .forEach { nestedEnum ->
           appendLine()
-          renderEnumExtensions(nestedEnum)
+          region("    ", "decl:${namespace.name}.${nestedEnum.csName}.Extensions") {
+            renderEnumExtensions(nestedEnum)
+          }
         }
     }
 
     appendLine("}")
-    appendLine()
   }
 }
 

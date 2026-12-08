@@ -48,6 +48,15 @@ public abstract class NugetExtension @Inject constructor(objects: ObjectFactory)
 
   public val publish: NugetPublishConfig = objects.newInstance(NugetPublishConfig::class.java)
 
+  @OptIn(ExperimentalNugetWinRTApi::class)
+  internal val winrtConfig: NugetWinRTConfig = objects.newInstance(NugetWinRTConfig::class.java)
+
+  /** ADR-246: the `kotlin-winrt` superset package's settings. */
+  @ExperimentalNugetWinRTApi
+  public fun winrt(action: Action<in NugetWinRTConfig>) {
+    action.execute(winrtConfig)
+  }
+
   // Keyed by package id. Iterates in id order, not declaration order.
   public val dependencies: NamedDomainObjectContainer<NugetDependency> =
     objects.domainObjectContainer(NugetDependency::class.java)

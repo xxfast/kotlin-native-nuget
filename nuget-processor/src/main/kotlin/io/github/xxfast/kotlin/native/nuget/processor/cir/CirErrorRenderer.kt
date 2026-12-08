@@ -71,7 +71,7 @@ internal const val KOTLIN_CANCELLATION_TYPE: String =
 
 internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   // ADR-241: what a generated exception type's immutable base is built from.
-  if (helper.envelopeEntry != null) {
+  if (helper.envelopeEntry != null) region("    ", "helper:NugetErrorSnapshot") {
     appendLine(
       "    internal readonly record struct NugetErrorSnapshot(" +
         "string KotlinType, string Message, string KotlinStackTrace, Exception? Inner);",
@@ -273,7 +273,7 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   appendLine("            return inner;")
   appendLine("        }")
   appendLine()
-  if (helper.envelopeEntry != null) renderExportedExceptionMapping(helper)
+  if (helper.envelopeEntry != null) region("        ", "helper:NugetErrorNative.exported") { renderExportedExceptionMapping(helper) }
   appendLine(
     "        internal static T Check<T>(T result, IntPtr error, " +
         "[System.Runtime.CompilerServices.CallerMemberName] string caller = \"\")"
@@ -384,7 +384,7 @@ private fun StringBuilder.renderExportedExceptionMapping(helper: CirErrorHelper)
   appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$envelope\")]")
   appendLine("        private static extern IntPtr Native_exceptionEnvelope(IntPtr handle);")
   appendLine()
-  if (helper.exported.isNotEmpty()) {
+  if (helper.exported.isNotEmpty()) region("        ", "helper:NugetErrorNative.MapExported") {
     appendLine(
       "        private static Exception? MapExported(IntPtr errorPtr, int index, string key, " +
         "string kotlinType, string msg, string stackTrace, Exception? inner) => key switch",

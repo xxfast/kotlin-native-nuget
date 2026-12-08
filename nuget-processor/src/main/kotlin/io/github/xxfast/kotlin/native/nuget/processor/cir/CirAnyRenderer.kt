@@ -64,17 +64,17 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   ).forEachIndexed { index, type ->
     appendLine("                case ${index + 1}: return FromHandle<$type>(handle);")
   }
-  if (helper.includesList) {
+  if (helper.includesList) region("                ", "helper:NugetMarshal.ReadAny.list") {
     appendLine("                case 14: return ReadList<object?>(handle, ReadAny).AsReadOnly();")
   }
-  if (helper.includesSet) appendLine("                case 15: return ReadSet<object?>(handle, ReadAny);")
-  if (helper.includesMap) {
+  if (helper.includesSet) region("                ", "helper:NugetMarshal.ReadAny.set") { appendLine("                case 15: return ReadSet<object?>(handle, ReadAny);") }
+  if (helper.includesMap) region("                ", "helper:NugetMarshal.ReadAny.map") {
     appendLine("                case 16: return ReadMap<object, object?>(handle, static key => ReadAny(key)!, ReadAny);")
   }
   appendLine("                case 17:")
   appendLine("                    if (TryResolveCSharpObject(handle, out object original)) return original;")
   appendLine("                    break;")
-  if (helper.includesBytes) appendLine("                case 18: return ReadBytes(handle);")
+  if (helper.includesBytes) region("                ", "helper:NugetMarshal.ReadAny.bytes") { appendLine("                case 18: return ReadBytes(handle);") }
   appendLine("            }")
   appendLine("            string? name = KotlinTypeName(handle);")
   appendLine("            if (name != null && KotlinTypes.TryGetValue(name, out Func<NugetKotlinHandle, object>? factory))")
@@ -120,28 +120,28 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   appendLine("            if (value is INugetGenericValue generic) return generic.NugetBox();")
   // A value class or an enum, keyed on its runtime type (ADR-171, ADR-094).
   appendLine("            if (Boxers.TryGetValue(value.GetType(), out Func<object, IntPtr>? box)) return box(value);")
-  if (helper.includesBytes) appendLine("            if (value is byte[] bytes) return CreateBytes(bytes);")
-  if (helper.includesMap) {
+  if (helper.includesBytes) region("            ", "helper:NugetMarshal.WrapAnyReference.bytes") { appendLine("            if (value is byte[] bytes) return CreateBytes(bytes);") }
+  if (helper.includesMap) region("            ", "helper:NugetMarshal.WrapAnyReference.map") {
     appendLine("            if (value is System.Collections.IDictionary map) return CreateMap(AnyEntries(map));")
   }
-  if (helper.includesSet) {
+  if (helper.includesSet) region("            ", "helper:NugetMarshal.WrapAnyReference.set") {
     appendLine("            if (value is IReadOnlySet<object?> set) return CreateSet(set);")
     appendLine("            if (value is ISet<object?> mutableSet) return CreateSet(mutableSet);")
   }
-  if (helper.includesList) {
+  if (helper.includesList) region("            ", "helper:NugetMarshal.WrapAnyReference.list") {
     appendLine("            if (value is System.Collections.IEnumerable items) return CreateList(AnyItems(items));")
   }
   // A C# implementation of a bridged interface crosses as its bridge; `HandleFor` boxes any other
   // object at `typeof(object)` through `BoxManaged`.
-  if (helper.includesBridge) {
+  if (helper.includesBridge) region("            ", "helper:NugetMarshal.WrapAnyReference.bridge") {
     appendLine("            if (value is INugetBridgeable<object> bridgeable) return bridgeable.MintBridge();")
     appendLine("            return NugetBridge.HandleFor(value, typeof(object));")
-  } else {
+  } else region("            ", "helper:NugetMarshal.WrapAnyReference.noBridge") {
     appendLine("            return BoxManaged(value);")
   }
   appendLine("        }")
   appendLine()
-  if (helper.includesMap) {
+  if (helper.includesMap) region("        ", "helper:NugetMarshal.AnyEntries") {
     appendLine("        private static IEnumerable<KeyValuePair<object, object?>> AnyEntries(System.Collections.IDictionary map)")
     appendLine("        {")
     appendLine("            foreach (System.Collections.DictionaryEntry entry in map)")
@@ -149,7 +149,7 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
     appendLine("        }")
     appendLine()
   }
-  if (helper.includesList) {
+  if (helper.includesList) region("        ", "helper:NugetMarshal.AnyItems") {
     appendLine("        private static IEnumerable<object?> AnyItems(System.Collections.IEnumerable items)")
     appendLine("        {")
     appendLine("            foreach (object? item in items) yield return item;")

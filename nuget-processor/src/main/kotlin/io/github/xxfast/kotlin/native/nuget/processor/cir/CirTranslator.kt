@@ -114,6 +114,9 @@ internal data class NugetContext(
    *  exportMarkers(...) }` waives, so a declaration carrying one exports as if it carried no
    *  marker at all. Empty is the shipped default (every marked declaration skips). */
   val exportMarkers: Set<String> = emptySet(),
+  // ADR-246 decision 3: `nuget.winrtSuperset`, set for every target of a module whose mingwX64
+  // classpath resolves kotlin-winrt. Interop.cs then carries the `#region knnuget` markers.
+  val winrtSuperset: Boolean = false,
 ) {
   /**
    * ADR-163: the one forward symbol table, derived from [libraryName] and [rootPackage] and carried

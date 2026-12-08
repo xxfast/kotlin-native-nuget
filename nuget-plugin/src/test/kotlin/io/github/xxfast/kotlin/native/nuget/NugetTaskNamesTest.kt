@@ -53,6 +53,7 @@ class NugetTaskNamesTest {
       NugetTaskNames.GENERATE_BINDINGS,
       NugetTaskNames.GENERATE_SHIMS,
       NugetTaskNames.REPORT_DIAGNOSTICS,
+      NugetTaskNames.STAGE_INTEROP,
       NugetTaskNames.COMPILE_INTEROP,
       NugetTaskNames.PACK,
       NugetTaskNames.PUBLISH,
@@ -67,6 +68,7 @@ class NugetTaskNamesTest {
     assertEquals("nugetSnapshotVersion", NugetTaskNames.SNAPSHOT_VERSION)
     assertEquals("nugetSnapshotVersionProps", NugetTaskNames.SNAPSHOT_VERSION_PROPS)
     assertEquals("nugetGenerateRestoreProject", NugetTaskNames.GENERATE_RESTORE_PROJECT)
+    assertEquals("nugetStageInterop", NugetTaskNames.STAGE_INTEROP)
 
     val packaging = Regex("^(pack|publish)Nuget([A-Z][A-Za-z]*)?$")
     val toolStep = Regex("^nuget(?!Pack|Publish)[A-Z][A-Za-z]*$")

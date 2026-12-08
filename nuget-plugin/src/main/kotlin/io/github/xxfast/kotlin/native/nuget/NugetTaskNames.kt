@@ -15,6 +15,7 @@ internal object NugetTaskNames {
   const val GENERATE_BINDINGS: String = "nugetGenerateBindings"
   const val GENERATE_SHIMS: String = "nugetGenerateShims"
   const val REPORT_DIAGNOSTICS: String = "nugetReportDiagnostics"
+  const val STAGE_INTEROP: String = "nugetStageInterop"
   const val COMPILE_INTEROP: String = "nugetCompileInterop"
   const val PACK: String = "packNuget"
   const val PUBLISH: String = "publishNuget"

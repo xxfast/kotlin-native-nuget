@@ -4,10 +4,12 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
@@ -32,8 +34,12 @@ internal const val NUGET_ORG_FEED = "https://api.nuget.org/v3/index.json"
  */
 internal const val HERMETIC_GLOBAL_JSON = "{}"
 
+private val WINDOWS_PACKAGE_FRAMEWORK: Regex = Regex("net(\\d+)\\.0-windows10\\.0\\.(\\d+)\\.([01])")
+
 /** The package floor through the framework ceiling of the selected SDK, never future SDKs. */
 internal fun compileTargetFrameworks(floor: String, sdk: String): List<String> {
+  // ADR-246 decision 7: a Windows-only package has no `net<major>.0` consumer to sweep for.
+  if (WINDOWS_PACKAGE_FRAMEWORK.matches(floor)) return listOf(floor)
   val floorMajor: Int = Regex("net(\\d+)\\.0").matchEntire(floor)
     ?.groupValues?.get(1)?.toIntOrNull()
     ?: throw GradleException("[nuget] Invalid compile-check target framework '$floor'.")
@@ -76,6 +82,46 @@ internal fun generateCheckCsproj(
   targetFrameworks: List<String> = listOf(targetFramework),
 ): String {
   val restoreSourcesLine: String = restoreLines(dependencySources, packagesPath)
+  return checkCsproj(csFiles, dependencyVersions, restoreSourcesLine, targetFrameworks, windows = null)
+}
+
+// ADR-245 decision 13 / ADR-246 decision 7: the CsWinRT 3.0 pins, verified in the superset spike
+// (without them NETSDK1229 and CS0246).
+internal const val CSWINRT3_SDK_PACKAGE_VERSION: String = "10.0.26100.88-preview"
+internal const val CSWINRT3_PACKAGE_VERSION: String = "3.0.0-preview.261104.1"
+
+/**
+ * ADR-246 decision 7: one gate branch's csproj, the floor's property set plus
+ * `EnableWindowsTargeting` and, for a `.1` framework, the CsWinRT 3.0 pins.
+ */
+internal fun generateGateBranchCsproj(
+  csFiles: List<File>,
+  dependencyVersions: Map<String, String>,
+  dependencySources: List<String>,
+  framework: String,
+  packagesPath: String? = null,
+): String = checkCsproj(
+  csFiles, dependencyVersions, restoreLines(dependencySources, packagesPath), listOf(framework),
+  windows = framework.endsWith(".1"),
+)
+
+private fun checkCsproj(
+  csFiles: List<File>,
+  dependencyVersions: Map<String, String>,
+  restoreSourcesLine: String,
+  targetFrameworks: List<String>,
+  // Null for the floor; whether the branch is CsWinRT 3.0 for a gate branch.
+  windows: Boolean?,
+): String {
+  val noWarn: String = if (windows == true) "CS1591;NETSDK1229" else "CS1591"
+  val windowsLines: String = when (windows) {
+    null -> ""
+    false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>"
+    true -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" +
+      "\n    <WindowsSdkPackageVersion>$CSWINRT3_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
+  }
+  val pins: Map<String, String> =
+    if (windows == true) mapOf("Microsoft.Windows.CsWinRT" to CSWINRT3_PACKAGE_VERSION) else emptyMap()
 
   val compileItems: String = csFiles.joinToString("\n") { file ->
     """    <Compile Include="${file.absolutePath}" />"""
@@ -83,7 +129,7 @@ internal fun generateCheckCsproj(
 
   // Exact-version pins, the same [v] strings the .nuspec <dependencies> block uses, so the check
   // compiles against the versions the package declares rather than whatever restore floats to.
-  val packageReferences: String = dependencyRanges(dependencyVersions).entries
+  val packageReferences: String = (dependencyRanges(dependencyVersions) + pins).entries
     .sortedBy { it.key }
     .joinToString("\n") { (id, version) ->
       """    <PackageReference Include="$id" Version="$version" />"""
@@ -105,7 +151,7 @@ internal fun generateCheckCsproj(
     |    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     |    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     |    <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    |    <NoWarn>${'$'}(NoWarn);CS1591</NoWarn>$restoreSourcesLine
+    |    <NoWarn>${'$'}(NoWarn);$noWarn</NoWarn>$windowsLines$restoreSourcesLine
     |  </PropertyGroup>
     |  <ItemGroup>
     |$compileItems
@@ -157,6 +203,14 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
   // `publish { strictCompileCheck }`: an absent or unusable SDK fails instead of skipping.
   @get:Input
   public abstract val strictCompileCheck: Property<Boolean>
+
+  // ADR-246 decision 7: the gate branches nugetStageInterop wrote, one framework per line, each
+  // compiled on its own (`net10.0-windows10.0.<B>.0`, then `net10.0-windows10.0.26100.1`). Read
+  // when the task runs, after the stage task wrote it; absent or empty unless gated.
+  @get:Optional
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NONE)
+  public abstract val gateBranchesFile: RegularFileProperty
 
   init {
     targetFramework.convention(DEFAULT_TARGET_FRAMEWORK)
@@ -286,6 +340,65 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
           (stdout.toString().trimEnd() + "\n" + stderr.toString().trimEnd()).trim()
       )
     }
+
+    val branches: List<String> = gateBranchesFile.orNull?.asFile?.readLines()?.filter(String::isNotBlank).orEmpty()
+    branches.forEach { framework -> compileGateBranch(dotnet, csFiles, framework) }
+  }
+
+  // ADR-246 decision 7: one directory per branch, so no two csprojs share obj/project.assets.json,
+  // and restore apart from build, so a CsWinRT preview that cannot be restored (offline) reads as
+  // a restore failure: a warning unless strict. A compile error is always an error.
+  private fun compileGateBranch(dotnet: String, csFiles: List<File>, framework: String) {
+    val dir = File(projectDir.get().asFile, framework)
+    dir.mkdirs()
+    File(dir, "global.json").writeText(HERMETIC_GLOBAL_JSON)
+    val nugetConfig = File(dir, "NuGet.config")
+    nugetConfig.writeText(hermeticNugetConfig())
+    val csproj = File(dir, "interop-check.csproj")
+    csproj.writeText(
+      generateGateBranchCsproj(
+        csFiles, dependencyVersions.get(), dependencySources.get(), framework,
+        packagesDir.orNull?.asFile?.absolutePath,
+      ),
+    )
+    logger.lifecycle("[nuget] Compiling generated C# for the $framework gate branch")
+    val isolation: List<String> = listOf(
+      "-p:RestoreConfigFile=${nugetConfig.absolutePath}",
+      "-p:ImportDirectoryBuildProps=false",
+      "-p:ImportDirectoryBuildTargets=false",
+      "-p:ImportDirectoryPackagesProps=false",
+    )
+    val restore: Pair<Int, String> = run(dotnet, dir, listOf("restore", csproj.absolutePath) + isolation)
+    if (restore.first != 0) {
+      val reason = "The $framework gate branch could not restore its packages (dotnet restore exit " +
+        "code ${restore.first}), so the gated C# was not compiled for it. Output:\n${restore.second}"
+      if (framework.endsWith(".1")) {
+        skipOrFail(reason)
+        return
+      }
+      throw GradleException("[nuget] $reason")
+    }
+    val build: Pair<Int, String> =
+      run(dotnet, dir, listOf("build", csproj.absolutePath, "--no-restore", "--nologo", "-v", "quiet") + isolation)
+    if (build.first != 0) {
+      throw GradleException(
+        "[nuget] The generated C# compile check failed for the $framework gate branch " +
+          "(dotnet build exit code ${build.first}). Compiler output:\n${build.second}"
+      )
+    }
+  }
+
+  private fun run(dotnet: String, dir: File, arguments: List<String>): Pair<Int, String> {
+    val stdout = ByteArrayOutputStream()
+    val stderr = ByteArrayOutputStream()
+    val result: ExecResult = execOps.exec { spec ->
+      spec.commandLine(listOf(dotnet) + arguments)
+      spec.workingDir = dir
+      spec.standardOutput = stdout
+      spec.errorOutput = stderr
+      spec.isIgnoreExitValue = true
+    }
+    return result.exitValue to (stdout.toString().trimEnd() + "\n" + stderr.toString().trimEnd()).trim()
   }
 
   // Off: today's warning, byte for byte. On: the same reason, fatal.

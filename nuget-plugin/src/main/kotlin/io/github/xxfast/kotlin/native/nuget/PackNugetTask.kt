@@ -150,7 +150,8 @@ public abstract class PackNugetTask : DefaultTask() {
       require(libs.isNotEmpty()) { "Prebuilt RID '${producer.rid}' contributes no native library in ${dir.absolutePath}. Expected <prebuiltRuntimes>/<rid>/native/." }
       validateNativeLibs(id, producer.rid, dir, libs)
     }
-    validateForwardPackageContracts(producers)
+    // ADR-246: the producers' contracts were validated, and the shipped Interop.cs chosen, by
+    // nugetStageInterop, whose staged dir is the first entry of generatedCsDirs.
     val outDir: File = outputDir.get().asFile
 
     val nupkgDir = File(outDir, "$id.$version")
@@ -172,9 +173,10 @@ public abstract class PackNugetTask : DefaultTask() {
     contentDir.mkdirs()
 
     generatedCsDirs.files.forEach(::requireGeneratedCsDir)
-    val csFiles: List<File> = generatedCsFiles(generatedCsDirs.files).filter {
-      producers.isEmpty() || it.name != "Interop.cs"
-    } + producers.take(1).map { File(it.directory, "Interop.cs") }
+    // Interop.cs last, where the pack has always listed it in the nuspec.
+    val generated: List<File> = generatedCsFiles(generatedCsDirs.files)
+    val csFiles: List<File> =
+      generated.filter { it.name != INTEROP_FILE } + generated.filter { it.name == INTEROP_FILE }
 
     for (csFile in csFiles) {
       csFile.copyTo(File(contentDir, csFile.name), overwrite = true)
@@ -229,6 +231,9 @@ public abstract class PackNugetTask : DefaultTask() {
     }
     if (segments.takeLast(2) == listOf("nuget-interop", "csharp")) {
       return "${NugetTaskNames.GENERATE_SHIMS} (the reverse registration shims)"
+    }
+    if (segments.lastOrNull() == STAGED_DIR) {
+      return "${NugetTaskNames.STAGE_INTEROP} (the validated forward Interop.cs)"
     }
     return "the task configured to produce it"
   }
@@ -318,7 +323,7 @@ public abstract class PackNugetTask : DefaultTask() {
 
   // ADR-093: merges the native libraries of another host's nuget-runtimes tree into this
   // pack's runtimes/ tree. Only <rid>/native/ is staged; the ADR-189 sidecars beside it are read
-  // by validateForwardPackageContracts and never shipped (#618). Every failure here is a CI
+  // by nugetStageInterop and never shipped (#618). Every failure here is a CI
   // misconfiguration (an artifact download that fetched nothing, or two hosts producing the same
   // RID), so each one names the RID rather than shipping a package whose contents depend on
   // iteration order.

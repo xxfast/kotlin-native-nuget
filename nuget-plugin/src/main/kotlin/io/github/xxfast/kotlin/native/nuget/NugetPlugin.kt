@@ -4,6 +4,8 @@ import io.github.xxfast.kotlin.native.nuget.rir.deriveResolvedVersions
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.component.ModuleComponentSelector
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.file.Directory
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Provider
@@ -62,6 +64,61 @@ private fun checkKotlinVersion(project: Project) {
     is KotlinSupport.Unrecognised -> project.logger.warn(support.message)
     KotlinSupport.Supported -> Unit
   }
+}
+
+// ADR-246 decision 1: `kotlin-winrt`'s runtime and its Windows SDK projection, as published by
+// compose-fluent. A root module and its `-mingwx64` variant module both count, because an
+// unresolvable graph only shows the root a build script declared.
+private const val KOTLIN_WINRT_GROUP: String = "io.github.compose-fluent"
+private val KOTLIN_WINRT_MODULES: Set<String> = setOf(
+  "winrt-runtime", "winrt-runtime-mingwx64",
+  "winrt-projections-windows-sdk", "winrt-projections-windows-sdk-mingwx64",
+)
+private val WINDOWS_SDK_PROJECTION: Set<String> =
+  setOf("winrt-projections-windows-sdk", "winrt-projections-windows-sdk-mingwx64")
+private val WINDOWS_SDK_VERSION: Regex = Regex("10\\.0\\.(\\d+)\\.0")
+
+// Every module of `group` the mingwX64 main compile classpath requests, with the version it
+// resolved to, or the requested one when it did not resolve. Graph only: no klib is downloaded.
+private fun mingwModules(project: Project): Map<String, String> {
+  val kotlin: KotlinMultiplatformExtension =
+    project.extensions.findByType(KotlinMultiplatformExtension::class.java) ?: return emptyMap()
+  val targets: List<KotlinNativeTarget> = kotlin.targets.filterIsInstance<KotlinNativeTarget>()
+    .filter { it.konanTarget.name.startsWith("mingw") }
+  return targets.flatMap { target ->
+    val name: String = target.compilations.getByName("main").compileDependencyConfigurationName
+    val configuration = project.configurations.getByName(name)
+    configuration.incoming.resolutionResult.allDependencies.mapNotNull { dependency ->
+      val requested = dependency.requested as? ModuleComponentSelector ?: return@mapNotNull null
+      if (requested.group != KOTLIN_WINRT_GROUP) return@mapNotNull null
+      val resolved: String? = (dependency as? ResolvedDependencyResult)?.selected?.moduleVersion?.version
+      requested.module to (resolved ?: requested.version)
+    }
+  }.toMap()
+}
+
+/** ADR-246 decision 1: whether this module packs the gated superset. */
+private fun winrtSuperset(project: Project): Provider<Boolean> = project.provider {
+  mingwModules(project).keys.any { it in KOTLIN_WINRT_MODULES }
+}
+
+/**
+ * ADR-246 decision 4: `<B>` from the DSL, else from the resolved Windows SDK projection's
+ * `10.0.<B>.0`, else absent (the stage task's configuration error).
+ */
+@OptIn(ExperimentalNugetWinRTApi::class)
+private fun gateBuild(project: Project, extension: NugetExtension): Provider<Int> = project.provider {
+  val projection: Int? = mingwModules(project).filterKeys { it in WINDOWS_SDK_PROJECTION }.values
+    .firstNotNullOfOrNull { version -> WINDOWS_SDK_VERSION.matchEntire(version)?.groupValues?.get(1)?.toIntOrNull() }
+  val configured: Int? = extension.winrtConfig.minWindowsSdkBuild.orNull
+  if (configured != null && projection != null && configured < projection) {
+    project.logger.warn(
+      "w: [nuget] nuget { winrt { minWindowsSdkBuild = $configured } } is lower than the resolved " +
+        "Windows SDK projection 10.0.$projection.0: a consumer on Windows SDK build $configured " +
+        "compiles members built against $projection.",
+    )
+  }
+  configured ?: projection
 }
 
 // One supported native target as packNuget sees it: the shared library it would pack, and whether
@@ -530,6 +587,9 @@ private fun registerKspArgs(project: Project, extension: NugetExtension) {
   // ADR-115 amendment: the markers this publisher waives, on the same channel as
   // include/exclude. Empty is the shipped default: every marked declaration keeps skipping.
   arg("nuget.exportMarkers", pub.exportMarkers.map { it.joinToString(",") })
+  // ADR-246 decision 3: every target's producer marks its regions when the module's mingwX64
+  // classpath resolves kotlin-winrt, so the stage task can compare keys across producers.
+  arg("nuget.winrtSuperset", winrtSuperset(project).map { it.toString() })
 
   // ADR-088: the same channel as `nuget.boundPackages`, carrying what a flat package list
   // cannot — the ORIGINAL C# full name per bound interface, and whether a Kotlin class can
@@ -659,11 +719,39 @@ private fun registerPublish(
   // logger, and only if something speaks on cached builds too. `NugetDiagnostics.json` is a
   // declared KSP output, so it is there even when `kspKotlin{Target}` is FROM-CACHE or
   // UP-TO-DATE; this task is never up-to-date and re-emits it ahead of every packNuget.
+  val superset: Provider<Boolean> = winrtSuperset(project)
   val reportDiagnostics: TaskProvider<NugetReportDiagnosticsTask> = project.tasks
     .register(NugetTaskNames.REPORT_DIAGNOSTICS, NugetReportDiagnosticsTask::class.java) { task ->
       task.group = "nuget"
       task.description = "Reports declarations the forward bridge could not generate"
       task.diagnosticsFiles.from(kspOutputDir)
+      // ADR-246 decision 7: kspOutputDir is the first producer by RID, so a WinRT module's
+      // Windows-only diagnostics come from the win-x64 producer too.
+      task.diagnosticsFiles.from(
+        superset.map { enabled ->
+          val windows: String? = contractDirs.get()["win-x64"]
+          if (!enabled || windows == null || project.file(windows) == kspOutputDir.get().asFile) emptyList()
+          else listOf(project.file(windows))
+        },
+      )
+      task.dependsOn(kspTask)
+    }
+
+  // ADR-246 decision 7: validates the producers and stages the shipped C#, for every module, so the
+  // compile check and the pack read the same files.
+  val stageInterop: TaskProvider<NugetStageInteropTask> = project.tasks
+    .register(NugetTaskNames.STAGE_INTEROP, NugetStageInteropTask::class.java) { task ->
+      task.group = "nuget"
+      task.description =
+        "Validates every target's generated C# and stages the files ${NugetTaskNames.PACK} ships"
+      task.localContractDirs.set(contractDirs)
+      task.contractFiles.from(contractDirs.map { dirs -> dirs.values.map { project.fileTree(it) } })
+      task.generatedCsDirs.from(kspOutputDir)
+      task.prebuiltRuntimesDir.set(pub.prebuiltRuntimes)
+      task.winrtSuperset.set(superset)
+      task.gateBuild.set(gateBuild(project, extension))
+      task.targetFramework.set(extension.validatedTargetFramework)
+      task.stagedDir.set(project.layout.buildDirectory.dir(STAGED_DIR))
       task.dependsOn(kspTask)
     }
 
@@ -677,7 +765,8 @@ private fun registerPublish(
       task.group = "nuget"
       task.description =
         "Compiles the generated C# bindings with dotnet before ${NugetTaskNames.PACK} stages them"
-      task.generatedCsDirs.from(kspOutputDir)
+      task.generatedCsDirs.from(stageInterop.flatMap { it.stagedDir })
+      task.gateBranchesFile.set(stageInterop.flatMap { it.gateBranchesFile })
       task.projectDir.set(project.layout.buildDirectory.dir("nuget-compile"))
       task.targetFramework.set(extension.validatedTargetFramework)
       task.dotnetSearchPath.set(project.providers.environmentVariable("PATH"))
@@ -748,7 +837,7 @@ private fun registerPublish(
       )
       task.prebuiltRuntimesDir.set(pub.prebuiltRuntimes)
 
-      task.generatedCsDirs.from(kspOutputDir)
+      task.generatedCsDirs.from(stageInterop.flatMap { it.stagedDir })
       task.outputDir.set(project.layout.buildDirectory.dir("nuget"))
       task.runtimesOutputDir.set(project.layout.buildDirectory.dir(RUNTIMES_OUTPUT_DIR))
       task.targetFramework.set(extension.validatedTargetFramework)
