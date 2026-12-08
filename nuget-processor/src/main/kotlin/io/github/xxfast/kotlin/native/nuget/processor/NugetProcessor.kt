@@ -34,6 +34,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.CirFile
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KOTLIN_EXCEPTION_TYPES
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionRow
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withMethodTypeParameterConstraints
+import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutRegionMarkers
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
@@ -3264,10 +3265,13 @@ internal class NugetProcessor(
     // Every `EntryPoint` through `asCSymbol`, the twin of `cNameAnnotation` on the Kotlin half:
     // routes that compose a symbol from a `@CSharpName`d backticked name (`tug hard`) render it
     // in a dozen places, and this is the one every one of them passes. The identity otherwise.
-    val csharp: String = renderer.render(cirFile.resolveDocLinks())
+    val marked: String = renderer.renderMarked(cirFile.resolveDocLinks())
       .replace(RENDERED_ENTRY_POINT) { match ->
         "EntryPoint = \"${match.groupValues[1].asCSymbol()}\""
       }
+    // ADR-246: the contracts below always read the unmarked text; only the written file carries
+    // the markers, and only for a kotlin-winrt module.
+    val csharp: String = marked.withoutRegionMarkers()
 
     val file = codeGenerator.createNewFile(
       dependencies = deps,
@@ -3276,7 +3280,7 @@ internal class NugetProcessor(
       extensionName = "cs",
     )
 
-    file.writer().use { writer -> writer.write(csharp) }
+    file.writer().use { writer -> writer.write(if (context.winrtSuperset) marked else csharp) }
     return CsharpBindings(cirFile, csharp)
   }
 

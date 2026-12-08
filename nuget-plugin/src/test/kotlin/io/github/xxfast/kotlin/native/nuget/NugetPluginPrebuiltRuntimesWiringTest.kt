@@ -187,7 +187,8 @@ class NugetPluginPrebuiltRuntimesWiringTest {
     val pack = project.tasks.getByName("packNuget") as PackNugetTask
     val compile = project.tasks.getByName("nugetCompileInterop") as NugetCompileInteropTask
     assertEquals(setOf("osx-arm64"), pack.localContractDirs.get().keys)
-    assertTrue(pack.generatedCsDirs.files.single().path.contains("macosArm64"))
+    val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
+    assertTrue(stage.generatedCsDirs.files.single().path.contains("macosArm64"))
     assertEquals(pack.generatedCsDirs.files, compile.generatedCsDirs.files)
     val names = pack.taskDependencies.getDependencies(pack).map { it.name }
     assertTrue("kspKotlinMacosArm64" in names, names.toString())
@@ -221,7 +222,8 @@ class NugetPluginPrebuiltRuntimesWiringTest {
     project.evaluate()
     val pack = project.tasks.getByName("packNuget") as PackNugetTask
     val compile = project.tasks.getByName("nugetCompileInterop") as NugetCompileInteropTask
-    assertEquals(setOf(File(root, "aaa-new-rid")), pack.generatedCsDirs.files)
+    val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
+    assertEquals(setOf(File(root, "aaa-new-rid")), stage.generatedCsDirs.files)
     assertEquals(pack.generatedCsDirs.files, compile.generatedCsDirs.files)
     assertTrue(pack.taskDependencies.getDependencies(pack).none { it.name.startsWith("kspKotlin") })
   }

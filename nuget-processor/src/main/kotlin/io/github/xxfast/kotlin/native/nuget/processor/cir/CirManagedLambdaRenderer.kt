@@ -166,7 +166,7 @@ internal fun StringBuilder.renderManagedLambdaAdapters(
   appendReleaseThunk("a managed lambda")
   appendLine("    }")
   appendLine()
-  for (arity in arities.sorted()) {
+  for (arity in arities.sorted()) region("    ", "helper:NugetManagedFunc.$arity") {
     val args: String = reads(arity, marshal).joinToString(", ")
     val func: String = managedPlainDelegate(arity, unit = false)
     appendLine("    internal sealed unsafe class NugetManagedFunc<${funcTypeParameters(arity)}> : NugetManagedLambda")
@@ -373,7 +373,7 @@ internal fun StringBuilder.renderManagedSuspendLambdaAdapters(
   appendReleaseThunk("a managed suspend lambda")
   appendLine("    }")
   appendLine()
-  for (arity in arities.sorted()) {
+  for (arity in arities.sorted()) region("    ", "helper:NugetManagedSuspendFunc.$arity") {
     val prelude: List<String> = reads(arity, marshal).mapIndexed { index, read ->
       "            T${index + 1} a$index = $read;"
     }
