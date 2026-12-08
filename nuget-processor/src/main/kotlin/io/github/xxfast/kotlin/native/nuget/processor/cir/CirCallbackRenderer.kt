@@ -1,15 +1,26 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+// ADR-246: the suspend-lambda machinery (`NugetTasks` and its thunks) and the release-context
+// thunk, each keyed on its own because a module renders the second without the first.
+private const val ASYNC_KEY: String = "helper:NugetTasks"
+private const val RELEASE_CONTEXT_KEY: String = "helper:NugetThunks.releaseContext"
+
 internal fun StringBuilder.renderCallbackDelegateHelper(helper: CirCallbackDelegateHelper) {
+  // ADR-246: each delegate shape keyed by name, beside its thunk below, so a shape only Windows
+  // uses is gated with it.
   helper.delegates.forEach { delegate ->
-    appendLine("    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]")
-    appendLine("    internal delegate ${delegate.returnType} ${delegate.name}${delegate.paramList};")
-    appendLine()
+    region("    ", "helper:delegate.${delegate.name}") {
+      appendLine("    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]")
+      appendLine("    internal delegate ${delegate.returnType} ${delegate.name}${delegate.paramList};")
+      appendLine()
+    }
   }
-  renderAsyncCallbackDeclarations(helper)
+  if (helper.asyncBegins.isNotEmpty() || helper.asyncCurrents.isNotEmpty()) {
+    region("    ", ASYNC_KEY) { renderAsyncCallbackDeclarations(helper) }
+  }
   // ADR-231: a returned flow's handle releases a plain lambda's key through this when it is
   // disposed or finalized. Idempotent, like `UnregisterCtx` itself.
-  if (helper.includesReleaseContext) {
+  if (helper.includesReleaseContext) region("    ", "helper:NugetContextRelease") {
     appendLine("    internal sealed class NugetContextRelease : IDisposable")
     appendLine("    {")
     appendLine("        private IntPtr _key;")
@@ -32,7 +43,9 @@ internal fun StringBuilder.renderCallbackDelegateHelper(helper: CirCallbackDeleg
   renderThunkClass {
     appendCtxKeyTable()
     helper.delegates.forEach { delegate ->
-      appendCtxDispatchThunk(delegate.name, delegate.paramList, delegate.returnType)
+      region("        ", "helper:delegate.${delegate.name}") {
+        appendCtxDispatchThunk(delegate.name, delegate.paramList, delegate.returnType)
+      }
     }
     appendAsyncCallbackThunks(helper)
   }
@@ -324,8 +337,10 @@ private fun StringBuilder.renderAsyncCallbackDeclarations(helper: CirCallbackDel
         begin.payloadTypes.mapIndexed { index, type -> "$type a$index" } +
             listOf("IntPtr callback", "IntPtr awaitCtx")
         ).joinToString(", ")
-    appendLine("    internal delegate IntPtr ${begin.name}($parameters);")
-    appendLine()
+    region("    ", "helper:async.${begin.name}") {
+      appendLine("    internal delegate IntPtr ${begin.name}($parameters);")
+      appendLine()
+    }
   }
   val task = "global::System.Threading.Tasks.Task"
   val source = "global::System.Threading.CancellationTokenSource"
@@ -413,7 +428,7 @@ private fun StringBuilder.renderAsyncCallbackDeclarations(helper: CirCallbackDel
   appendLine("            }")
   appendLine("        }")
   appendLine()
-  if (helper.boxesObjects) {
+  if (helper.boxesObjects) region("        ", "helper:NugetTasks.boxed") {
     // ADR-215 lane C: a `suspend` lambda's `T` result. `Begin` with the task wrapped in a
     // `NugetBoxedTask<T>`, so the non-generic End thunk can box the result (`WrapOwned<T>`, an
     // owned box Kotlin reads and releases) without naming `T`. The box is minted only on the read,
@@ -439,7 +454,7 @@ private fun StringBuilder.renderAsyncCallbackDeclarations(helper: CirCallbackDel
     // ADR-233 amendment: a C# task completing with a flow of an interface's own `T`. The End
     // thunk registers the flow's enumeration factory through the same non-generic read, so it
     // is declared only beside the enumeration thunks it reads (`NugetAsyncEnumeration`).
-    if (helper.asyncCurrents.isNotEmpty()) {
+    if (helper.asyncCurrents.isNotEmpty()) region("        ", "helper:NugetTasks.flow") {
     appendLine(
       "        internal static IntPtr BeginFlow<TFlow, T>(Func<$token, $task<TFlow>> start, string name, IntPtr callback, IntPtr ctx)"
     )
@@ -490,7 +505,7 @@ private fun StringBuilder.renderAsyncCallbackDeclarations(helper: CirCallbackDel
   appendLine("        }")
   appendLine("    }")
   appendLine()
-  if (helper.boxesObjects) {
+  if (helper.boxesObjects) region("    ", "helper:NugetTasks.boxed") {
     appendLine("    internal abstract class NugetBoxedTask")
     appendLine("    {")
     appendLine("        internal abstract IntPtr EndBoxed();")
@@ -507,7 +522,7 @@ private fun StringBuilder.renderAsyncCallbackDeclarations(helper: CirCallbackDel
     )
     appendLine("    }")
     appendLine()
-    if (helper.asyncCurrents.isNotEmpty()) {
+    if (helper.asyncCurrents.isNotEmpty()) region("    ", "helper:NugetTasks.flow") {
     appendLine("    internal sealed class NugetFlowTask<TFlow, T> : NugetBoxedTask")
     appendLine("    {")
     appendLine("        private readonly $task<TFlow> _task;")
@@ -527,7 +542,9 @@ private fun StringBuilder.renderAsyncCallbackDeclarations(helper: CirCallbackDel
     appendLine()
     }
   }
-  if (helper.asyncCurrents.isNotEmpty()) appendAsyncEnumerationClasses(helper.boxesObjects)
+  if (helper.asyncCurrents.isNotEmpty()) region("    ", "helper:NugetAsyncEnumeration") {
+    appendAsyncEnumerationClasses(helper.boxesObjects)
+  }
 }
 
 /**
@@ -545,10 +562,14 @@ private fun StringBuilder.renderAsyncCallbackDeclarations(helper: CirCallbackDel
 private fun StringBuilder.appendAsyncCallbackThunks(helper: CirCallbackDelegateHelper) {
   if (helper.asyncBegins.isEmpty() && helper.asyncCurrents.isEmpty()) {
     // ADR-231: a plain lambda on a `suspend` or Flow member needs only the release-context thunk.
-    if (helper.includesReleaseContext) appendReleaseContextThunk()
+    if (helper.includesReleaseContext) {
+      region("        ", RELEASE_CONTEXT_KEY) { appendReleaseContextThunk() }
+    }
     return
   }
-  if (helper.asyncCurrents.isNotEmpty()) appendAsyncEnumerationThunks(helper)
+  if (helper.asyncCurrents.isNotEmpty()) region("        ", "helper:NugetAsyncEnumeration") {
+    appendAsyncEnumerationThunks(helper)
+  }
   helper.asyncBegins.forEach { begin ->
     val payload: List<String> = begin.payloadTypes.indices.map { index -> "a$index" }
     val parameters: String = (
@@ -559,39 +580,45 @@ private fun StringBuilder.appendAsyncCallbackThunks(helper: CirCallbackDelegateH
       if (type == "IntPtr") "    if (a$index != IntPtr.Zero) NugetMarshal.Dispose(a$index);"
       else null
     }
-    appendThunkBody(
-      begin.name,
-      parameters,
-      "IntPtr",
-      "((${begin.name})target)(${(payload + "callback" + "awaitCtx").joinToString(", ")})",
-      errOut = true,
-      preamble = listOf("object? target = LookupCtx(key);", "if (target is null)", "{") +
-          releases +
-          listOf("    throw new ObjectDisposedException(\"${begin.name}\");", "}"),
-    )
-    appendThunkPointer(
-      begin.name,
-      begin.payloadTypes + listOf("IntPtr", "IntPtr", "IntPtr", "IntPtr*"),
-      "IntPtr",
-    )
+    region("        ", "helper:async.${begin.name}") {
+      appendThunkBody(
+        begin.name,
+        parameters,
+        "IntPtr",
+        "((${begin.name})target)(${(payload + "callback" + "awaitCtx").joinToString(", ")})",
+        errOut = true,
+        preamble = listOf("object? target = LookupCtx(key);", "if (target is null)", "{") +
+            releases +
+            listOf("    throw new ObjectDisposedException(\"${begin.name}\");", "}"),
+      )
+      appendThunkPointer(
+        begin.name,
+        begin.payloadTypes + listOf("IntPtr", "IntPtr", "IntPtr", "IntPtr*"),
+        "IntPtr",
+      )
+    }
   }
   helper.asyncEnds.forEach { end ->
-    appendThunkBody(
-      end.name, "IntPtr a0, IntPtr* errOut", end.returnType, end.invocation, errOut = true,
-    )
-    appendThunkPointer(end.name, listOf("IntPtr", "IntPtr*"), end.returnType)
+    region("        ", "helper:async.${end.name}") {
+      appendThunkBody(
+        end.name, "IntPtr a0, IntPtr* errOut", end.returnType, end.invocation, errOut = true,
+      )
+      appendThunkPointer(end.name, listOf("IntPtr", "IntPtr*"), end.returnType)
+    }
   }
   // Not user code: a throw here has no Kotlin frame to land in, so these keep ADR-102's FailFast.
-  appendThunkBody(
-    "NugetAsyncReleaseTask", "IntPtr a0", "void", "GCHandle.FromIntPtr(a0).Free()",
-  )
-  appendThunkPointer("NugetAsyncReleaseTask", listOf("IntPtr"), "void")
-  appendThunkBody(
-    "NugetAsyncReleaseCancellation", "IntPtr a0, int a1", "void",
-    "NugetTasks.ReleaseCancellation(a0, a1)",
-  )
-  appendThunkPointer("NugetAsyncReleaseCancellation", listOf("IntPtr", "int"), "void")
-  appendReleaseContextThunk()
+  region("        ", ASYNC_KEY) {
+    appendThunkBody(
+      "NugetAsyncReleaseTask", "IntPtr a0", "void", "GCHandle.FromIntPtr(a0).Free()",
+    )
+    appendThunkPointer("NugetAsyncReleaseTask", listOf("IntPtr"), "void")
+    appendThunkBody(
+      "NugetAsyncReleaseCancellation", "IntPtr a0, int a1", "void",
+      "NugetTasks.ReleaseCancellation(a0, a1)",
+    )
+    appendThunkPointer("NugetAsyncReleaseCancellation", listOf("IntPtr", "int"), "void")
+  }
+  region("        ", RELEASE_CONTEXT_KEY) { appendReleaseContextThunk() }
 }
 
 /**
@@ -649,7 +676,7 @@ private fun StringBuilder.appendAsyncEnumerationMembers(boxesObjects: Boolean) {
     "            ((NugetAsyncEnumeration<T>)GCHandle.FromIntPtr(enumeration).Target!)" +
         ".Enumerator.Current;"
   )
-  if (boxesObjects) {
+  if (boxesObjects) region("        ", "helper:NugetAsyncEnumeration.boxed") {
     // ADR-215 lane C: a `Flow<T>` element, boxed on the read as an owned box Kotlin releases.
     appendLine()
     appendLine("        internal static IntPtr CurrentBoxed(IntPtr enumeration) =>")
@@ -712,7 +739,7 @@ private fun StringBuilder.appendAsyncEnumerationClasses(boxesObjects: Boolean) {
   appendLine("        internal abstract $tasks.ValueTask<bool> MoveNext();")
   appendLine()
   appendLine("        internal abstract $tasks.ValueTask Dispose();")
-  if (boxesObjects) {
+  if (boxesObjects) region("        ", "helper:NugetAsyncEnumeration.boxed") {
     appendLine()
     appendLine("        internal abstract IntPtr CurrentBoxed();")
   }
@@ -734,7 +761,7 @@ private fun StringBuilder.appendAsyncEnumerationClasses(boxesObjects: Boolean) {
   )
   appendLine()
   appendLine("        internal override $tasks.ValueTask Dispose() => Enumerator.DisposeAsync();")
-  if (boxesObjects) {
+  if (boxesObjects) region("        ", "helper:NugetAsyncEnumeration.boxed") {
     appendLine()
     appendLine(
       "        internal override IntPtr CurrentBoxed() => NugetMarshal.WrapOwned(Enumerator.Current);"

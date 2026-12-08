@@ -1,5 +1,6 @@
 package io.github.xxfast.kotlin.native.nuget.processor.tier1
 
+import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutRegionMarkers
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -9,7 +10,8 @@ import kotlin.test.assertTrue
  * ADR-246 decision 3: under `nuget.winrtSuperset=true` every producer marks each namespace-level
  * declaration, each namespace and each conditionally emitted shared helper with
  * `#region knnuget <key>` / `#endregion knnuget`, so the plugin can compare keys across producers.
- * Without the option the output is byte-identical to today, and with it only marker lines differ.
+ * Without the option the output is byte-identical to today, and with it only marker lines and
+ * fallback arms (`#region knnuget else`) differ.
  */
 class Tier1RegionMarkersTest {
   private val fixture: String = """
@@ -38,13 +40,6 @@ class Tier1RegionMarkersTest {
     processorOptions = mapOf("nuget.rootPackage" to "tier1.regions") + options,
   )
 
-  private fun withoutMarkers(source: String): String = source.split('\n')
-    .filterNot { line ->
-      val text: String = line.trim()
-      text.startsWith("#region knnuget ") || text == "#endregion knnuget"
-    }
-    .joinToString("\n")
-
   @Test
   fun `without the option the output carries no marker and matches an explicit false`() {
     val absent: Tier1Result = generate()
@@ -55,10 +50,10 @@ class Tier1RegionMarkersTest {
   }
 
   @Test
-  fun `with the option only marker lines differ`() {
+  fun `with the option only marker lines and fallback arms differ`() {
     val off: Tier1Result = generate()
     val on: Tier1Result = generate(mapOf("nuget.winrtSuperset" to "true"))
-    assertEquals(off.generatedCSharp, withoutMarkers(on.generatedCSharp))
+    assertEquals(off.generatedCSharp, on.generatedCSharp.withoutRegionMarkers())
     assertEquals(off.generated, on.generated, "the Kotlin half never carries markers")
     val opens: Int = on.generatedCSharp.lines().count { it.trim().startsWith("#region knnuget ") }
     val closes: Int = on.generatedCSharp.lines().count { it.trim() == "#endregion knnuget" }

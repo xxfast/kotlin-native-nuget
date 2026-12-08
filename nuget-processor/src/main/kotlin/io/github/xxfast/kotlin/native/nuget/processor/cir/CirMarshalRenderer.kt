@@ -225,32 +225,40 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   helper.enumBoxers.forEach { boxer ->
     region("        ", "decl:${boxer.qualifiedTypeName}.box") { renderDllImport(boxer.boxImport) }
   }
-  helper.flowArgumentImports.forEach { import -> renderDllImport(import) }
+  helper.flowArgumentImports.forEach { import ->
+    region("        ", "helper:import.${import.entryPoint}") { renderDllImport(import) }
+  }
   // ADR-239: a bound C# interface at an erased position: the GCHandle wire (ADR-088) behind a
   // Kotlin handle, through the two generated exports per interface.
   helper.boundBoxes.forEachIndexed { index, bound ->
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.boxEntry}\")]")
-    appendLine("        private static extern IntPtr Native_bound_box_$index(IntPtr gcHandle);")
-    appendLine()
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.unboxEntry}\")]")
-    appendLine("        private static extern IntPtr Native_bound_unbox_$index(IntPtr handle);")
-    appendLine()
+    region("        ", boundKey(bound)) {
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.boxEntry}\")]")
+      appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(IntPtr gcHandle);")
+      appendLine()
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.unboxEntry}\")]")
+      appendLine("        private static extern IntPtr ${boundUnboxName(helper, index, bound)}(IntPtr handle);")
+      appendLine()
+    }
   }
   // ADR-239: a `Throwable` at an erased position, over the two generated throwable exports.
   helper.throwableEntries?.let { (envelope, fromText) ->
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$envelope\")]")
-    appendLine("        private static extern IntPtr Native_throwable_envelope(IntPtr handle);")
-    appendLine()
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$fromText\")]")
-    appendLine("        private static extern IntPtr Native_throwable_from_text([MarshalAs(UnmanagedType.LPUTF8Str)] string text);")
-    appendLine()
+    region("        ", "helper:NugetMarshal.throwable") {
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$envelope\")]")
+      appendLine("        private static extern IntPtr Native_throwable_envelope(IntPtr handle);")
+      appendLine()
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$fromText\")]")
+      appendLine("        private static extern IntPtr Native_throwable_from_text([MarshalAs(UnmanagedType.LPUTF8Str)] string text);")
+      appendLine()
+    }
   }
   appendLine("        internal static readonly System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>> BoundBoxers =")
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>>")
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
     val given: String = bound.wire.csharpGiveCall("value", inMarshal = true)
-    appendLine("            [typeof(${bound.csharpType})] = static value => Native_bound_box_$index($given),")
+    region("            ", boundKey(bound)) {
+      appendLine("            [typeof(${bound.csharpType})] = static value => ${boundBoxName(helper, index, bound)}($given),")
+    }
   }
   appendLine("        };")
   appendLine()
@@ -258,7 +266,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<IntPtr, IntPtr>>")
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
-    appendLine("            [typeof(${bound.csharpType})] = static handle => Native_bound_unbox_$index(handle),")
+    region("            ", boundKey(bound)) {
+      appendLine("            [typeof(${bound.csharpType})] = static handle => ${boundUnboxName(helper, index, bound)}(handle),")
+    }
   }
   appendLine("        };")
   appendLine()
@@ -269,7 +279,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<IntPtr, object>>")
   appendLine("        {")
   helper.boxedCollections.forEach { collection ->
-    appendLine("            [typeof(${collection.type})] = static handle => ${collection.read},")
+    region("            ", "helper:collection.${collection.type}") {
+      appendLine("            [typeof(${collection.type})] = static handle => ${collection.read},")
+    }
   }
   appendLine("        };")
   appendLine()
@@ -277,12 +289,16 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>>")
   appendLine("        {")
   helper.boxedCollections.forEach { collection ->
-    appendLine("            [typeof(${collection.type})] = static value => ${collection.write},")
+    region("            ", "helper:collection.${collection.type}") {
+      appendLine("            [typeof(${collection.type})] = static value => ${collection.write},")
+    }
   }
   appendLine("        };")
   appendLine()
   // ADR-239: a bound C# interface at a callback position crosses as a GCHandle (ADR-088): the
   // receiving side takes the target and frees the handle; the sending side allocates a fresh one.
+  // ADR-246: unmarked, since one wire renders the same members on every producer (a baseline
+  // with no box at all); a wire only Windows renders fails the token comparison loudly.
   helper.boundBoxes.map { bound -> bound.wire }.csharpHelperMembers()
     .forEach { line -> appendLine(line) }
   renderAnyWire(helper)
@@ -915,16 +931,20 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("        internal static IntPtr HandleOf(object value, Type declared)")
   appendLine("        {")
   appendLine("            if (value is INugetHandle wrapper) return wrapper.Handle;")
-  if (helper.includesBridge) region("            ", "helper:NugetMarshal.HandleOf.bridge") {
-    appendLine("            return NugetBridge.HandleFor(value, declared);")
-  } else region("            ", "helper:NugetMarshal.HandleOf.noBridge") {
-    appendLine("            throw new NotSupportedException(")
-    // ADR-084: names the declared interface and where the build said why, never only the C# type.
-    appendLine("                $\"{value.GetType().Name} is not a Kotlin-backed object, \" +")
-    appendLine("                $\"and {declared.Name} has no bridge for C# implementations; \" +")
-    appendLine("                \"the Kotlin build names the members that keep it out \" +")
-    appendLine("                \"(SKIPPED_* in NugetDiagnostics.json).\");")
-  }
+  regionOrElse(
+    "            ",
+    "helper:NugetMarshal.HandleOf.bridge",
+    helper.includesBridge,
+    primary = { appendLine("            return NugetBridge.HandleFor(value, declared);") },
+    fallback = {
+      appendLine("            throw new NotSupportedException(")
+      // ADR-084: names the declared interface and where the build said why, never only the C# type.
+      appendLine("                $\"{value.GetType().Name} is not a Kotlin-backed object, \" +")
+      appendLine("                $\"and {declared.Name} has no bridge for C# implementations; \" +")
+      appendLine("                \"the Kotlin build names the members that keep it out \" +")
+      appendLine("                \"(SKIPPED_* in NugetDiagnostics.json).\");")
+    },
+  )
   appendLine("        }")
   appendLine()
   // ADR-084 stage 3: the same extraction, reporting whether it *minted* a transfer handle. A
@@ -991,7 +1011,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("    }")
   appendLine()
   renderKotlinObject()
-  if (helper.includesFactorySlot) region("        ", "helper:NugetMarshal.NugetFactory") {
+  if (helper.includesFactorySlot) region("    ", "helper:NugetMarshal.NugetFactory") {
     // ADR-199: one slot per closed type, set by the static constructor of a generic sealed base
     // or arm. No reflection, so it holds under trimming and NativeAOT as `Factories` does.
     appendLine("    internal static class NugetFactory<T>")
@@ -1008,6 +1028,17 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
  * `Dispose` members bind to the same `nuget_dispose` entry point, but a file that only ever saw a
  * Map never emits NugetListNative at all, so naming the wrong one is a CS0103.
  */
+// ADR-246: a bound box's region key and extern names. Under `nuget.winrtSuperset` the names come
+// from its exports, so they read the same on every producer that has the box; otherwise they stay
+// positional, as every module without `kotlin-winrt` has always rendered them.
+private fun boundKey(bound: CirBoundBox): String = "helper:bound.${bound.boxEntry}"
+
+private fun boundBoxName(helper: CirMarshalHelper, index: Int, bound: CirBoundBox): String =
+  if (helper.stableBoundNames) "Native_${bound.boxEntry}" else "Native_bound_box_$index"
+
+private fun boundUnboxName(helper: CirMarshalHelper, index: Int, bound: CirBoundBox): String =
+  if (helper.stableBoundNames) "Native_${bound.unboxEntry}" else "Native_bound_unbox_$index"
+
 private fun StringBuilder.appendCollectionFactoryGuard(
   native: String,
   handle: String,

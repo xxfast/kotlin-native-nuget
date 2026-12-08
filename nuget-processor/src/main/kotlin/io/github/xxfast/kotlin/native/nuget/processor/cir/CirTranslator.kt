@@ -1348,6 +1348,7 @@ internal fun translate(
       } else {
         null
       },
+      stableBoundNames = context.winrtSuperset,
       boundBoxes = classifier.boundInterfaces.map { bound ->
         CirBoundBox(
           bound.csharpType,

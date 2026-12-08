@@ -36,7 +36,10 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
     .filter { entry -> entry.kotlinName != null }
     .distinctBy { entry -> entry.kotlinName }
     .forEach { entry ->
-      appendLine("            [\"${entry.kotlinName}\"] = static handle => ${entry.construct()},")
+      // ADR-246: keyed as its declaration, like its `Factories` row.
+      region("            ", "decl:${entry.qualifiedTypeName}") {
+        appendLine("            [\"${entry.kotlinName}\"] = static handle => ${entry.construct()},")
+      }
     }
   appendLine("        };")
   appendLine()
@@ -139,12 +142,18 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   }
   // A C# implementation of a bridged interface crosses as its bridge; `HandleFor` boxes any other
   // object at `typeof(object)` through `BoxManaged`.
-  if (helper.includesBridge) region("            ", "helper:NugetMarshal.WrapAnyReference.bridge") {
-    appendLine("            if (value is INugetBridgeable<object> bridgeable) return bridgeable.MintBridge();")
-    appendLine("            return NugetBridge.HandleFor(value, typeof(object));")
-  } else region("            ", "helper:NugetMarshal.WrapAnyReference.noBridge") {
-    appendLine("            return BoxManaged(value);")
-  }
+  regionOrElse(
+    "            ",
+    "helper:NugetMarshal.WrapAnyReference.bridge",
+    helper.includesBridge,
+    primary = {
+      appendLine("            if (value is INugetBridgeable<object> bridgeable) return bridgeable.MintBridge();")
+      appendLine("            return NugetBridge.HandleFor(value, typeof(object));")
+    },
+    fallback = {
+      appendLine("            return BoxManaged(value);")
+    },
+  )
   appendLine("        }")
   appendLine()
   if (helper.includesMap) region("        ", "helper:NugetMarshal.AnyEntries") {

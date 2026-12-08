@@ -19,7 +19,7 @@ internal class CirRenderer {
     region("", "helper:usings") {
       (file.usings + "Kotlin.Native.Interop")
         .distinct()
-        .forEach { using -> appendLine("using $using;") }
+        .forEach { using -> region("", "helper:using.$using") { appendLine("using $using;") } }
     }
 
     appendLine()
@@ -176,7 +176,9 @@ internal class CirRenderer {
       val rendered: String = buildString {
         renderDeclaration(declaration, held = namespace.declarations.heldBacking(declaration))
       }
-      region("    ", regionKey(namespace.name, declaration)) { append(rendered) }
+      region("    ", regionKey(namespace.name, declaration), regionOwns(declaration)) {
+        append(rendered)
+      }
     }
 
     // ADR-133: an extension class cannot be nested (CS1109), so a NESTED enum's extensions are
