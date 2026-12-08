@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ADR-245 / ADR-246 (issue #623): builds and packs the `kotlin-winrt` fixture (test-winrt-library),
 # then runs WinRTIntegrationTests and WinRTLeakTests against the packed TestWinRTLibrary package.
-# Separate from scripts/verify.sh until the COM wire lands, so the main gate stays green.
+# scripts/verify.sh runs it last on a Windows host; it also runs on its own.
 #
 # Windows only: the consumers target net10.0-windows10.0.19041.0 and load the real Windows Runtime.
 # Elsewhere this script says so and exits 0.
@@ -45,6 +45,16 @@ echo "==> Pack: test-winrt-library (mingwX64 + linuxX64, -Xmx$heap)"
 ./gradlew --no-daemon "-Dorg.gradle.jvmargs=-Xmx$heap -Dfile.encoding=UTF-8" \
   :test-winrt-library:clean :test-winrt-library:packNuget
 
+# The pack staged the real two-producer output (nugetStageInterop) and compiled it on net10.0 and
+# both gate branches (nugetCompileInterop); this pins that the staged file is the gated superset.
+staged=test-winrt-library/build/nuget-staged/Interop.cs
+gated() {
+  grep -q '^#if WINDOWS10_0_19041_0_OR_GREATER' "$staged" && grep -q 'KNNUGETWINRT001' "$staged" ||
+    { echo "verify-winrt: $staged is not the gated WinRT superset" >&2; exit 1; }
+}
+echo "==> Staging: the two-producer superset gates every WinRT member"
+gated
+
 echo "==> Behaviour: WinRT consumer tests (dotnet test in WinRTIntegrationTests)"
 dotnet test "$ROOT/WinRTIntegrationTests"
 
@@ -52,5 +62,12 @@ dotnet test "$ROOT/WinRTIntegrationTests"
 # own process, as LeakTests does.
 echo "==> Leaks: WinRT harness (dotnet test in WinRTLeakTests)"
 dotnet test "$ROOT/WinRTLeakTests"
+
+# ADR-246 rule (a): with no Linux producer to compare against, the `winrt` tag alone gates, so the
+# Windows producer staged alone still compiles for a net10.0 consumer. Last, because it restages
+# the fixture; KSP is up to date and nothing links.
+echo "==> Single producer: the Windows producer staged alone (net10.0 and both gate branches)"
+./gradlew :test-winrt-library:nugetCompileInterop -Pwinrt.singleProducer=true
+gated
 
 echo "==> verify-winrt complete"

@@ -14,8 +14,8 @@ import java.time.Instant
 
 // ADR-245 / ADR-246 fixture (issue #623): a multi-target library whose `mingwX64` code holds real
 // `kotlin-winrt` objects, consumed by `WinRTIntegrationTests` and `WinRTLeakTests` through the
-// packed `TestWinRTLibrary` package. `scripts/verify-winrt.sh` builds, packs and runs it; nothing
-// in `scripts/verify.sh` reaches it yet.
+// packed `TestWinRTLibrary` package. `scripts/verify-winrt.sh` builds, packs and runs it, and
+// `scripts/verify.sh` runs that script last on a Windows host.
 //
 // Its own fixture version and props file, never test-library's: rewriting
 // `build/FixtureVersions.props` without repacking `TestLibrary` sends the main consumers to a
@@ -78,10 +78,14 @@ kotlin {
   // The non-Windows producer. It never sees `kotlin-winrt`, so its KSP run and link must not
   // error, and its `Interop.cs` is the common surface the Windows superset is checked against
   // (ADR-246 decision 2). Unconditional, unlike test-library's, because this fixture exists to
-  // prove the two-producer pack.
-  linuxX64 {
-    binaries {
-      sharedLib(listOf(NativeBuildType.DEBUG))
+  // prove the two-producer pack. `-Pwinrt.singleProducer` drops it for verify-winrt.sh's
+  // single-producer row (ADR-246 rule (a)): the Windows producer staged alone must still gate every
+  // WinRT member, so a `net10.0` consumer compiles.
+  if (!providers.gradleProperty("winrt.singleProducer").isPresent) {
+    linuxX64 {
+      binaries {
+        sharedLib(listOf(NativeBuildType.DEBUG))
+      }
     }
   }
 
