@@ -797,12 +797,15 @@ private fun StringBuilder.appendAsyncEnumerationThunks(helper: CirCallbackDelega
     ),
   )
   appendThunkPointer("NugetAsyncEnumerate", listOf("IntPtr", "IntPtr*"), "IntPtr")
+  // ADR-246: one current per element type, so a Windows-only element type gates only its own.
   helper.asyncCurrents.forEach { current ->
-    appendThunkBody(
-      current.name, "IntPtr a0, IntPtr* errOut", current.returnType, current.invocation,
-      errOut = true,
-    )
-    appendThunkPointer(current.name, listOf("IntPtr", "IntPtr*"), current.returnType)
+    region("        ", "helper:async.${current.name}") {
+      appendThunkBody(
+        current.name, "IntPtr a0, IntPtr* errOut", current.returnType, current.invocation,
+        errOut = true,
+      )
+      appendThunkPointer(current.name, listOf("IntPtr", "IntPtr*"), current.returnType)
+    }
   }
   appendThunkBody(
     "NugetAsyncMoveNextBegin", "IntPtr a0, IntPtr a1, IntPtr a2, IntPtr* errOut", "void",
