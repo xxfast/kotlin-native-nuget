@@ -48,6 +48,8 @@ public class LiveHandleTests
             _ = isOwn(mylo);
             clip.Inspect(_ => { });
             clip.Fetch(() => mylo);
+            // A throw from the first payload's read: the title's box, unread, is freed too.
+            Assert.ThrowsAny<Exception>(() => clip.InspectWithClosedTicket((_, _, _) => { }));
         }
     }
 

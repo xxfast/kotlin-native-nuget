@@ -119,7 +119,34 @@ public class ComReferenceTests
             _ = supplier();
             _ = isOwn(clip.Source);
             clip.Inspect(_ => { });
+            clip.InspectPair((_, _) => { });
             clip.Fetch(() => clip.Source);
+        }
+    }
+
+    // Leak row 7: a callback payload's throw path. C#'s read of the first payload (a ticket the
+    // closed box office refuses) throws; the delegate's `finally` releases the reference Kotlin
+    // handed over for the runtime class, which no read reached. Without it every call strands one
+    // on the premiere's source. A delegate that throws instead of returning one gives nothing.
+    // So does a ctx miss: its thunk releases the COM pointer instead of disposing it as a box.
+    [Fact]
+    public void ThrowingCallbackPayload_ReleasesTheUnreadReference()
+    {
+        using Clip clip = Studio.Premiere("http://127.0.0.1:9/ticket.mp4");
+        MediaSource premiere = clip.Source;
+        AssertBalanced(premiere, () => ThrowInCallbacks(clip));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowInCallbacks(Clip clip)
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.ThrowsAny<Exception>(() => clip.InspectWithClosedTicket((_, _, _) => { }));
+            // A kept lambda invoked after its call: the ctx miss releases the handed-over pointer.
+            clip.Keep(_ => { });
+            clip.LookAgain();
+            Assert.ThrowsAny<Exception>(() => clip.Fetch(() => throw new InvalidOperationException("no reel")));
         }
     }
 

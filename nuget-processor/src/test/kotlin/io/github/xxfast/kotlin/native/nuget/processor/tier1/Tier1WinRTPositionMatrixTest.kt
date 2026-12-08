@@ -293,6 +293,73 @@ class Tier1WinRTPositionMatrixTest {
       .takeWhile { line -> line.startsWith("[") }
       .any { line -> "Experimental(\"KNNUGETWINRT001\"" in line }
 
+  /**
+   * ADR-245 decision 4 in a callback delegate: Kotlin hands over one owned pointer per runtime
+   * class payload, and a read can throw (a value class whose `init` C# re-runs). So each pointer
+   * slot is zeroed before its read (`NugetWinRT.Claim`), and the `finally` frees the slots no read
+   * reached, each by its own wire. A delegate with no runtime-class payload keeps its text.
+   */
+  @Test
+  fun `a runtime-class callback claims every pointer slot and frees the unread ones`() {
+    val cs: String = matrix.generatedCSharp
+    val bodies: List<String> = cs.lines().map { line -> line.trim() }
+      .filter { line -> line.startsWith("try { look(") }
+    val release = "global::System.Runtime.InteropServices.Marshal.Release"
+    val adopt = "NugetWinRT.Adopt<$MEDIA>"
+    fun claim(slot: String, read: String) =
+      "NugetWinRT.Claim(ref $slot, static nugetClaimed => $read(nugetClaimed))"
+
+    val pair = "try { look(${claim("a0", adopt)}, ${claim("a1", adopt)}); }"
+    assertEquals(
+      "$pair finally { if (a0 != IntPtr.Zero) $release(a0); if (a1 != IntPtr.Zero) $release(a1); }",
+      bodies.single { body -> body.startsWith(pair) },
+    )
+    // A mixed payload list: the string box is claimed too and disposed as a box; the scalar is
+    // by value and needs neither.
+    val mixed: String = bodies.single { body -> "FromHandle<string>" in body }
+    assertEquals(
+      "try { look(${claim("a0", "NugetMarshal.FromHandle<string>")}, ${claim("a1", adopt)}, a2); }" +
+        " finally { if (a0 != IntPtr.Zero) NugetMarshal.Dispose(a0); " +
+        "if (a1 != IntPtr.Zero) $release(a1); }",
+      mixed,
+    )
+    // A result alone has no slot to claim: nothing was given if the delegate throws.
+    assertTrue("return NugetWinRT.Give(make());" in cs, "expected the bare result body:\n$cs")
+    // The claim's own parameter moves off a user lambda spelled like it.
+    assertTrue(
+      "nugetClaimed(NugetWinRT.Claim(ref a0, static nugetClaimed_ => $adopt(nugetClaimed_)))" in cs,
+      "expected the claim parameter renamed off the user's `nugetClaimed`:\n$cs",
+    )
+  }
+
+  /**
+   * The thunk's ctx miss (ADR-161 part C) frees every payload slot the delegate never read. A COM
+   * slot is an owned pointer, not a `StableRef`, so it has its own delegate segment (`Com`) and
+   * thunk, whose miss releases it; `NugetMarshal.Dispose` would hand it to `asStableRef().dispose()`.
+   */
+  @Test
+  fun `a runtime-class payload's thunk releases it on a ctx miss`() {
+    val cs: String = matrix.generatedCSharp
+    val release = "global::System.Runtime.InteropServices.Marshal.Release"
+    fun miss(thunk: String): String {
+      val start: Int = cs.indexOf("internal static void ${thunk}Thunk(")
+      assertTrue(start >= 0, "expected `${thunk}Thunk`:\n$cs")
+      return cs.substring(cs.indexOf("if (target is null)", start), cs.indexOf("return;", start))
+    }
+    val pair: String = miss("NugetComComVoidCallback")
+    assertTrue(
+      "if (a0 != IntPtr.Zero) $release(a0);" in pair && "if (a1 != IntPtr.Zero) $release(a1);" in pair &&
+        "NugetMarshal.Dispose" !in pair,
+      "expected both COM slots released on a miss:\n$pair",
+    )
+    val mixed: String = miss("NugetStringComIntVoidCallback")
+    assertTrue(
+      "if (a0 != IntPtr.Zero) NugetMarshal.Dispose(a0);" in mixed &&
+        "if (a1 != IntPtr.Zero) $release(a1);" in mixed && "a2)" !in mixed,
+      "expected the box disposed, the COM slot released and the scalar left alone:\n$mixed",
+    )
+  }
+
   /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
   private fun code(cs: String): String =
     cs.lineSequence().filterNot { it.trimStart().startsWith("///") }.joinToString("\n")
@@ -373,6 +440,9 @@ class Tier1WinRTPositionMatrixTest {
         fun trim(source: MediaSource, start: Int = 0, end: Int = 10): MediaSource = source
         fun swap(a: MediaSource?, b: MediaSource): MediaSource? = a
         fun pair(look: (MediaSource, MediaSource) -> Unit) {}
+        fun mixed(look: (String, MediaSource, Int) -> Unit) {}
+        fun produce(make: () -> MediaSource): Boolean = true
+        fun claimed(nugetClaimed: (MediaSource) -> Unit) {}
         fun maybe(make: () -> MediaSource?): Boolean = true
         fun attempt(): Result<MediaSource?> = Result.success(null)
         var onCut: ((MediaSource) -> Unit)? = null

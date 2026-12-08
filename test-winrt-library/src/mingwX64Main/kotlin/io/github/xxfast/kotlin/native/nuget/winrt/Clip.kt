@@ -63,6 +63,41 @@ class Clip(val source: MediaSource) {
     look(source)
   }
 
+  /** Two runtime-class payloads: C# adopts both, in order. */
+  fun inspectPair(look: (MediaSource, MediaSource) -> Unit) {
+    look(source, source)
+  }
+
+  /**
+   * Ownership on a callback's throw path (ADR-245 decision 4): C# re-runs [Ticket]'s `init` as it
+   * reads the first payload, and the box office closes first, so that read throws before the
+   * runtime class and the title are read. The thunk still frees both, and the throw reaches C#.
+   */
+  fun inspectWithClosedTicket(look: (Ticket, MediaSource, String) -> Unit) {
+    val ticket = Ticket("oreo")
+    BoxOffice.open = false
+    try {
+      look(ticket, source, title)
+    } finally {
+      BoxOffice.open = true
+    }
+  }
+
+  private var kept: ((MediaSource) -> Unit)? = null
+
+  /** Keeps a per-call lambda past its call, which C# unregisters as soon as this returns. */
+  fun keep(look: (MediaSource) -> Unit) {
+    kept = look
+  }
+
+  /**
+   * Invokes the lambda [keep] stored after C# let it go: the thunk's key lookup misses, so it drops the
+   * call and releases the reference Kotlin handed over for [source] (ADR-161 part C).
+   */
+  fun lookAgain() {
+    kept?.invoke(source)
+  }
+
   /** A lambda result: C# returns a source, and Kotlin answers whether it is its own. */
   fun fetch(make: () -> MediaSource): Boolean = make() === source
 
