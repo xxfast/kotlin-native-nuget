@@ -46,9 +46,6 @@ internal data class InteropRegion(
 ) {
   val allKeys: List<String> get() = keys + children.flatMap { it.allKeys }
   val allOwns: List<String> get() = owns + children.flatMap { it.allOwns }
-
-  /** The last marker line this region spans, its fallback's close when it has one. */
-  val last: MarkerLine get() = fallback?.close ?: close
 }
 
 internal class InteropMarkers(val regions: List<InteropRegion>, val lines: List<MarkerLine>)
