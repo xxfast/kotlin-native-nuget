@@ -7631,6 +7631,90 @@ public class LiveHandleTests
         }, iterations: 100);
     }
 
+    // ADR-245 slice 2: a bound C# interface at a property and a nullable result, on the GCHandle
+    // wire. As row 6k says, this harness counts Kotlin `StableRef`s only, so a C# object's leaked
+    // GCHandle is invisible here; `CollectabilityTests` proves those go. What these rows see is the
+    // Kotlin half: the wrapper Kotlin keeps over a received GCHandle, and the ctx StableRef behind
+    // each bridge minted for Billy, the Kotlin-implemented goat. One row per route.
+
+    // `val` getter, Kotlin-implemented: each read hands out Billy's bridge (minted, or reused while
+    // the last one lives); the settle collects the bridge and releases its ctx. Net zero.
+    [Fact]
+    public void BoundInterfaceValGetter_KotlinImplemented_ReturnsToBaseline()
+    {
+        using var barn = new TestLibrary.Menagerie.Barn();
+        AssertNoLeak(() =>
+        {
+            Assert.Equal("Billy the barn goat", barn.Greeter.Describe());
+        });
+    }
+
+    // `var` setter then getter: a C# goat in (Kotlin wraps the GCHandle; the next set drops the
+    // wrapper) and out (a duplicated GCHandle C# frees); then Billy's bridge in, resolved back to
+    // Billy by the token probe, which frees the transfer GCHandle. Net zero.
+    [Fact]
+    public void BoundInterfaceVarProperty_SetThenGet_ReturnsToBaseline()
+    {
+        using var barn = new TestLibrary.Menagerie.Barn();
+        AssertNoLeak(() =>
+        {
+            var nibbles = new LeakGoat();
+            barn.Tenant = nibbles;
+            Assert.Same(nibbles, barn.Tenant);
+            barn.Tenant = barn.Greeter;
+            Assert.True(barn.TenantIsGreeter());
+        });
+    }
+
+    // Nullable result: null both ways (no handle at all), then present both ways, through the
+    // nullable property and the nullable method return. Net zero.
+    [Fact]
+    public void BoundInterfaceNullableResult_NullAndPresent_ReturnsToBaseline()
+    {
+        using var barn = new TestLibrary.Menagerie.Barn();
+        AssertNoLeak(() =>
+        {
+            barn.Stray = null;
+            Assert.Null(barn.Stray);
+            Assert.Null(barn.StrayOrNone());
+            var nibbles = new LeakGoat();
+            barn.Stray = nibbles;
+            Assert.Same(nibbles, barn.Stray);
+            Assert.Same(nibbles, barn.StrayOrNone());
+            barn.Stray = null;
+        });
+    }
+
+    // Object owner: Kotlin-implemented `val`, nullable `var` set and cleared. The object itself is
+    // not a handle. Net zero.
+    [Fact]
+    public void BoundInterfaceObjectProperty_ReturnsToBaseline()
+    {
+        AssertNoLeak(() =>
+        {
+            Assert.Equal("Billy the barn goat", TestLibrary.Menagerie.Henhouse.Keeper.Describe());
+            var nibbles = new LeakGoat();
+            TestLibrary.Menagerie.Henhouse.Lodger = nibbles;
+            Assert.Same(nibbles, TestLibrary.Menagerie.Henhouse.Lodger);
+            TestLibrary.Menagerie.Henhouse.Lodger = null;
+        });
+    }
+
+    // Top-level owner: a C# goat set over Billy, read back, then Billy put back through his own
+    // bridge. Net zero.
+    [Fact]
+    public void BoundInterfaceTopLevelProperty_ReturnsToBaseline()
+    {
+        AssertNoLeak(() =>
+        {
+            IFeedable billy = TestLibrary.Menagerie.Pasture.Grazer;
+            var nibbles = new LeakGoat();
+            TestLibrary.Menagerie.Pasture.Grazer = nibbles;
+            Assert.Same(nibbles, TestLibrary.Menagerie.Pasture.Grazer);
+            TestLibrary.Menagerie.Pasture.Grazer = billy;
+        });
+    }
+
     // ADR-239: a `Throwable` as a `suspend` lambda result (a managed-exception text box Kotlin
     // releases), a nullable plain payload (its envelope, which `BuildException` disposes) and a
     // returned `suspend` lambda's result (the envelope over the generated export, the Kotlin handle

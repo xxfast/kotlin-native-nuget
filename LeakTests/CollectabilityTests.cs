@@ -2170,6 +2170,130 @@ public class CollectabilityTests
             "the delegate passed to Pen.AddKeeper stayed reachable after its subscription was disposed");
     }
 
+    // ADR-245 slice 2: a C# goat handed to Kotlin through a property setter is held by a GCHandle,
+    // which `NugetMarshal.LiveHandles` cannot see (ADR-120 counts StableRefs). So the proof is the
+    // goat itself: once Kotlin drops it (the barn disposed, the nullable slots cleared, the
+    // top-level slot given Billy back) and both collectors run, it must be gone. Every getter read
+    // in between duplicates a GCHandle that C# must free too, so each goat is read back as well.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<WeakReference> SetGoatsThroughEveryPropertyAndDrop(int count)
+    {
+        var goats = new List<WeakReference>();
+        Test.Menagerie.IFeedable billy = TestLibrary.Menagerie.Pasture.Grazer;
+        using (var barn = new TestLibrary.Menagerie.Barn())
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var goat = new MarkedGoat();
+                goats.Add(new WeakReference(goat));
+                barn.Tenant = goat;
+                Assert.Same(goat, barn.Tenant);
+                barn.Stray = goat;
+                Assert.Same(goat, barn.Stray);
+                Assert.Same(goat, barn.StrayOrNone());
+                TestLibrary.Menagerie.Henhouse.Lodger = goat;
+                Assert.Same(goat, TestLibrary.Menagerie.Henhouse.Lodger);
+                TestLibrary.Menagerie.Pasture.Grazer = goat;
+                Assert.Same(goat, TestLibrary.Menagerie.Pasture.Grazer);
+            }
+            barn.Stray = null;
+        }
+        TestLibrary.Menagerie.Henhouse.Lodger = null;
+        TestLibrary.Menagerie.Pasture.Grazer = billy;
+        return goats;
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void BoundInterfacePropertySetter_CSharpGoats_AreCollectedOnceKotlinDropsThem()
+    {
+        List<WeakReference> goats = SetGoatsThroughEveryPropertyAndDrop(10);
+
+        for (int i = 0; i < goats.Count; i++)
+        {
+            Assert.True(
+                MarkerCollectedWithin(goats[i], TimeSpan.FromSeconds(5)),
+                $"C# goat {i} of {goats.Count} stayed reachable after Kotlin dropped it: a GCHandle minted by a bound-interface property setter or getter was never freed");
+        }
+    }
+
+    // ADR-245 decision 4, the throwing sibling on the GCHandle wire: `Barn.Lodge(feedable, name)`
+    // turns the goat into a GCHandle, then `name`'s null guard throws before the native call. The
+    // generated call must free that GCHandle and let the original exception through.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LodgeWithANullName()
+    {
+        var goat = new MarkedGoat();
+        using var barn = new TestLibrary.Menagerie.Barn();
+
+        ArgumentNullException refused =
+            Assert.Throws<ArgumentNullException>(() => barn.Lodge(goat, null!));
+
+        Assert.Equal("name", refused.ParamName);
+        return new WeakReference(goat);
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void BoundInterfaceArgument_LaterArgumentFailsItsNullGuard_IsCollected()
+    {
+        WeakReference goat = LodgeWithANullName();
+
+        Assert.True(
+            MarkerCollectedWithin(goat, TimeSpan.FromSeconds(5)),
+            "the C# goat passed to Barn.Lodge stayed reachable after a later argument threw ArgumentNullException: its transfer GCHandle was allocated before the throw and never freed");
+    }
+
+    // The `suspend` twin, on the legacy `suspend` parameter route (ADR-245 decision 4 names it):
+    // the goat's GCHandle is allocated as the call's argument, then `name` is refused.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LodgeLaterWithANullName()
+    {
+        var goat = new MarkedGoat();
+        using var barn = new TestLibrary.Menagerie.Barn();
+
+        ArgumentNullException refused = Assert.Throws<ArgumentNullException>(() =>
+        {
+            _ = barn.LodgeLaterAsync(goat, null!);
+        });
+
+        Assert.Equal("name", refused.ParamName);
+        return new WeakReference(goat);
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void SuspendBoundInterfaceArgument_LaterArgumentFailsItsNullGuard_IsCollected()
+    {
+        WeakReference goat = LodgeLaterWithANullName();
+
+        Assert.True(
+            MarkerCollectedWithin(goat, TimeSpan.FromSeconds(5)),
+            "the C# goat passed to Barn.LodgeLaterAsync stayed reachable after a later argument threw ArgumentNullException: its transfer GCHandle was allocated before the throw and never freed");
+    }
+
+    // The control: the same call with a real name crosses, and Kotlin's wrapper frees the GCHandle.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LodgeWithAName()
+    {
+        var goat = new MarkedGoat();
+        using var barn = new TestLibrary.Menagerie.Barn();
+
+        Assert.Equal("Oreo lodges with a marked goat", barn.Lodge(goat, "Oreo"));
+        return new WeakReference(goat);
+    }
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void BoundInterfaceArgument_CallCompletes_IsCollected()
+    {
+        WeakReference goat = LodgeWithAName();
+
+        Assert.True(
+            MarkerCollectedWithin(goat, TimeSpan.FromSeconds(5)),
+            "the C# goat passed to Barn.Lodge stayed reachable after the call returned");
+    }
+
     // ADR-224: the output side of the same release. Kotlin STORES the Diary (`Trove.kept`), C#
     // reads it back as itself, then overwrites the slot with a Kotlin `Locket`. The read-back's
     // transfer handle is disposed by `TryResolveCSharp`, so once Kotlin collects the overwritten

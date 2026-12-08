@@ -1250,8 +1250,20 @@ private fun addNullableResult(
       )
     }
 
+    // ADR-245 slice 2: the non-null GCHandle result behind `?.let`, so a null ships the null
+    // pointer and mints nothing.
+    is BridgeType.BoundInterface -> {
+      require(call.result == ForwardAbiWireType.POINTER) {
+        "Forward Kotlin nullable bound-interface result must use POINTER"
+      }
+      builder.returns(cOpaquePointer.copy(nullable = true))
+      builder.addCode(
+        errorHandlingValueBody(type.nullableHandleOutExpression(invocation), errorName, "null"),
+        *errorTypes(errorName),
+      )
+    }
+
     BridgeType.Unit,
-    is BridgeType.BoundInterface,
     is BridgeType.Nullable,
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,

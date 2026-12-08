@@ -516,13 +516,17 @@ internal object ForwardCirPropertyProjection {
               "${valueClassGetterReconstruction(inner)};",
         )
 
+        // ADR-245 slice 2: a null pointer is the null; anything else is the transfer GCHandle.
+        is BridgeType.BoundInterface -> append(
+          "            return ${inner.wire.csharpTakeNullable(inner.csharpType, "nativeResult")};",
+        )
+
         BridgeType.Unit,
         is BridgeType.Primitive,
         BridgeType.Char,
         BridgeType.Instant,
         BridgeType.Duration,
         is BridgeType.Enum,
-        is BridgeType.BoundInterface,
         is BridgeType.Nullable,
         is BridgeType.Callback,
         is BridgeType.AsyncCallback,
@@ -566,10 +570,12 @@ internal object ForwardCirPropertyProjection {
       is BridgeType.Collection -> append(collectionMaterialize(value))
       // ADR-151: materialize and dispose the handle the getter minted.
       BridgeType.ByteArray -> append("            return NugetMarshal.ReadBytes(nativeResult);")
+      // ADR-245 slice 2: the callable route's bound return, read and freed.
+      is BridgeType.BoundInterface ->
+        append("            " + value.wire.csharpTakeReturn(value.csharpType, CirBodyExit.THROWING))
       BridgeType.Unit,
       is BridgeType.Primitive,
       BridgeType.Char,
-      is BridgeType.BoundInterface,
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
       is BridgeType.FlowSource,
@@ -851,12 +857,15 @@ internal object ForwardCirPropertyProjection {
         )
       }
 
-      // ADR-088 / ADR-132 (2026-09-20): a bound C# interface receiver crosses as a FRESH transfer
-      // GCHandle, byte for byte the callable route's `boundInterfacePrelude`. Deliberately no
-      // cleanup below: the receiving side owns it (Kotlin's `nuget{Iface}Value` either frees it on
-      // a token-probe hit or hands it to the ADR-070 wrapper's cleaner), so freeing it here too
-      // would double-free, and not allocating a fresh one would let Kotlin store a handle C# then
-      // released. Nothing to hoist either, so the flat spelling is the only one.
+      // ADR-088 / ADR-132 (2026-09-20): a bound C# interface receiver (and, ADR-245 slice 2, a
+      // setter value) crosses as a FRESH transfer GCHandle. Deliberately no cleanup below: the
+      // receiving side owns it (Kotlin's `nuget{Iface}Value` either frees it on a token-probe hit
+      // or hands it to the ADR-070 wrapper's cleaner), so freeing it here too would double-free,
+      // and not allocating a fresh one would let Kotlin store a handle C# then released.
+      // Unlike the callable route's `boundInterfacePrelude`, not hoisted for ADR-245 decision 4:
+      // a setter value is the last argument, so nothing after it can throw; the one sibling left
+      // is a receiver before a throwing value, and the two-call shapes (`NullableDispatch`,
+      // `LegacyTwoCall`) have no single call to hand over after.
       // ADR-238: a null `IFeedable?` receiver ships the null pointer and allocates nothing.
       is BridgeType.BoundInterface -> {
         val alloc: String = value.wire.csharpGive(name)

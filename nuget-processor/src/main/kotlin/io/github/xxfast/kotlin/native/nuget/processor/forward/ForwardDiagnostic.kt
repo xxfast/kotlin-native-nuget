@@ -246,10 +246,10 @@ internal enum class ForwardDiagnosticKind(
    *  a platform library can never be brought into scope. */
   SKIPPED_ACTUAL_TYPEALIAS_TARGET(ForwardDiagnosticSeverity.WARNING),
 
-  /** ADR-088: a bound C# interface (an ADR-070 stub) at a position v1 does not marshal — nullable,
-   *  property, collection component, receiver. Explicitly NOT `SKIPPED_UNSUPPORTED_TYPE`: the type
-   *  is fully bridgeable at ordinary parameter/return positions, so the message names the position
-   *  and the original C# type rather than blaming the type. */
+  /** ADR-088: a bound C# interface (an ADR-070 stub) at a position not yet marshalled: since
+   *  ADR-245 slice 2 that is a collection component. Explicitly NOT `SKIPPED_UNSUPPORTED_TYPE`:
+   *  the type is fully bridgeable at parameter, return and property positions, so the message
+   *  names the position and the original C# type rather than blaming the type. */
   SKIPPED_BOUND_TYPE_POSITION(ForwardDiagnosticSeverity.WARNING),
 
   /** ROADMAP Phase 3 (issue #54): a sealed base at an INPUT position (a bare parameter, a nullable
@@ -1044,7 +1044,7 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
       }
 
     // ADR-088: both are about the position, not the type. A bound C# interface is bridgeable,
-    // just not here (nullable, property, collection component, receiver), and an
+    // just not here (a collection component, since ADR-245 slice 2), and an
     // unimplementable one has no mint bridge to return through.
     ForwardPlanSkipReason.BOUND_INTERFACE_POSITION ->
       "a bound C# interface is not marshalled at this position"
@@ -1477,9 +1477,9 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "no supertype declares"
 
   ForwardPlanSkipReason.BOUND_INTERFACE_POSITION ->
-    "ADR-088 v1 marshals a bound C# interface at ordinary, non-nullable function/method/" +
-        "constructor parameters and method/function returns only; expose one of those instead of " +
-        "a nullable, property or collection-component position"
+    "a bound C# interface is marshalled at parameter, return and property positions, nullable " +
+        "ones included, but not yet as a collection element; expose the value at one of those " +
+        "positions instead"
 
   // Names the sealed type, because the reason line cannot. ADR-105 scope (d) closed the position
   // half of this reason and ADR-112 narrowed it again: what is left is a sealed type with no

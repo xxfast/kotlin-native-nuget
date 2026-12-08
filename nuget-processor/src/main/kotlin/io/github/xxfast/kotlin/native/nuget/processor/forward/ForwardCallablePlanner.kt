@@ -288,8 +288,8 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  message has to blame the position. */
   SEALED_POSITION(droppedFromCSharp = true),
 
-  /** ADR-088: a bound C# interface at a position v1 does not marshal (nullable, property,
-   *  collection component, receiver). Named rather than folded into the generic UNSUPPORTED
+  /** ADR-088: a bound C# interface at a position not yet marshalled (a collection component,
+   *  since ADR-245 slice 2). Named rather than folded into the generic UNSUPPORTED
    *  bucket: the type IS bridgeable, just not here, and the hint differs accordingly. */
   BOUND_INTERFACE_POSITION(droppedFromCSharp = true),
 
@@ -5146,8 +5146,12 @@ internal class ForwardCallablePlanner(
       ),
     )
 
+    // ADR-245 slice 2: `IFeedable?` out is the null pointer, then the transfer GCHandle, under
+    // the non-null return's own `mint{Iface}Bridge` gate.
+    is BridgeType.BoundInterface ->
+      if (type.implementable) boundInterfaceResultShape(BridgeType.Nullable(type)) else null
+
     BridgeType.Unit,
-    is BridgeType.BoundInterface,
     is BridgeType.Nullable,
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
@@ -5166,7 +5170,7 @@ internal class ForwardCallablePlanner(
    * the moment it resolves `.Target`, which is why this is MATERIALIZED with no Kotlin-side
    * cleanup rather than OWNED_HANDLE + DISPOSE_STABLE_REF.
    */
-  private fun boundInterfaceResultShape(type: BridgeType.BoundInterface): ForwardResultShape =
+  private fun boundInterfaceResultShape(type: BridgeType): ForwardResultShape =
     ForwardResultShape(
       wireType = ForwardAbiWireType.POINTER,
       transfer = ForwardTransfer(
@@ -6655,10 +6659,11 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
   // ADR-151: reached for real from the deferred nesting case (`List<ByteArray>`); defensive at
   // every top-level position, where a ByteArray always has a shape.
   BridgeType.ByteArray -> ForwardPlanSkipReason.BYTE_ARRAY
-  // ADR-088: same deferred nullable position as the input side, named the same way instead of
-  // reaching the generic NULLABLE bucket.
+  // ADR-088: a nullable bound interface skips for its non-null twin's reason (ADR-245 slice 2: the
+  // unimplementable return), or the position's (a collection component), never the generic
+  // NULLABLE bucket.
   is BridgeType.Nullable -> when {
-    type is BridgeType.BoundInterface -> ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
+    type is BridgeType.BoundInterface -> requireNotNull(type.skipReason())
     // Issue #54: `Listener?` is not skipped *because* it is nullable -- a non-nullable
     // `Listener` is just as undeclarable -- so the NULLABLE bucket's "expose a non-nullable
     // wrapper" hint would send the author after a fix that cannot work. An undeclared inner
