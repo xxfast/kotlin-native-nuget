@@ -121,6 +121,14 @@ internal object Tier1CinteropStub {
     @Suppress("UNCHECKED_CAST")
     fun <T : COpaquePointer> COpaquePointer.reinterpret(): T = this as T
 
+    // ADR-245: a COM pointer crosses as its address. Real Kotlin/Native spells these over
+    // `CPointer<T : CPointed>`; the stand-in only satisfies the emitted call shapes.
+    open class CPointed
+
+    fun COpaquePointer?.toLong(): Long = 0L
+
+    fun <T : CPointed> Long.toCPointer(): COpaquePointer? = null
+
     // Generic (mirroring real Kotlin/Native's `val <T : CVariable> CPointer<T>.pointed: T`) so
     // `.pointed` preserves the reinterpreted `*Var` type instead of widening it back to
     // `COpaquePointerVar` — needed for `IntVar.value` (below) to resolve on the result.

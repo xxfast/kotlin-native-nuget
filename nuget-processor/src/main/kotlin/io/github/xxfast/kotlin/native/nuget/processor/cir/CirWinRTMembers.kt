@@ -1,0 +1,445 @@
+package io.github.xxfast.kotlin.native.nuget.processor.cir
+
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTHelper
+
+/**
+ * ADR-245 decisions 4 and 12, ADR-246 rule (a): the WinRT half of a marked `Interop.cs`, as one
+ * post-pass over the rendered text. Every generated member that names a WinRT type in its
+ * signature carries `[Experimental("KNNUGETWINRT001")]`; every member that names one anywhere, or
+ * calls one that does, and every `[DllImport]` only such members call, sits in its own
+ * `#region knnuget winrt` region, so a consumer without the Windows projection compiles none of
+ * it (the single-producer case, where rule (b) has no other producer to compare against). The file
+ * disables the diagnostic for itself, and the root namespace gains the `NugetWinRT` helper once
+ * anything calls it.
+ *
+ * A post-pass rather than one more parameter on every member renderer: a member is a run of lines
+ * at its type body's indentation, closed by a `}` or `;` at that indentation, which the renderers
+ * share by construction. With no [spellings] mentioned the text is returned unchanged, so a module
+ * without `kotlin-winrt` (or whose WinRT members all skipped) renders exactly as before.
+ *
+ * @param spellings the C# spelling of every WinRT type the classifier put on the COM wire.
+ */
+internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: String): String {
+  val patterns: List<Regex> = spellings.map { spelling -> Regex(Regex.escape(spelling) + "(?!\\w)") }
+  val lines: List<String> = split('\n')
+  val mentioned: Boolean = lines.any { line -> patterns.any { it.containsMatchIn(line) } }
+  if (!mentioned) return this
+  return WinRTMemberPass(lines, patterns, rootNamespace).run()
+}
+
+private const val INDENT_STEP: Int = 4
+
+/** An interface bridge's own regions (`helper:bridge.<interface>`). */
+private const val BRIDGE_KEY: String = "helper:bridge."
+
+/** The region holding the machinery every interface bridge shares. */
+private const val BRIDGE_HELPER_KEY: String = "CirBridgeHelper"
+
+/** A statement-level arm that reaches the bridge machinery, with an `else` arm beside it. */
+private const val BRIDGE_ARM_SUFFIX: String = ".bridge"
+
+private val TYPE_KEYWORDS: Regex = Regex("""\b(class|struct|interface|enum|record)\b""")
+
+private val IDENTIFIER: Regex = Regex("""@?[A-Za-z_]\w*""")
+
+private class WinRTMemberPass(
+  private val lines: List<String>,
+  private val patterns: List<Regex>,
+  private val rootNamespace: String,
+) {
+  /** Lines already inside a `winrt` region (`ComUnboxers`, a COM box): never wrapped again. */
+  private val covered: BooleanArray = coveredLines()
+
+  /** Lines to insert before a line index, in order. */
+  private val before: MutableMap<Int, MutableList<String>> = sortedMapOf()
+
+  /** Lines to insert after a line index, in order. */
+  private val after: MutableMap<Int, MutableList<String>> = sortedMapOf()
+
+  /** Lines whose text is replaced (a keyed region's open line gaining the `winrt` tag). */
+  private val replaced: MutableMap<Int, String> = mutableMapOf()
+
+  /** Every member body, with its type body's indent and owner, gathered before any is wrapped. */
+  private val bodies: MutableList<Body> = mutableListOf()
+
+  /** Every keyed region of the input, `else` arms left out. */
+  private val regions: List<KeyedRegion> = keyedRegions()
+
+  fun run(): String {
+    namespaceBodies().forEach { (start, end) -> body(start, end, INDENT_STEP, owner = null) }
+    gateAcrossTypes()
+    bodies.forEach { body ->
+      body.members.filter { it.gated }.forEach { chunk -> wrap(chunk, body.indent, body.owner) }
+    }
+    tagDependentRegions()
+    pragma()
+    val text: String = render()
+    return if ("NugetWinRT." in text) text.withHelper() else text
+  }
+
+  private class Chunk(val start: Int, val end: Int, val head: Int, val name: String) {
+    var gated: Boolean = false
+  }
+
+  private class Body(val members: List<Chunk>, val indent: Int, val owner: String?) {
+    val type: String? = owner?.substringAfterLast('.')
+  }
+
+  /**
+   * A member of one type calling a gated member of another (`Owner.Member(`) cannot compile
+   * without it either: gates those too, then each type's own dependents again, to a fixpoint.
+   */
+  private fun gateAcrossTypes() {
+    var changed = true
+    while (changed) {
+      changed = false
+      val gated: List<Regex> = gatedReferences()
+      bodies.forEach { body ->
+        body.members.filterNot { it.gated }.forEach { chunk ->
+          if (gated.any { pattern -> references(chunk, pattern) }) {
+            chunk.gated = true
+            changed = true
+          }
+        }
+        if (changed) gateDependents(body.members, body.type)
+      }
+    }
+  }
+
+  /** `Owner.Member` for every gated member, as a reference pattern. */
+  private fun gatedReferences(): List<Regex> = bodies.flatMap { body ->
+    val type: String = body.type ?: return@flatMap emptyList()
+    body.members.filter { it.gated && it.name != type && !it.name.startsWith("extension(") }
+      .map { chunk -> Regex("(?<!\\w)" + Regex.escape("$type.${chunk.name}") + "(?!\\w)") }
+  }
+
+  /**
+   * ADR-246 rule (a) beyond members: a keyed region (a statement-level helper entry such as an
+   * interface's `NugetBridge.HandleFor` arm) that calls a gated member gains the `winrt` tag, and
+   * so does every other region under the same key, which names the same generated thing. When
+   * that leaves no interface bridge ungated, the bridge machinery they all share (the
+   * `helper:...CirBridgeHelper` region and the `.bridge` arms whose `else` arms take over) is
+   * tagged too, as a second producer without any bridge would gate it under rule (b).
+   */
+  private fun tagDependentRegions() {
+    val qualified: List<Regex> = gatedReferences()
+    // Each call from inside an ungated member's statement-level region tags that region.
+    val keys: MutableSet<String> = bodies.flatMap { body ->
+      val siblings: List<Regex> = body.members
+        .filter { it.gated && it.name != body.type }
+        .map { chunk -> siblingReference(chunk.name) }
+      body.members.filterNot { it.gated }.flatMap { chunk ->
+        (chunk.start until chunk.end).mapNotNull { index ->
+          val region: KeyedRegion = statementRegion(chunk, index) ?: return@mapNotNull null
+          val line: String = lines[index]
+          val calls: Boolean = (qualified + siblings).any { it.containsMatchIn(line) }
+          region.key.takeIf { calls && !covered[index] && !isDoc(line) }
+        }
+      }
+    }.toMutableSet()
+    val bridges: List<KeyedRegion> = regions.filter { it.key.startsWith(BRIDGE_KEY) }
+    if (bridges.isNotEmpty() && bridges.all { it.key in keys || it.winrt }) {
+      keys += regions.map { it.key }
+        .filter { key -> key.endsWith(BRIDGE_HELPER_KEY) || key.endsWith(BRIDGE_ARM_SUFFIX) }
+    }
+    regions.filter { region -> !region.winrt && region.key in keys }.forEach { region ->
+      replaced[region.open] = lines[region.open].replaceFirst(
+        "$REGION_OPEN ",
+        "$REGION_OPEN $REGION_WINRT_TAG ",
+      )
+    }
+  }
+
+  private class KeyedRegion(val open: Int, val close: Int, val key: String, val winrt: Boolean)
+
+  /** Every `#region knnuget [winrt] <key>` with its close, `else` arms left out. */
+  private fun keyedRegions(): List<KeyedRegion> {
+    val result = mutableListOf<KeyedRegion>()
+    val stack = ArrayDeque<Pair<Int, List<String>>>()
+    lines.forEachIndexed { index, line ->
+      val text: String = line.trim()
+      when {
+        text.startsWith("$REGION_OPEN ") || text == REGION_ELSE ->
+          stack.addLast(index to text.removePrefix(REGION_OPEN).trim().split(Regex("\\s+")))
+
+        text == REGION_CLOSE -> {
+          val (open: Int, words: List<String>) = stack.removeLastOrNull() ?: return@forEachIndexed
+          val winrt: Boolean = words.firstOrNull() == REGION_WINRT_TAG
+          val key: String? = words.drop(if (winrt) 1 else 0).firstOrNull { !it.startsWith("abi:") }
+          if (key != null && key != "else") result += KeyedRegion(open, index, key, winrt)
+        }
+      }
+    }
+    return result
+  }
+
+  private fun body(start: Int, end: Int, indent: Int, owner: String?) {
+    // A chunk already inside a `winrt` region is gated as it stands.
+    val chunks: List<Chunk> = chunks(start, end, indent).filterNot { chunk -> covered[chunk.head] }
+    val members: List<Chunk> = chunks.filter { chunk ->
+      val open: Int? = (chunk.head until chunk.end)
+        .firstOrNull { index -> indentOf(lines[index]) == indent && lines[index].trim() == "{" }
+      // An extension block over a non-WinRT receiver is a body of its own: its members gate one
+      // by one. Over a WinRT receiver it gates whole (see [wrap]).
+      val head: String = lines[chunk.head]
+      val type: Boolean = (isTypeHead(head) || isExtensionHead(head)) && open != null &&
+        !mentions(chunk.head, chunk.head + 1)
+      if (type) {
+        val name: String = if (isExtensionHead(head)) chunk.name else typeName(head)
+        val nested: String = owner?.let { "$it.$name" } ?: name
+        body(requireNotNull(open) + 1, chunk.end - 1, indent + INDENT_STEP, nested)
+      }
+      !type
+    }
+    members.forEach { chunk -> chunk.gated = mentions(chunk.start, chunk.end) }
+    gateDependents(members, owner?.substringAfterLast('.'))
+    bodies += Body(members, indent, owner)
+  }
+
+  /**
+   * Gates, to a fixpoint, every sibling that calls a gated member (it would not compile without
+   * it) and every `[DllImport]` that only gated members call (it is Windows-only ABI). A
+   * constructor's name is its type's, which every `nameof(Type)` names, so it never propagates.
+   */
+  private fun gateDependents(members: List<Chunk>, type: String?) {
+    var changed = true
+    while (changed) {
+      changed = false
+      members.filterNot { it.gated }.forEach { chunk ->
+        val calls: Boolean = members.any { other ->
+          other.gated && other !== chunk && other.name != type && references(chunk, other.name)
+        }
+        val callers: List<Chunk> =
+          members.filter { other -> other !== chunk && references(other, chunk.name) }
+        val externOnlyForGated: Boolean = isExtern(chunk) && callers.isNotEmpty() &&
+          callers.all { it.gated }
+        if (calls || externOnlyForGated) {
+          chunk.gated = true
+          changed = true
+        }
+      }
+    }
+  }
+
+  private fun references(chunk: Chunk, name: String): Boolean =
+    name.isNotEmpty() && references(chunk, siblingReference(name))
+
+  private fun siblingReference(name: String): Regex =
+    Regex("(?<![\\w.])" + Regex.escape(name) + "(?!\\w)")
+
+  /**
+   * Whether [chunk] calls [pattern] outside its statement-level regions. A call inside one (an
+   * interface's `HandleFor` arm) gates that region, not the member ([tagDependentRegions]).
+   */
+  private fun references(chunk: Chunk, pattern: Regex): Boolean =
+    (chunk.start until chunk.end).any { index ->
+      val line: String = lines[index]
+      // The head declares the chunk's own name; only what follows it (parameters) can call.
+      val read: String = if (index == chunk.head) line.substringAfter(chunk.name, "") else line
+      !covered[index] && !isDoc(line) && statementRegion(chunk, index) == null &&
+        pattern.containsMatchIn(read)
+    }
+
+  /** The innermost keyed region inside [chunk] that holds line [index], if any. */
+  private fun statementRegion(chunk: Chunk, index: Int): KeyedRegion? = containing[index]
+    .firstOrNull { region -> region.open > chunk.start && region.close < chunk.end }
+
+  /** For each line, the keyed regions strictly around it, innermost first. */
+  private val containing: Array<List<KeyedRegion>> by lazy {
+    val result: Array<MutableList<KeyedRegion>> = Array(lines.size) { mutableListOf() }
+    regions.forEach { region ->
+      (region.open + 1 until region.close).forEach { index -> result[index] += region }
+    }
+    Array(lines.size) { index -> result[index].sortedBy { region -> region.close - region.open } }
+  }
+
+  private fun wrap(chunk: Chunk, indent: Int, owner: String?) {
+    val pad: String = " ".repeat(indent)
+    val key = "member:${owner ?: rootNamespace}.${chunk.name}"
+    before.getOrPut(chunk.start) { mutableListOf() }.add(0, regionOpen(pad, key, winrt = true))
+    val head: String = lines[chunk.head]
+    // An `extension(...)` block takes no attribute (CS7014): each member inside it does.
+    val experimental: List<Pair<Int, Int>> = when {
+      isExtern(chunk) || patterns.none { it.containsMatchIn(head) } -> emptyList()
+      !isExtensionHead(head) -> listOf(chunk.head to indent)
+      else -> {
+        val open: Int = (chunk.head until chunk.end)
+          .first { index -> indentOf(lines[index]) == indent && lines[index].trim() == "{" }
+        chunks(open + 1, chunk.end - 1, indent + INDENT_STEP)
+          .filterNot { inner -> isExtern(inner) }
+          .map { inner -> inner.head to indent + INDENT_STEP }
+      }
+    }
+    experimental.forEach { (line, at) ->
+      before.getOrPut(line) { mutableListOf() } +=
+        "${" ".repeat(at)}${KotlinWinRTContract.EXPERIMENTAL_ATTRIBUTE}"
+    }
+    after.getOrPut(chunk.end - 1) { mutableListOf() } += "$pad$REGION_CLOSE"
+  }
+
+  private fun isExtensionHead(line: String): Boolean = line.trimStart().startsWith("extension(")
+
+  /**
+   * The members of a type body at [indent]: each a run of lines starting at that indentation,
+   * ending after a `}` that closes a `{` it opened at that indentation, after a `;` (or a one-line
+   * `{ get; }` body) at that indentation, or before a blank line or a marker line at or outside it.
+   */
+  private fun chunks(start: Int, end: Int, indent: Int): List<Chunk> {
+    val chunks = mutableListOf<Chunk>()
+    var index: Int = start
+    while (index < end) {
+      val line: String = lines[index]
+      if (line.isBlank() || isMarker(line) || indentOf(line) != indent) {
+        index++
+        continue
+      }
+      val first: Int = index
+      var open = false
+      while (index < end) {
+        val text: String = lines[index].trim()
+        val level: Boolean = indentOf(lines[index]) == indent
+        val separator: Boolean =
+          text.isEmpty() || isMarker(lines[index]) && indentOf(lines[index]) <= indent
+        if (!open && index > first && separator) break
+        val attribute: Boolean = text.startsWith("[") || text.startsWith("///")
+        index++
+        if (level && text == "{") open = true
+        else if (level && open && text.startsWith("}")) break
+        else if (level && !open && !attribute && (text.endsWith(";") || oneLineBody(text))) break
+      }
+      val head: Int = (first until index).firstOrNull { line ->
+        val text: String = lines[line].trim()
+        !text.startsWith("[") && !text.startsWith("///")
+      } ?: first
+      chunks += Chunk(first, index, head, memberName(lines[head]))
+    }
+    return chunks
+  }
+
+  private fun oneLineBody(text: String): Boolean = text.endsWith("}") && "{" in text
+
+  private fun isExtern(chunk: Chunk): Boolean = " extern " in lines[chunk.head]
+
+  private fun mentions(start: Int, end: Int): Boolean = (start until end).any { index ->
+    val line: String = lines[index]
+    !covered[index] && !isDoc(line) &&
+      ("NugetWinRT." in line || patterns.any { it.containsMatchIn(line) })
+  }
+
+  private fun isDoc(line: String): Boolean = line.trimStart().startsWith("///")
+
+  private fun isMarker(line: String): Boolean {
+    val text: String = line.trim()
+    return text.startsWith("$REGION_OPEN ") || text == REGION_ELSE || text == REGION_CLOSE
+  }
+
+  private fun isTypeHead(line: String): Boolean =
+    TYPE_KEYWORDS.containsMatchIn(line.substringBefore('(').substringBefore(" where "))
+
+  private fun typeName(line: String): String {
+    val declared: String = line.substringBefore('(').substringBefore(':').trim()
+    return declared.substringAfter(TYPE_KEYWORDS.findAll(declared).last().value).trim()
+      .substringBefore('<').trim()
+  }
+
+  /** The identifier a member declares: before its parameter list, else its last word. */
+  private fun memberName(line: String): String {
+    // `extension(global::A.B receiver)` is named for its receiver type, one block per receiver.
+    if (isExtensionHead(line)) {
+      val receiver: String = line.substringAfter("extension(").substringBeforeLast(')')
+        .trim().substringBeforeLast(' ').removePrefix("global::").replace(" ", "")
+      return "extension($receiver)"
+    }
+    val signature: String = line.substringBefore('(').substringBefore("=>")
+      .substringBefore(" = ").substringBefore('{').substringBefore(';').trim()
+    val withoutGenerics: String = signature.replace(Regex("<[^<>]*(<[^<>]*>[^<>]*)*>"), "")
+    return IDENTIFIER.findAll(withoutGenerics).lastOrNull()?.value?.removePrefix("@").orEmpty()
+  }
+
+  private fun indentOf(line: String): Int = line.length - line.trimStart(' ').length
+
+  private fun coveredLines(): BooleanArray {
+    val result = BooleanArray(lines.size)
+    val stack = ArrayDeque<Boolean>()
+    lines.forEachIndexed { index, line ->
+      val text: String = line.trim()
+      when {
+        text.startsWith("$REGION_OPEN ") || text == REGION_ELSE -> {
+          val winrt: Boolean = text.removePrefix(REGION_OPEN).trim()
+            .split(Regex("\\s+")).firstOrNull() == REGION_WINRT_TAG
+          stack.addLast(winrt || stack.lastOrNull() == true)
+          result[index] = stack.last()
+        }
+
+        text == REGION_CLOSE -> {
+          result[index] = stack.lastOrNull() == true
+          stack.removeLastOrNull()
+        }
+
+        else -> result[index] = stack.lastOrNull() == true
+      }
+    }
+    return result
+  }
+
+  /** Each `namespace X` block's body, as a half-open line range. */
+  private fun namespaceBodies(): List<Pair<Int, Int>> =
+    lines.indices.filter { index -> lines[index].startsWith("namespace ") }.mapNotNull { index ->
+      val open: Int = index + 1
+      if (lines.getOrNull(open) != "{") return@mapNotNull null
+      val close: Int = namespaceClose(lines, open) ?: return@mapNotNull null
+      open + 1 to close
+    }
+
+  /** `#pragma warning disable` for the file, in a `winrt` region right after the usings. */
+  private fun pragma() {
+    val usings: Int = lines.indexOfFirst { it.trim() == "$REGION_OPEN helper:usings" }
+    if (usings < 0) return
+    var depth = 0
+    val close: Int = (usings until lines.size).first { index ->
+      val text: String = lines[index].trim()
+      if (text.startsWith("$REGION_OPEN ")) depth++
+      if (text == REGION_CLOSE) depth--
+      depth == 0
+    }
+    after.getOrPut(close) { mutableListOf() } += listOf(
+      "",
+      regionOpen("", "helper:pragma.${KotlinWinRTContract.EXPERIMENTAL_ID}", winrt = true),
+      "#pragma warning disable ${KotlinWinRTContract.EXPERIMENTAL_ID}",
+      REGION_CLOSE,
+    )
+  }
+
+  private fun render(): String = buildList {
+    lines.forEachIndexed { index, line ->
+      before[index]?.let(::addAll)
+      add(replaced[index] ?: line)
+      after[index]?.let(::addAll)
+    }
+  }.joinToString("\n")
+
+  /** The `NugetWinRT` helper, in a `winrt` region at the end of the root namespace. */
+  private fun String.withHelper(): String {
+    val rendered: List<String> = split('\n')
+    val namespace: Int = rendered.indexOf("namespace $rootNamespace")
+    if (namespace < 0) return this
+    val close: Int = namespaceClose(rendered, namespace + 1) ?: return this
+    val helper: List<String> = listOf(
+      "",
+      regionOpen("    ", "helper:NugetWinRT", winrt = true),
+    ) + csharpWinRTHelper() + "    $REGION_CLOSE"
+    return (rendered.subList(0, close) + helper + rendered.subList(close, rendered.size))
+      .joinToString("\n")
+  }
+}
+
+/**
+ * The `}` that closes the namespace opened at [open]: the one right before its `namespace:`
+ * region's close. The root namespace's handle helpers render at column 0, so the first bare `}`
+ * is not it.
+ */
+private fun namespaceClose(lines: List<String>, open: Int): Int? =
+  (open + 1 until lines.size - 1).firstOrNull { index ->
+    lines[index] == "}" && lines[index + 1] == REGION_CLOSE
+  }

@@ -1,6 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.getAllPlainProperties
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinImports
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedExtensionReceiver
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.findActualType
@@ -35,6 +36,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.KOTLIN_EXCEPTION_TYPES
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionRow
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withMethodTypeParameterConstraints
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutRegionMarkers
+import io.github.xxfast.kotlin.native.nuget.processor.cir.withWinRTMembers
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
@@ -2428,6 +2430,7 @@ internal class NugetProcessor(
         refusedDependencyTypes = reachability.refused,
         exportMarkers = context.exportMarkers,
         symbols = context.symbols,
+        winrtNames = context.winrtNames,
       ),
     )
     // A value class whose underlying neither wire implements (`Char`, a plain interface,
@@ -3245,6 +3248,8 @@ internal class NugetProcessor(
       .replace(RENDERED_ENTRY_POINT) { match ->
         "EntryPoint = \"${match.groupValues[1].asCSymbol()}\""
       }
+      // ADR-245 decision 12 / ADR-246 rule (a): the identity for a module with no WinRT member.
+      .withWinRTMembers(forwardClassifier.winrtSpellings, context.rootNamespace)
     // ADR-246: the contracts below always read the unmarked text; only the written file carries
     // the markers, and only for a kotlin-winrt module.
     val csharp: String = marked.withoutRegionMarkers()
@@ -4116,6 +4121,20 @@ internal class NugetProcessor(
       },
       logger,
     )
+    // ADR-245: the `kotlinx.cinterop` members a COM wire's spellings call, once some type has one.
+    forwardClassifier.classifiedWires.kotlinImports()
+      .forEach { member -> builder.addImport("kotlinx.cinterop", member) }
+    // ADR-245 decision 1: a name table that disagrees with a type's own signature would spell a C#
+    // type that is not the object's. Failed here, once, naming both names.
+    forwardClassifier.winrtNameMismatches.forEach { (kotlin, names) ->
+      val (table: String, signed: String) = names
+      logger.error(
+        "[nuget] The kotlin-winrt name table names `$kotlin` `$table`, but its own " +
+          "@WindowsRuntimeType signature names it `$signed`: the table is stale or from another " +
+          "kotlin-winrt version. Re-run nugetExtractWinRTNames against the klibs this module " +
+          "compiles with.",
+      )
+    }
 
     importReferencedRootPackageTypes(builder, rootPackageTypes)
     return builder.build()

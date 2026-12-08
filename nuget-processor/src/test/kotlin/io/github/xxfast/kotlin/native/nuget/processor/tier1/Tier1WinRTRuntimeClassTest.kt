@@ -20,8 +20,8 @@ import kotlin.test.assertTrue
  * `ComObjectReference.getRefPointer(): RawComPtr`,
  * `acquireBorrowedInspectableReference(RawAddress)`,
  * `WinRTPlatformApi.releaseRaw(RawAddress)` and `<Type>.Metadata.wrap(IInspectableReference)`.
- * The generated Kotlin is not compiled for the positive cells (the Tier 1 cinterop stub has no
- * pointer-to-`Long` conversion); `scripts/verify-winrt.sh` compiles and runs it for real.
+ * The generated Kotlin compiles against these stubs and the generated C# against [CSWINRT_STUBS];
+ * `scripts/verify-winrt.sh` compiles and runs both for real.
  *
  * **The name table option, `nuget.winrtNames`** (ADR-245 decision 1). The Gradle plugin reads the
  * klib metadata of every `kotlin-winrt` projection on the `mingwX64` compile classpath and passes
@@ -320,7 +320,8 @@ class Tier1WinRTRuntimeClassTest {
         },
       "expected a ComUnboxers entry adopting MediaSource:\n$cs",
     )
-    val fromHandle: Int = cs.indexOf("internal static T FromHandle<T>(")
+    // `public` since ADR-239: the test was drafted against `internal`.
+    val fromHandle: Int = cs.indexOf("public static T FromHandle<T>(")
     assertTrue(fromHandle >= 0, "expected NugetMarshal.FromHandle<T>")
     val comArm: Int = cs.indexOf("ComUnboxers.TryGetValue(typeof(T)", fromHandle)
     val boundArm: Int = cs.indexOf("BoundUnboxers.TryGetValue(typeof(T)", fromHandle)
@@ -488,6 +489,46 @@ class Tier1WinRTRuntimeClassTest {
     }
   }
 
+  /**
+   * Both halves compile: the Kotlin against the runtime stubs, the C# against [CSWINRT_STUBS] for
+   * CsWinRT 2.x and for 3.0 (`CSWINRT3_0`), with warnings as errors.
+   */
+  @Test
+  fun `the generated Kotlin and C# compile for both CsWinRT generations`() {
+    assertTrue(clip.compiledClean, "expected the Kotlin to compile: ${clip.compileErrors}")
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(clip, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  /**
+   * ADR-246 rule (a), the single-producer case: with every `winrt` region of the marked output
+   * dropped, which is what a consumer without the Windows projection compiles, the rest still
+   * compiles with no CsWinRT at all. A member left outside a region that calls a gated one, or a
+   * gated `[DllImport]` some ungated member still calls, fails here.
+   */
+  @Test
+  fun `the marked output compiles with every winrt region dropped and no projection`() {
+    val marked: Tier1Result = Tier1Harness.run(
+      sources = mapOf("Fixture.kt" to clipSource),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    val interop: String = marked.generatedFiles.keys.single { it.endsWith("Interop.cs") }
+    val dropped: String = withoutWinRTRegions(marked.generatedCSharp)
+    listOf("Windows.Media.Core", "System.Uri", "NugetWinRT", "KNNUGETWINRT001").forEach { token ->
+      assertTrue(token !in code(dropped), "expected no `$token` once winrt regions drop:\n$dropped")
+    }
+    assertTrue("public string Title" in dropped, "expected the plain member to stay:\n$dropped")
+    val view: Tier1Result = marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(view, "")
+    assertTrue(build.succeeded, "expected the non-Windows view to compile: ${build.log}")
+  }
+
   private fun assertSkipped(code: String, member: String, csharp: String, source: String) {
     val result: Tier1Result = Tier1Harness.run(
       sources = mapOf(
@@ -556,7 +597,7 @@ class Tier1WinRTRuntimeClassTest {
   /** `global::` reads as a literal in a [Regex] built from a C# spelling. */
   private fun String.escapeGlobal(): String = replace(".", "\\.")
 
-  private companion object {
+  internal companion object {
     /** Kotlin FQN, kind, WinRT name: what the plugin's `nugetExtractWinRTNames` writes. */
     val TABLE: List<Triple<String, String, String>> = listOf(
       Triple(
@@ -745,6 +786,34 @@ class Tier1WinRTRuntimeClassTest {
       )
     }
 
+    /**
+     * The C# half of the stubs: the projected classes and the two CsWinRT marshalling entry points
+     * `NugetWinRT` calls, at the signatures ADR-245 verified (2.x `WinRT.MarshalInspectable<T>`,
+     * 3.0 `WindowsRuntime.InteropServices.WindowsRuntimeMarshal`), so Tier 1 compiles the
+     * generated C# for both generations on any OS.
+     */
+    val CSWINRT_STUBS: String =
+      """
+      namespace Windows.Media.Core { public sealed class MediaSource { } }
+      namespace Windows.Storage.Streams { public sealed class InMemoryRandomAccessStream { } }
+      namespace WinRT
+      {
+          public static class MarshalInspectable<T>
+          {
+              public static System.IntPtr FromManaged(T o, bool unwrapObject = true) => default;
+              public static T FromAbi(System.IntPtr ptr) => default!;
+          }
+      }
+      namespace WindowsRuntime.InteropServices
+      {
+          public static unsafe class WindowsRuntimeMarshal
+          {
+              public static void* ConvertToUnmanaged(object? value) => null;
+              public static object? ConvertToManaged(void* value) => null;
+          }
+      }
+      """.trimIndent()
+
     val winrtStubs: File by lazy {
       Tier1DependencyLibrary.compile(
         mapOf("Runtime.kt" to RUNTIME) + projections(annotated = true),
@@ -766,4 +835,35 @@ class Tier1WinRTRuntimeClassTest {
       )
     }
   }
+}
+
+/**
+ * What a consumer without the Windows projection compiles of a marked `Interop.cs` (ADR-246 rule
+ * (a)): every `#region knnuget winrt` region dropped, nesting included, and each
+ * `#region knnuget else` arm kept only when the region right before it was dropped.
+ */
+internal fun withoutWinRTRegions(cs: String): String {
+  var depth = 0
+  var dropping = 0
+  // Whether the last region closed at each depth was dropped, for the `else` arm after it.
+  val droppedAt: MutableMap<Int, Boolean> = mutableMapOf()
+  return cs.lines().filter { line ->
+    val text: String = line.trim()
+    val opens: Boolean = text.startsWith("#region knnuget")
+    val closes: Boolean = text == "#endregion knnuget"
+    if (opens) {
+      val fallback: Boolean = text == "#region knnuget else"
+      val gated: Boolean = text.startsWith("#region knnuget winrt") ||
+        fallback && droppedAt[depth + 1] != true
+      depth++
+      if (dropping == 0 && gated) dropping = depth
+    }
+    val keep: Boolean = dropping == 0
+    if (closes) {
+      droppedAt[depth] = dropping == depth
+      if (dropping == depth) dropping = 0
+      depth--
+    }
+    keep
+  }.joinToString("\n")
 }

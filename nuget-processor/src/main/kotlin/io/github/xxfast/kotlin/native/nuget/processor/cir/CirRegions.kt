@@ -25,13 +25,28 @@ internal fun StringBuilder.region(
   indent: String,
   key: String,
   owns: List<String> = emptyList(),
+  // ADR-246 rule (a): the region names a WinRT type, so it only compiles where the projection does.
+  winrt: Boolean = false,
   body: StringBuilder.() -> Unit,
 ) {
-  val tags: String = owns.joinToString("") { " abi:${markerWord(it)}" }
-  appendLine("$indent$REGION_OPEN$tags ${markerWord(key)}")
+  appendLine(regionOpen(indent, key, owns, winrt))
   body()
   appendLine("$indent$REGION_CLOSE")
 }
+
+/** The `#region knnuget` line [region] opens with: the `winrt` tag first, then `abi:` words. */
+internal fun regionOpen(
+  indent: String,
+  key: String,
+  owns: List<String> = emptyList(),
+  winrt: Boolean = false,
+): String {
+  val tag: String = if (winrt) " $REGION_WINRT_TAG" else ""
+  val tags: String = owns.joinToString("") { " abi:${markerWord(it)}" }
+  return "$indent$REGION_OPEN$tag$tags ${markerWord(key)}"
+}
+
+internal const val REGION_WINRT_TAG: String = "winrt"
 
 /**
  * ADR-246: [primary] under [key] when [condition] holds, else [fallback]. With the condition, the
