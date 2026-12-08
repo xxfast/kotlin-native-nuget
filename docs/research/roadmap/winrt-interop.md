@@ -1,19 +1,78 @@
 # WinRT interop: a `kotlin-winrt` object Kotlin built reaches C# as the CsWinRT projected type (issue #623)
 
-- ROADMAP: no line yet. Source is GitHub issue #623 as of 2026-12-08: "C# consumers should receive a `Windows.Media.Core.MediaSource` that Kotlin built".
+- ROADMAP: the `## WinRT interop` section (slice lines 1-10 plus the blocked and follow-up lines). Source is GitHub issue #623 as of 2026-12-08: "C# consumers should receive a `Windows.Media.Core.MediaSource` that Kotlin built".
 - Researched: 2026-12-08, in two rounds.
   - Round 1 (about 30 of 60 minutes) measured two ways to *project* WinRT ourselves: route A, a direct-ABI generator, and route B, the CsWinRT projection over the reverse bridge.
   - The user then rejected building a projection at all.
   - Round 2 (about 30 of 60 minutes, plus the doc rewrite, plus round 2b spikes for the second Fable review) spiked `compose-fluent/kotlin-winrt` as the Kotlin side and the crossing on CsWinRT 2.x and 3.0.
   - Round 3 (about 60 of 90 minutes): the user ruled no deferrals, multi-RID superset as the main case, and an experimental marker; the coordinator added "ride the existing bridges". Spiked the superset package, stored into-Kotlin lifetime, structs as ABI bytes, mapped/interface/enum crossings, CsWinRT reflection, and the `[Experimental]` diagnostic.
+  - Round 4 answered a NO-GO gate review, round 5 found the klib name table, and round 6 (2026-12-08 23:45 to 2026-12-09 00:15, about 30 minutes) answered an independent review of PR #625 (20 findings) with three spikes: the CCW close contract, the `Any` unbox route, and the helper under `Nullable` + `TreatWarningsAsErrors`.
   - Every spike ran in the session scratchpad (`scratchpad/winrt/` round 1; `scratchpad/winrt/kwinrt/` rounds 2 and 3; `scratchpad/winrt/superset/`, `scratchpad/winrt/experimental/` round 3), none in the repo or its Gradle build.
 - Restatement:
   - **Kotlin side.** A KMP library's `mingwX64` code builds a real `MediaSource` through its author's WinRT projection (`kotlin-winrt`): `HttpBaseProtocolFilter`, `HttpClient` with a default header, `AdaptiveMediaSource.createFromUriAsync(...).await()`, `MediaSource.createFromAdaptiveMediaSource`.
   - **Forward.** The library publishes `actual class Clip internal constructor(val source: MediaSource, ...)` plus WinRT parameters, setters, structs, enums, delegates and `Uri`, and C# receives `clip.Source` as `global::Windows.Media.Core.MediaSource`, the same object. There is no wrapper, no `IntPtr` and no hand-written C#. The library also has Android, iOS, Linux and macOS targets; the package is a multi-RID superset.
   - **Direction.** Forward only (C# objects flow into Kotlin at forward parameter positions, which is still the forward bridge). Kotlin's consumption of WinRT is the author's dependency, not ours.
-- Verdict: **fix**, crossing only. [ADR-245](../../adr/245-winrt-objects-at-forward-positions.md) (the crossing on `BoundInterface` with a sealed COM wire) and [ADR-246](../../adr/246-windows-superset-package.md) (the gated superset package) are Proposed, revised in round 4 after a NO-GO gate review. [ADR-244](../../adr/244-winrt-abi-from-kotlin-native.md), our own projection, is Rejected and kept as the record. Ten slices; none blocked on an open ROADMAP line. Blocked on third parties: win-arm64, the HTTPS row (interface and delegate names come from the klib metadata, round 5). #623 stays open until the HTTPS row runs.
+- Verdict: **fix**, crossing only. [ADR-245](../../adr/245-winrt-objects-at-forward-positions.md) (the crossing on `BoundInterface` with a sealed COM wire) and [ADR-246](../../adr/246-windows-superset-package.md) (the gated superset package) are Proposed, revised in round 4 after a NO-GO gate review and in round 6 after an independent review of PR #625. [ADR-244](../../adr/244-winrt-abi-from-kotlin-native.md), our own projection, is Rejected and kept as the record. Ten slices; none blocked on an open ROADMAP line. Blocked on third parties: win-arm64, the HTTPS row (interface and delegate names come from the klib metadata, round 5). #623 stays open until the HTTPS row runs.
 
 ## Findings
+
+### Round 6 (2026-12-09): independent review of PR #625
+
+Twenty findings (15 must-fix, 5 nice-to-have). Each was checked against the cited source before the docs changed. Outcome per finding, with the `file:line` that settled it (all **verified** by reading unless marked):
+
+1. `FromHandle<T>` reaches `TakeGcHandle<T>` through `BoundUnboxers` (`cir/CirMarshalRenderer.kt:354-359`). Holds. Added to slice 1's site list; COM gets a gated `ComUnboxers` table with a `finally` dispose (ADR-245 decision 3), so `BoundUnboxers` and non-WinRT output stay unchanged.
+2. `owned = true` (`:590`) before `boxBound` (`:598`); the element loop (`:1012-1016`) and `CreateMap` (`:756-762`) dispose `IntPtr.Zero` on a throw; the `Boxers` arm (`:637-643`) already orders it correctly. Holds. Fixed in slice 2 (shared C#, a behaviour change).
+3. `Give(null)` at a non-null position, no hoisting or zero guard in the sibling `finally`, no cleanup at `cir/CirCollectionParameters.kt:575-581`, multi-payload adoption at `forward/ForwardCirCallbackProjection.kt:182-188`. Holds. `Give(object)` throws `ArgumentNullException`, `GiveNullable(object?)`, hoisted pointers with a zero guard, the same shape on the legacy routes and callback payloads; GCHandle twin in slice 2 (ADR-245 decision 4).
+4. Kotlin `wrap` then `releaseRaw` without `finally`. Holds. `finally` (ADR-245 decision 4, decision 8).
+5. Interface out spelled `x.nativeObject` (a Kotlin implementation is not `IWinRTObject`, verified `host11`); no C# adopt for `INTERFACE`. Holds. `is IWinRTObject` else `createCCWForObject(...).use { getRefPointer() }` (close contract spiked, below); `AdoptObject<I>`.
+6. `Any` out assumed a dispatch hook in `nuget_box_kind` (`NugetRuntime.kt:999-1026`, `nuget-runtime` has no `kotlin-winrt` dependency); no handle dispose; `System.Uri` missed on the way in. Holds. A per-module probe export called from gated `ReadAny` before the `switch`, disposing only on a hit; the `Any`-in arm placed before the collection arms and both fallbacks, mapped classes first (spiked, below).
+7. Erased positions of a `csharpEnum` value class compile and throw `NotSupportedException` (`Factories`/`Boxers`, `cir/CirMarshalRenderer.kt:183-198`); `legacyValueClassRead` (`forward/ForwardLegacyRouteCollections.kt:1107-1112`) spells `T.NugetUnbox`. Holds; the "every miss is `CS1729`" claim was wrong. Per-enum box/unbox exports, gated entries, a table of loud and silent sites (ADR-245 decision 7).
+8. A Kotlin `List<SizeInt32>` holds structs, not `ByteArray`s; `sizeBytes` is a run-time property; the nesting citation was wrong (`forward/ForwardCallablePlanner.kt:5958-5969`: only `Set` elements and `Map` keys decline `ByteArray`). Holds. Per-struct box/unbox exports, `sizeBytes` dropped for a C# length check, `Set`/`Map`-key structs bind (value equality, `windows_graphics.kt:253-268` in the published sources).
+9. Delegates: the stored route is chosen by `add`/`remove` pair shape (`exports/StoredCallbackExports.kt:68-76`), which a WinRT delegate parameter usually lacks; ADR-236's `nuget_func_from_managed` (`NugetManagedLambda.kt:117-153`) is the cleaner-owned wire, arity 0-3. Holds in substance. **Partly refuted**: the wire is not "used only on property setters"; ADR-239's stored listeners with a result or a rich payload also mint through it (`exports/StoredCallbackExports.kt:305-312`, `cir/CirClassTranslator.kt:6031`), and that path has the cleaner. Parameters on ADR-236's wire with a SAM adapter (inferred, first task of the delegate slice is its spike), returns on the returned-lambda route, arity above 3 and unbridgeable signatures skip.
+10. The compile runs on raw KSP output before the pack picks or rewrites anything (`NugetCompileInteropTask.kt:118-136`, `NugetPlugin.kt:680`), and `compileTargetFrameworks` (`:36-46`) knows only `net<major>.0`. Holds, and worse: `kspOutputDir` is the first producer by RID (`NugetPlugin.kt:634-646`), `linux-x64` before `win-x64`, so neither the compile nor `nugetReportDiagnostics` reads the Windows producer. A new `nugetStageInterop` task (ADR-246 decision 7).
+11. Conditional shared helpers (`NugetBytesNative`, `cir/CirMarshalRenderer.kt:678, 1027`; `NugetListNative`, `:1045`; `ReadAny`/`WrapAnyReference` arms, `cir/CirAnyRenderer.kt:67-77, 123-133`) differ across producers. Holds. Helper-identity markers under the option (ADR-246 decision 3).
+12. Which producers emit markers. Holds (the README entry and the old slice 3 line said `mingwX64` only). Every producer, everywhere.
+13. Slice order. Holds. Synthetic producer fixture for slice 3; the three-branch compile lives in slice 3 only; the name table moves into slice 4.
+14. `ConvertToManaged(void*)` returns `object?` on 3.0. Holds (spiked, below). `?? throw NoValue<T>()` on both branches.
+15. `<B>` undefined without the SDK projection. Holds. DSL `minWindowsSdkBuild`, then the resolved projection version, else a configuration error (ADR-246 decision 4).
+16. ADR-246 cited ADR-171 for the bound boxers; this memo said slice 1 renames them. Holds. ADR-239; nothing is renamed.
+17. The `MarshalInspectable<T>` row pointed at an interface row. Holds. A runtime-class row in slice 4, inferred until an SDK object with an unprojected runtime class name is found.
+18. Memo staleness (`createRcwForOwnedComObject` "rejected", ADR-242 "amended", 52 vs 121 structs, question 18 missing). Holds. Fixed; 52 is distinct struct types; 121 is **inferred** to be every `struct(` occurrence including nested members (not re-run).
+19. `AGENTS.md:46` misquoted; counts drifted. Partly holds. The rule is "A `when` over `BridgeType` never ends in `else`"; there is no "variant over a flag" rule, so ADR-245 now states a departure from its intent instead of an amendment. `.ordinal`: 22 lines in 10 files; `GCHandle.Alloc(`: 24 lines in 13 files (both `grep -rn` over `nuget-processor/src/main`). **Refuted** for `ForwardPlanSkipReason`: 49 entries, not 52 (`awk` over the enum body, counting `^\s+[A-Z][A-Z0-9_]+\(` lines).
+20. Lexer offsets start at `#` and stop before `\n` (`ForwardPackageContract.kt:172-175`); `kotlinWinRTFloor` added in slice 4 with no reader until slice 10. Holds. Whole-line rewrite with indentation and terminator; the properties move to slice 10.
+
+**Spike A, the CCW close contract (finding 5), verified.** `scratchpad/winrt/kwinrt/lib/src/mingwX64Main/kotlin/Spike5.kt` (exports `ks5_ccw_open`, `ks5_ccw_close`, `ks5_drop_buf2`, `ks5_buf_alive`), host `scratchpad/winrt/kwinrt/host13` (`net10.0-windows10.0.26100.0;net10.0-windows10.0.26100.1`). Built with `gradle linkDebugSharedMingwX64 -q` in `lib/`, then `dotnet build` and both `h13.exe`. Output, identical on both versions:
+
+```
+[ccw] temp ref open + handed ref: count=3
+[ccw] after close of temp: count=2
+[ccw] C# holds RCW, count=4 cap=32
+[ccw] C# dropped (probe + Kotlin holds object): count=2
+[ccw] Kotlin dropped too (probe only): count=2 alive=1
+[ccw] probe released: alive=0
+```
+
+Reading: `close()` releases exactly the temporary's reference, so `.use { it.getRefPointer().value }` hands out exactly one owned reference. The Kotlin object lives while any external reference does and is collected after the last one goes. The count carries a standing 1 inside `kotlin-winrt` (2 with only the probe); its origin is **inferred** (an internal reference that does not root the object). `host11` (`ks5_ccw_use`, `ks5_ccw_again`) also printed `KBuf5 is IWinRTObject=false` and, for the same Kotlin object handed out twice, `samePtr=True` and `same C# object=True`.
+
+**Spike B, the `Any` unbox route (finding 6), verified.** Exports `ks5_box_ms`/`ks5_box_uri`/`ks5_box_string` (a `StableRef<Any>`), `ks5_try_unbox(handle)` (`getRefPointer().value` if `is IWinRTObject`, else 0), `ks5_dispose`. `host13`, both versions:
+
+```
+2.x: [direct] C# holds, Kotlin holds, probe: count=4   [direct] Kotlin dropped (probe only expected 1): count=1
+2.x: [any] C# holds, Kotlin holds, probe: count=4 type=MediaSource   [any] Kotlin dropped (probe only expected 1): count=1
+3.0: [direct] ... count=3   ... count=1
+3.0: [any] ... count=3 type=MediaSource   ... count=1
+```
+
+`host11`: the `Any` path gave the same RCW as the direct path (`same RCW as the direct path=True`), `System.Uri` for a boxed `Windows.Foundation.Uri` (`value=http://kotlin.example/any`), and `0` for a boxed `String`. `host11`'s first run printed 2 instead of 1 for the final count; not reproduced in `host13` where every step runs in a `NoInlining` method (cause **inferred**: a debug-build local).
+
+**Spike C, nullability under `TreatWarningsAsErrors` (finding 14), verified.** `scratchpad/winrt/kwinrt/host12`, a class library holding the `NugetWinRT` helper, `Nullable=enable`, `TreatWarningsAsErrors=true`, both TFMs:
+
+```
+dotnet build                 -> 26100.1: error CS8600, error CS8603 (Convert<T>), error CS8603 (ConvertObject); 26100.0 clean
+dotnet build -p:Fixed=true   -> Build succeeded   (?? throw NoValue<T>() on both branches)
+```
+
+This covers the helper only, not the whole generated file under the Windows branches (slice 3's compile does that).
 
 ### Round 5 (2026-12-08): interface and delegate names from the klib metadata (verified)
 
@@ -183,7 +242,7 @@ So: one `net10.0` content folder with `#if` gates serves every consumer; the pac
 [range in] kotlin saw 400000250 (expect 400000250)
 ```
 
-Size of the struct set (verified, `grep` over the `winrt-projections-windows-sdk:10.0.19041.0` sources): 52 distinct `struct(` signatures; exactly one carries a `string` field (`Windows.Storage.Search.SortEntry;string;b1`); none carries `DateTime`, `HResult` or `EventRegistrationToken`.
+Size of the struct set (verified, `grep` over the `winrt-projections-windows-sdk:10.0.19041.0` sources): 52 distinct `struct(` signatures (52 struct types; the 121 under "Signature counts" below is a different grep, **inferred** to count every `struct(` occurrence, nested members and repeats included; not re-run); exactly one carries a `string` field (`Windows.Storage.Search.SortEntry;string;b1`); none carries `DateTime`, `HResult` or `EventRegistrationToken`.
 
 **CsWinRT shapes (verified, reflection in `host5`, 2.x).**
 
@@ -220,7 +279,7 @@ Interface `Metadata.wrap` takes an `IUnknownReference`, not the `InspectableRefe
 
 **Per-type bound helpers come from the reverse generator (verified by reading).** `nuget<Name>HandleOut` and its value twin are emitted by `nuget-plugin/.../NugetGenerateBindingsTask.kt:6901-6903` from `bound-types.json`; the forward emitter only spells them (`ForwardKotlinPlanEmitter.kt:2180-2185`). A `kotlin-winrt` type has no reverse stub, so the COM wire needs a forward-side emitter of those helpers.
 
-**Index-derived C# names (verified by reading).** `cir/CirMarshalRenderer.kt:216-245` names the bound boxers' private externs `Native_bound_box_$index`/`Native_bound_unbox_$index` (the `EntryPoint` is name-derived). A superset with Windows-only boxers would renumber the common ones; ADR-246 slice 1 renames them.
+**Index-derived C# names (verified by reading).** `cir/CirMarshalRenderer.kt:216-245` names the bound boxers' private externs `Native_bound_box_$index`/`Native_bound_unbox_$index` (the `EntryPoint` is name-derived). A superset with Windows-only boxers would renumber the common ones if they were interleaved; ADR-246 decision 5 appends COM boxers after the manifest ones instead, so nothing is renamed (an earlier line here said slice 1 renames them; it does not).
 
 **Release link (verified, round 2).** Release link of the whole SDK projection: 9m38s at `-Xmx20g` (`librel/rel.log`), GC-thrashing failure at 8g; debug about 3 min at 8g.
 
@@ -513,55 +572,58 @@ ADR-245 (crossing on `BoundInterface` with a sealed `BoundWire`, behind one funn
 Prices are estimates from the sites read, not measurements. "Reused" is mechanism that carries the shape unchanged; "new" is mechanism written here.
 
 **1. Funnel refactor, no behaviour change** (being built).
-- Files: a new funnel file under `forward/`; `forward/ForwardCirPlanProjection.kt:1693, 2757-2761`; `forward/ForwardCirCallbackProjection.kt:189, 281, 462`; `cir/CirCollectionParameters.kt:578`; `forward/ForwardCirPropertyProjection.kt:862`; `cir/CirMarshalRenderer.kt:237, 245`; `forward/ForwardKotlinPlanEmitter.kt:2180-2185`; `forward/ForwardMarshallingModel.kt:237-241` (`BoundWire` with `GcHandle` only).
+- Files: a new funnel file under `forward/`; `forward/ForwardCirPlanProjection.kt:1693, 2757-2761`; `forward/ForwardCirCallbackProjection.kt:189, 281, 462`; `cir/CirCollectionParameters.kt:575-581`; `forward/ForwardCirPropertyProjection.kt:862`; `cir/CirMarshalRenderer.kt:237, 245` (boxer lambdas) and `:354-359` (the `FromHandle<T>` bound unbox, `TakeGcHandle<T>`); `forward/ForwardKotlinPlanEmitter.kt:2180-2185`; `forward/ForwardMarshallingModel.kt:237-241` (`BoundWire` with `GcHandle` only).
 - Defining tests: byte-identical `Interop.cs` and Kotlin on today's fixtures; the processor source test (no `GiveGcHandle`/`TakeGcHandle`/`GCHandle.Alloc(` for bound types outside the funnel file).
 - Leak rows: none (no behaviour change). Reused: everything. New: the funnel. Small.
 
-**2. `BoundInterface` property get/set and nullable result, GCHandle wire.**
-- Files: `forward/ForwardPropertyPlanner.kt:1878-1886`, `forward/ForwardCirPropertyProjection.kt`, `forward/ForwardPropertyKotlinEmitter.kt:679, 712`, `forward/ForwardCallablePlanner.kt:6661`.
-- Defining tests: `Tier1BoundInterfacePositionTest` flips from skip to bind (`:87`); integration rows on the `IFeedable` fixtures (get, set, nullable result).
-- Leak rows: `nuget_live_handles` counts `StableRef`s only (ADR-120), so it cannot see a leaked `GCHandle`. The row sets N C#-implemented `IFeedable`s through the property, drops them, lets Kotlin collect and C# collect, and asserts every C# object is gone (`WeakReference.IsAlive == false`), which a leaked `GCHandle` would prevent. Reused: the receiver-owned wire. New: two positions. Medium.
+**2. `BoundInterface` property get/set and nullable result, GCHandle wire, plus two shared-C# bug fixes.**
+- Files: `forward/ForwardPropertyPlanner.kt:1878-1886`, `forward/ForwardCirPropertyProjection.kt`, `forward/ForwardPropertyKotlinEmitter.kt:679, 712`, `forward/ForwardCallablePlanner.kt:6661`; `cir/CirMarshalRenderer.kt:590-598` (set `owned` after the bound boxer returns, as `:637-643`); the throwing-sibling `finally` on the GCHandle wire (`forward/ForwardCirPlanProjection.kt:1680-1698`, `cir/CirCollectionParameters.kt:575-581`).
+- Defining tests: `Tier1BoundInterfacePositionTest` flips from skip to bind (`:87`); integration rows on the `IFeedable` fixtures (get, set, nullable result); a throwing bound boxer inside `CreateList` raises its exception instead of aborting; a throwing second argument frees the first `GCHandle`.
+- Leak rows: `nuget_live_handles` counts `StableRef`s only (ADR-120), so it cannot see a leaked `GCHandle`. The row sets N C#-implemented `IFeedable`s through the property, drops them, lets Kotlin collect and C# collect, and asserts every C# object is gone (`WeakReference.IsAlive == false`); the throwing-sibling row asserts the same for the first argument. Changes `Interop.cs` for every package with a bound interface. Medium.
 
-**3. Superset package (ADR-246, plugin).**
-- Files: processor C# renderer region seam (markers, `mingwX64` + `kotlin-winrt` only); `nuget-plugin/.../ForwardPackageContract.kt:40-94, 168-175`; `PackNugetTask.kt:174-215, 372-410`; `NugetCompileInteropTask.kt:36-46, 62-110, 157-163`; `NugetExtension.kt:95-117` (`winrt {}` DSL, `@ExperimentalNugetWinRTApi`); `NugetPlugin.kt:22-28, 182, 644`.
-- Defining tests: ProjectBuilder `mingwX64` + `linuxX64` pack with a Windows-only member (gated, packs); same without `kotlin-winrt` (byte-identical, still fails ADR-189); a single-producer WinRT pack still gates; CRLF marker rewrite; three-branch compile; `.gradle.kts` `@file:OptIn` test for the DSL marker.
-- Leak rows: none. Reused: ADR-189 lexer and comparison, nuspec writer, ADR-184 validation. New: markers, gate rewrite, union of keys, dependency group, DSL. Medium-large.
+**3. Superset package (ADR-246, plugin, plus the processor's markers).**
+- Files: processor C# renderer region seam: `#region knnuget` markers from **every** producer under `nuget.winrtSuperset=true`, around WinRT regions and every conditional shared helper in `cir/CirMarshalRenderer.kt`, `cir/CirAnyRenderer.kt`, `cir/CirErrorRenderer.kt`; a new `NugetStageInteropTask` (`nugetStageInterop`) registered beside `compileInterop` (`NugetPlugin.kt:675`), its output wired into `compileInterop` (`:680`) and `packNuget` (`:751`), the Windows producer's diagnostics into `reportDiagnostics` (`:666`); `ForwardPackageContract.kt:40-94, 168-175` (gate-aware comparison, lexer offsets, whole-line rewrite); `PackNugetTask.kt:153, 174-177` (validation and the `Interop.cs` choice move out); `NugetCompileInteropTask.kt:36-46, 62-110, 157-163` (branch list); `NugetExtension.kt:95-117` (`winrt { minWindowsSdkBuild; projection(...) }`, `@ExperimentalNugetWinRTApi`); `NugetPlugin.kt:22-28, 182, 634-646`.
+- Defining tests: (a) a real module with `kotlin-winrt` on its `mingwX64` classpath and a plain-typed `mingwX64`-only member: gated by rule 2(b), packs; (b) the same without `kotlin-winrt`: same files as today, still fails ADR-189; (c) a **synthetic producer** pair under `prebuiltRuntimes` (`win-x64`, `linux-x64`) whose Windows `Interop.cs` has a `winrt`-tagged region, a stub `NugetWinRT`, a `#if CSWINRT3_0` block, an `unsafe` member and a Windows-only `NugetBytesNative`: packs, the token and ABI comparisons pass, and the **three-branch compile** (`net10.0`, `net10.0-windows10.0.<B>.0`, `net10.0-windows10.0.26100.1`) passes; (d) a single-producer synthetic WinRT pack still gates; (e) marker rewrite units (indented, CRLF, LF, last line); (f) `<B>` from DSL, from the resolved projection, and the configuration error; (g) a markerless producer refused; (h) `.gradle.kts` `@file:OptIn` test for the DSL marker.
+- Leak rows: none. Reused: ADR-189 lexer and comparison, nuspec writer, ADR-184 validation. New: markers, staging task, gate rewrite, union of keys, dependency group, DSL. This is the **one home** of the three-branch compile. Large.
 
-**4. COM wire for runtime and mapped classes.**
-- Files: new `forward/KotlinWinRTContract.kt`; `forward/ForwardBridgeTypeClassifier.kt:324-403`; `forward/ForwardReachabilityClosure.kt`; `NugetProcessor.kt:1766-1769, 4068`; `cir/CirTranslator.kt:1348`; the funnel's `Com` arms; forward-side emitter of `nuget<Name>Value`/`HandleOut`; `forward/ForwardCirCallbackProjection.kt:425-428` (qualified-name End thunk); `NugetWinRT`; `[Experimental]` + `#pragma`; root `gradle.properties` (range); `test-winrt-library/`, `WinRTIntegrationTests/`, `WinRTLeakTests/`.
-- Defining tests: Tier 1 per inherited position per wire (parameter, nullable parameter, return, receiver, lambda payload/result, erased lambda) plus property and nullable result from slice 2; `WINRT_UNNAMED_TYPE`, `WINRT_UNSUPPORTED_SHAPE`, `WINRT_UNDECLARED_PROJECTION` cells; headline integration rows (HTTP manifest header, `seg0.ts` header, identity both ways, STA, cancel, `Uri` in and out, the `MediaSource`-still-plays-after-`Clip.Dispose()` row, HTTPS skip).
-- Leak rows 1 (create path), 2 (owned transfer in), 3 (throwing sibling), 4 (rooted RCW), 5 (`nuget_live_handles`), 6 (STA). Reused: slices 1-2's positions. New: COM arms, contract object, helper emitter, classifier. Medium-large.
+**4. COM wire for runtime and mapped classes, with the name table.**
+- Files: new `forward/KotlinWinRTContract.kt`; the plugin's klib metadata name table (`kotlinx-metadata-klib` 0.0.6 read of `Metadata.TYPE_NAME`, written to a build file passed as a KSP option); the per-type unbox export (`exports/RetainHandleExports.kt:73-87` shape, body `getRefPointer()`) that `ComUnboxers` calls; `forward/ForwardBridgeTypeClassifier.kt:324-403`; `forward/ForwardReachabilityClosure.kt`; `NugetProcessor.kt:1766-1769, 4068`; `cir/CirTranslator.kt:1348`; the funnel's `Com` arms (Kotlin `try { wrap } finally { releaseRaw }`); the gated `ComUnboxers` arm in `FromHandle<T>` (`cir/CirMarshalRenderer.kt:354-359`); forward-side emitter of `nuget<Name>Value`/`HandleOut`; `forward/ForwardCirCallbackProjection.kt:425-428` (qualified-name End thunk); `NugetWinRT` (`Give`/`GiveNullable`/`Adopt*`, `?? throw`); the hoisted, zero-guarded sibling `finally` and the multi-payload adoption `finally` (`forward/ForwardCirCallbackProjection.kt:182-188`); `[Experimental]` + `#pragma`; `test-winrt-library/`, `WinRTIntegrationTests/`, `WinRTLeakTests/`.
+- Defining tests: Tier 1 per inherited position per wire (parameter, nullable parameter, return, receiver, lambda payload/result, erased lambda through `ComUnboxers`) plus property and nullable result from slice 2; `ArgumentNullException` for `null!` at a non-null parameter; `WINRT_UNNAMED_TYPE` (a type missing from the table), `WINRT_UNSUPPORTED_SHAPE`, `WINRT_UNDECLARED_PROJECTION` cells; the name table read over the real projection klib (ProjectBuilder) and its cross-check against `rc(` signatures; headline integration rows (HTTP manifest header, `seg0.ts` header, identity both ways, STA, cancel, `Uri` in and out, the `MediaSource`-still-plays-after-`Clip.Dispose()` row, HTTPS skip); the runtime-class `MarshalInspectable<T>` row once an SDK object with an unprojected runtime class name is found.
+- Leak rows 1 (create path), 2 (owned transfer in), 3 (throwing sibling), 4 (rooted RCW), 5 (`nuget_live_handles`), 6 (STA). Reused: slices 1-3. New: COM arms, contract object, name table, helper emitter, classifier. Large.
 
 **5. Async and collection positions on the lazy-unbox route, with `Result` and `Any`.**
-- Files: `exports/RetainHandleExports.kt:73-87` (unbox export per reached WinRT type), `forward/ForwardCallablePlanner.kt:6725`, `forward/ForwardLegacyRouteCollections.kt:2767, 2808`, suspend and Flow route emitters, ADR-237 boxer emitters, ADR-108 `Result` rewrite.
-- Defining tests: `suspend` return, `Flow`/`StateFlow` element, `List`/`Map`/`Set` element, `Result`, `Any` rows for both wires; a `net10.0` consumer (ungated) reading an `Any` that holds a WinRT object gets a Kotlin object, no crash.
-- Leak rows: cancel-then-complete leaves no COM reference; N collection reads return to baseline. Reused: Kotlin handles, ADR-239 unbox shape. New: positions for both wires. Medium-large.
+- Files: (the per-type unbox export is slice 4's, reused here) `forward/ForwardCallablePlanner.kt:6725`, `forward/ForwardLegacyRouteCollections.kt:2767, 2808`, suspend and Flow route emitters, ADR-108 `Result` rewrite; `kn_<lib>_winrt_try_unbox` export and the gated `ReadAny` arm before the `switch` (`cir/CirAnyRenderer.kt:56-59`); the gated `WrapAnyReference` arm after `Boxers` and before the collection arms (`:117-142`) with mapped classes first, and its untyped-adoption Kotlin export; `nugetWinRTRegister()` beside the `INSTALL_MODULE_MAPPED_TYPE` call sites (`exports/FlowExports.kt:1206`, `exports/InterfaceBridgeFactoryExports.kt:66`, `exports/SharedFlowExports.kt:175`).
+- Defining tests: `suspend` return, `Flow`/`StateFlow` element, `List`/`Map`/`Set` element, `Result`, `Any` rows for both wires; `Any` out of a `MediaSource`, a `Uri` and a `String` (the probe misses, the handle is not disposed); `Any` in of a `System.Uri` and a `MediaSource`; a `net10.0` consumer (ungated) reading an `Any` that holds a WinRT object gets a `KotlinObject`, no crash.
+- Leak rows: cancel-then-complete leaves no COM reference; N collection reads return to baseline; row 9 (the `Any` probe). Reused: Kotlin handles, ADR-239 unbox shape (spiked through `StableRef<Any>`). New: positions for both wires. Medium-large.
 
-**6. Interfaces.** Files: the plugin's klib metadata name table (`kotlinx-metadata-klib` read of `Metadata.TYPE_NAME`, KSP option), `KotlinWinRTContract`, funnel `Com(INTERFACE)` arms. Defining tests: `IBuffer` and `IMediaPlaybackSource` out and in; a Kotlin `IBuffer` implementation handed to C# (`createCCWForObject`); the unresolvable-runtime-class row; `WINRT_UNNAMED_TYPE` cell for a type missing from the table; the name table read over the real projection klib (ProjectBuilder). Leak row 7 (CCW). Mechanics and names verified. Medium (the reader is new).
+**6. Interfaces.** Files: `KotlinWinRTContract`, funnel `Com(INTERFACE)` arms (Kotlin `is IWinRTObject` else `createCCWForObject(...).use { getRefPointer() }`; `try { wrap(acquireInterfaceReference(...)) } finally { releaseRaw }`; C# `AdoptObject<I>`). Defining tests: `IBuffer` and `IMediaPlaybackSource` out and in; a Kotlin `IBuffer` implementation handed to C# twice (same C# object); the interface unresolvable-runtime-class row. Leak row 7 (CCW: delta and `WeakReference`, not an absolute count). Names come from slice 4's table. Mechanics verified, close contract included. Medium.
 
 **7. Enums and typed `HRESULT`.**
-- Files: `ValueClass` C# spelling sites (66 `is BridgeType.ValueClass ->` lines), ADR-241 `nugetMappedType` arm emitter, ADR-177 row.
-- Defining tests: enum out/in including a `u4` flags enum; `RO_E_CLOSED` maps to `ObjectDisposedException` gated, `Marshal.GetExceptionForHR` ungated.
-- Leak rows: none. Reused: `ValueClass` Kotlin side entirely. New: the cast spelling, one exception arm. Small-medium.
+- Files: the three named `ValueClass` sites (`forward/ForwardValueClassUnderlying.kt:149, 222`, `forward/ForwardLegacyRouteCollections.kt:1107-1112`) and the rest of the 66 `is BridgeType.ValueClass ->` lines, listed in the PR; per-enum `kn_<lib>_winrt_enum_<n>_box`/`_unbox` exports (`abiValue` and the constructor); gated `Factories`/`Boxers` entries appended after `cir/CirMarshalRenderer.kt:183-198`; ADR-241 `nugetMappedType` arm emitter, ADR-177 row.
+- Defining tests: enum out/in including a `u4` flags enum; a Tier 1 cell and an integration row per erased position (`Any`, `List`, `Flow`, `suspend`, lambda payload), because the compiler does not catch a miss there; `RO_E_CLOSED` maps to `ObjectDisposedException` gated, `Marshal.GetExceptionForHR` ungated.
+- Leak rows: none. Reused: `ValueClass` Kotlin side. New: the cast spelling, two exports per enum, one exception arm. Medium.
 
-**8. Delegates.** Named from the slice 6 table. Mechanics verified (stored route, WinRT keeps the SAM alive). `DelegateSpelling` on the function-type variants, stored-route default. Small-medium.
-
-**9. Structs.**
+**8. Structs.**
 - First task: spike the ABI-twin route for a non-blittable struct (`SortEntry`) on both versions.
-- Files: `forward/ForwardMarshallingModel.kt` (`WinRTStruct`), every arm list beside `BridgeType.ByteArray` (proxy: 165 lines in 30 files), `forward/ForwardCallablePlanner.kt:6657, 6689` (element arm).
-- Defining tests: `Point`, `SizeInt32`, `MediaTimeRange` out and in; `List<SizeInt32>`; the `sizeof` check firing on a stub with a wrong size; `WINRT_NON_BLITTABLE_STRUCT` cell (or its lift).
-- Leak rows: none (bytes). Reused: the `ByteArray` wire and runtime. New: the variant and two conversions per side. Medium.
+- Files: `forward/ForwardMarshallingModel.kt` (`WinRTStruct(qualifiedName, csharpType)`, no `sizeBytes`), every arm list beside `BridgeType.ByteArray` (proxy: 165 lines in 30 files), `forward/ForwardCallablePlanner.kt:5958-5969` (a `WinRTStruct` arm that never takes the `ByteArray` decline), per-struct `_box`/`_unbox` exports, gated `Factories`/`Boxers` entries.
+- Defining tests: `Point`, `SizeInt32`, `MediaTimeRange` out and in; `List<SizeInt32>`, `Set<SizeInt32>` (de-duplicated on both sides), `Map<SizeInt32, _>`, `Flow`/`suspend`/`Any` of a struct; the C# length check firing on a stub with a wrong size; `WINRT_NON_BLITTABLE_STRUCT` cell (or its lift).
+- Leak rows: none (bytes and Kotlin handles). Reused: the `ByteArray` wire and runtime. New: the variant, two exports per struct, conversions. Medium.
 
-**10. `-windows`/`.1` TFM opt-in, three-branch pre-pack compile hardening, version guard, CI.**
-- Files: `NugetExtension.kt:95-117`, `NugetCompileInteropTask.kt`, `nuget-plugin/build.gradle.kts:97-119`, `.github/workflows/ci.yml` (Windows heap 8g, NativeAOT rows on the debug DLL), `scripts/verify.sh:75`, the release checklist (manual release-link run).
-- Defining tests: TFM validation units, `.1` warning, `NU1202` consumer, version-guard warning, NativeAOT twins.
+**9. Delegates.**
+- First task: spike a WinRT delegate parameter through ADR-236's `nuget_func_from_managed` with a Kotlin SAM adapter (`ThreadPoolTimer.createTimer`), and count the C# delegate's collection after the timer is cancelled.
+- Files: the function-type parameter route for WinRT delegate types (ADR-236 wire, arity 0-3), the returned-lambda route for returns and property gets, `WINRT_UNSUPPORTED_SHAPE` for arity above 3 and unbridgeable signatures. Depends on slices 4, 7 and 8: arguments cross erased and are read with `FromHandle<T>`.
+- Defining tests: parameter, return, property get and set; arity-4 and unbridgeable cells. Leak row 8. Medium.
+
+**10. `-windows`/`.1` package TFM opt-in, version guard, CI.**
+- Files: `NugetExtension.kt:95-117` (TFM validation), `NugetCompileInteropTask.kt:36-46` (a `-windows` package TFM as the only branch, `.1` pins), root `gradle.properties` (`kotlinWinRTFloor`/`kotlinWinRTTested`, read here first), `nuget-plugin/build.gradle.kts:97-119`, `.github/workflows/ci.yml` (Windows heap 8g, NativeAOT rows on the debug DLL), `scripts/verify.sh:75`, the release checklist (manual release-link run).
+- Defining tests: TFM validation units, `.1` warning, `NU1202` consumer, version-guard warning (above, inside, below the range), NativeAOT twins.
 - Leak rows: none. Small-medium.
 
-Rejected, one line each: a twin `WinRTRuntimeClass` variant (duplicates 162 lines, every position built twice); a flag on `Interface` (wrong wire); enums on `BridgeType.Enum` (55 inline ordinals, silent coincidental misses); structs on the ADR-242 component path (mapped names disagree); two content folders (verified broken); a processor-side gate (KSP cannot see other targets); `createRcwForOwnedComObject` for adoption (verified untyped); a generated-C# lint (replaced by a processor source test); our own projection (ADR-244).
+Rejected, one line each: a twin `WinRTRuntimeClass` variant (duplicates 162 lines, every position built twice); a flag on `Interface` (wrong wire); enums on `BridgeType.Enum` (22 inline `.ordinal` lines, silent coincidental misses); structs on the ADR-242 component path (mapped names disagree); two content folders (verified broken); a processor-side gate (KSP cannot see other targets); `createRcwForOwnedComObject` for **typed** adoption (typed `wrap` is used there; untyped adoption is used, and verified, only for `Any` in once the type is registered); a generated-C# lint (replaced by a processor source test); a WinRT box tag in `nuget_box_kind` (needs a `nuget-runtime` change; the per-module probe export replaces it); changing `BoundUnboxers`' type (changes non-WinRT output; a gated `ComUnboxers` replaces it); our own projection (ADR-244).
 
 ## Files an implementation touches
 
-Listed per slice above. Docs (documenter only): `docs/topics/supported-features.md` rows, a WinRT topic page (ownership, threading, superset consumer TFMs, `NoWarn KNNUGETWINRT001`, CsWinRT 3.0 pins, mapped types have no identity, delegates have no identity), ADR-088/184/138/189/242 amendment notes, `AGENTS.md:46` wording for sealed wires behind a funnel.
+Listed per slice above. Docs (documenter only): `docs/topics/supported-features.md` rows, a WinRT topic page (ownership, threading, superset consumer TFMs, `NoWarn KNNUGETWINRT001`, CsWinRT 3.0 pins, mapped types have no identity, delegates have no identity), ADR-088/184/138/189 amendment notes (ADR-242 is not amended), and an `AGENTS.md:46` note that a field read only by a funnel or covered by per-position rows is the stated departure of ADR-245.
 
 ## Sample test
 
@@ -590,13 +652,13 @@ public void ThrowingSibling_ReleasesTheGivenPointer()
 }
 ```
 
-The slice 1 processor source test is scoped to bound-interface emission, not a blanket ban: `GCHandle.Alloc(` has 26 sites in 14 files for callbacks, flows and lambdas, and `GiveGcHandle` is defined in `cir/CirMarshalRenderer.kt:278`. Its exact form (which file is the funnel, how a bound-interface branch is recognised) belongs to slice 1, which is being built, so no sample is given here.
+The slice 1 processor source test is scoped to bound-interface emission, not a blanket ban: `GCHandle.Alloc(` is on 24 lines in 13 files (`grep -rn` over `nuget-processor/src/main`) for callbacks, flows and lambdas, and `GiveGcHandle` is defined in `cir/CirMarshalRenderer.kt:278`. Its exact form (which file is the funnel, how a bound-interface branch is recognised) belongs to slice 1, which is being built, so no sample is given here.
 
 ## Deferred scope
 
 The user ruled "no deferrals". What still falls short:
 
-1. **Non-blittable structs**: owner answer, ship `WINRT_NON_BLITTABLE_STRUCT` with the ABI-twin spike as slice 9's first task.
+1. **Non-blittable structs**: owner answer, ship `WINRT_NON_BLITTABLE_STRUCT` with the ABI-twin spike as slice 8's first task.
 
 ## Blocked on a third party
 
@@ -633,15 +695,28 @@ Owner stand-in answers (coordinator, round 4):
 Still open, with a recommendation:
 
 17. **The `kotlinx-metadata-klib` dependency** (0.0.6, last release) in the plugin. Recommendation: accept, behind `KotlinWinRTContract` and the version guard, with a ProjectBuilder test that reads the pinned projection klib; post the #32 ask so a future `name` on `@WindowsRuntimeType` can retire it.
-19. **Struct blittability for `b1`/`c2`**: excluded from the whitelist conservatively. Recommendation: spike one `b1` struct in slice 9 and widen if it round-trips.
+18. **Struct blittability for `b1`/`c2`**: excluded from the whitelist conservatively. Recommendation: spike one `b1` struct in slice 8 and widen if it round-trips.
+19. **The new task's name**, `nugetStageInterop`: a task name is public surface once shipped. Recommendation: confirm against the `nuget*` task names in slice 3 (the 0.9.0 lesson: survey the closest analogue, not the first).
+20. **Slice 2's two shared-C# fixes** (boxer `owned` order, the GCHandle sibling `finally`) change `Interop.cs` for every package with a bound interface, WinRT or not. Recommendation: accept; both are bug fixes (a host abort, a `GCHandle` leak) independent of WinRT.
+21. **One extra P/Invoke per `Any` read** in a Windows-TFM consumer of a WinRT package (the probe runs before the `switch`). Recommendation: accept; the alternative (probe only on the `OBJECT` tag) reads a WinRT collection as a Kotlin list.
+22. **`nugetStageInterop` runs for every module**, and `check` depends on it through `nugetCompileInterop`, so an ADR-189 producer mismatch now fails `check` (today it fails only `packNuget`), and a configured `prebuiltRuntimes` dir must exist when `check` runs. Recommendation: accept the earlier failure (it is the same error, sooner); if a missing `prebuiltRuntimes` dir at `check` time breaks a known CI flow, skip the prebuilt producers in the stage task when only `check` is requested is the fallback. Decide in slice 3.
 
 ## Inferred claims (not verified by this research)
 
 Each with what breaks if it is wrong:
 
-- **The throwing-sibling `finally`** releases exactly the unsent pointers. Wrong: a leak, caught by leak row 3.
-- **The stored route's cleaner frees the `GCHandle` when WinRT releases the CCW.** Wrong: a delegate leak, caught by a `nuget_live_handles`-style count in slice 8.
-- **No refcount measured for the CCW** of a Kotlin-implemented interface. Wrong: a leak, caught by leak row 7.
+- **The throwing-sibling `finally`** (hoisted, zero-guarded, one `sent` flag) releases exactly the unsent pointers, on both wires. Wrong: a leak, caught by leak row 3 and slice 2's `GCHandle` row.
+- **WinRT delegate parameters on ADR-236's `nuget_func_from_managed` with a Kotlin SAM adapter**: that WinRT releasing its CCW lets Kotlin collect the adapter, so the cleaner frees the C# key. Only the stored-route shape was spiked (`host9`). Wrong: a C# delegate leak, caught by leak row 8; the delegate slice's first task spikes it.
+- **The CCW's standing count of 1** (round 6, spike A) is an internal reference of `kotlin-winrt` that does not root the object. The delta and the collection are verified; the origin is not. Wrong: a small native leak per CCW, not a Kotlin object leak; leak row 7 asserts the delta and the collection.
+- **Per-enum and per-struct box/unbox exports with gated `Factories`/`Boxers` entries** carry the value at every erased position, with the same handle ownership as exported value classes. Not spiked. Wrong: a row failure per position, loud (rows exist per erased position because the compiler cannot catch a miss).
+- **The three named `ValueClass` sites plus the two dictionaries are every place the C# value class is spelled.** Wrong: a missed silent site throws `NotSupportedException` at run time; the per-erased-position rows catch it.
+- **`X.Metadata.layout.sizeBytes` is not readable by KSP as a constant.** Wrong: harmless; the design reads it at run time anyway.
+- **`kotlin-winrt` structs compare by value generator-wide** (read for `SizeInt32` only). Wrong: `Set<Struct>` de-duplication differs between sides; the `Set<SizeInt32>` row and a second struct's row catch it.
+- **The gated `ComUnboxers` arm** in `FromHandle<T>` disposes exactly once on success and failure. Not spiked. Wrong: a double dispose (crash) or a handle leak, caught by the erased-lambda rows and `nuget_live_handles`.
+- **`nugetStageInterop`** reproduces today's shipped set for non-WinRT modules (same `Interop.cs` from `producers.take(1)`, same common files). Wrong: a changed package for every user; the existing pack tests compare it.
+- **Conditional shared helpers live only in `CirMarshalRenderer`, `CirAnyRenderer`, `CirErrorRenderer`.** Wrong: a false ADR-189 failure on a WinRT multi-RID pack, loud.
+- **The `Any`-in CsWinRT object test on 3.0** (`WinRT.IWinRTObject` on 2.x). Wrong: a WinRT object boxed as a managed `GCHandle`, caught by the `Any` in row.
+- **`nugetWinRTRegister()` at the `INSTALL_MODULE_MAPPED_TYPE` sites covers every first crossing.** Wrong: an unreached type adopts as the generic wrapper, caught by a row.
 - **A member-less enum or plain interface exports no ABI symbol.** Wrong: harmless; the identity key still gates it.
 - **An `actual class` may declare extra public members.** Wrong: the superset example needs another shape; loud at Kotlin compile.
 - **CsWinRT 2.x `MarshalInspectable<T>` uses `T`'s factory for an unresolvable runtime class name.** Wrong: `InvalidCastException`, caught by the unresolvable-name row.
@@ -650,7 +725,7 @@ Each with what breaks if it is wrong:
 - **NativeAOT on both CsWinRT versions** keeps the conversions working. Wrong: loud publish or runtime failure.
 - **A package's targets cannot set `WindowsSdkPackageVersion` before restore.** Wrong: the `.1` warning is overcautious.
 - **`EnableWindowsTargeting=true`** suffices off Windows. Wrong: `NETSDK1100`, loud.
-- **`TreatWarningsAsErrors` is clean under the Windows branches.** Wrong: pre-pack failure, loud.
+- **`TreatWarningsAsErrors` is clean under the Windows branches** for the whole generated file (verified for the `NugetWinRT` helper only, round 6 spike C). Wrong: pre-pack failure, loud.
 - **8g fits the per-PR Windows leg; `windows-latest` has Media Foundation.** Wrong: loud CI failure.
 - **The resolved `winrt-runtime` version is readable** for the guard. Wrong: a missing warning only.
 - **`kotlin-winrt` keeps `getRefPointer()` owned and borrowed `wrap` reference-taking.** Wrong: use-after-free, silent until a crash; leak rows 1 and 2 catch it.
