@@ -2325,7 +2325,7 @@ private fun underlyingArgument(parameter: ForwardPublicParameter): String =
     // ADR-088: the reverse pipeline's own resolver. It frees the incoming transfer handle and
     // returns the ORIGINAL Kotlin object on a token-probe hit; otherwise it wraps the handle in
     // the ADR-070 `{Iface}Handle`, whose cleaner owns it from here on.
-    is BridgeType.BoundInterface -> "${type.valueHelper()}(${parameter.ref})"
+    is BridgeType.BoundInterface -> type.valueExpression(parameter.ref)
 
     is BridgeType.Collection -> loweredCollectionExpression(parameter.ref, type)
 
@@ -2415,7 +2415,7 @@ private fun underlyingArgument(parameter: ForwardPublicParameter): String =
         }
 
       // ADR-238: a C# null arrives as the null pointer; a value resolves like the non-null arm.
-      is BridgeType.BoundInterface -> "${parameter.ref}?.let { ${inner.valueHelper()}(it) }"
+      is BridgeType.BoundInterface -> "${parameter.ref}?.let { ${inner.valueExpression("it")} }"
 
       BridgeType.Unit,
       is BridgeType.Nullable,
@@ -2576,7 +2576,7 @@ internal fun loweredCallbackExpression(
     val invocation: String = "nugetCallbackCall { nugetErr -> ${name}Fn.invoke($arguments) }"
     // ADR-239: a bound C# interface result is the GCHandle C# minted, taken by `nuget{Iface}Value`.
     if (type.result is BridgeType.BoundInterface) {
-      appendLine("  ${type.result.valueHelper()}($invocation!!)")
+      appendLine("  ${type.result.valueExpression("$invocation!!")}")
       append("}")
       return toString()
     }

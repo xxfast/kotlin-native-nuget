@@ -18,12 +18,12 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyOptionalArgu
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShapes
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isLegacyDefaulted
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGive
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardPublicCsharpType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCollectionCreate
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.simpleKotlinName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
-import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGive
 
 /**
  * ADR-114: the C# half of a collection parameter on a legacy Flow/StateFlow or suspend route.

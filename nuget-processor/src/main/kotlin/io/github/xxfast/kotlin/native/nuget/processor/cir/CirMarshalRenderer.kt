@@ -1,9 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
-import io.github.xxfast.kotlin.native.nuget.processor.forward.BoundWire
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpErasedTakeCall
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveCall
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembers
-import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpErasedTakeCall
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
 
 internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
@@ -238,7 +237,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>>")
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
-    val given: String = bound.wire.csharpGiveCall("value", owner = "")
+    val given: String = bound.wire.csharpGiveCall("value", inMarshal = true)
     appendLine("            [typeof(${bound.csharpType})] = static value => Native_bound_box_$index($given),")
   }
   appendLine("        };")
@@ -272,9 +271,8 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine()
   // ADR-239: a bound C# interface at a callback position crosses as a GCHandle (ADR-088): the
   // receiving side takes the target and frees the handle; the sending side allocates a fresh one.
-  // Emitted whether or not a bound type is in hand, so the wire is named here rather than read off
-  // one: a second wire needs its own members added at this call.
-  BoundWire.GcHandle.csharpHelperMembers().forEach { line -> appendLine(line) }
+  helper.boundBoxes.map { bound -> bound.wire }.csharpHelperMembers()
+    .forEach { line -> appendLine(line) }
   renderAnyWire(helper)
   appendLine("        internal static T Materialize<T>(IntPtr handle)")
   appendLine("        {")

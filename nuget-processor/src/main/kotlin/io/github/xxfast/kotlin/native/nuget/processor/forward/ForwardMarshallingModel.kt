@@ -243,17 +243,14 @@ internal sealed interface BridgeType {
    * @param implementable ADR-085 admissibility: a `mint{Iface}Bridge` exists, so a plain Kotlin
    *   implementation can be handed OUT. False means parameter positions only; a return position
    *   takes the named `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE` skip.
-   * @param simpleNameCollides another manifest entry shares this interface's simple C# name, so a
-   *   name minted per bound type (the async End thunk) spells the full C# name instead.
    * @param wire how a value of this type crosses; every spelling of it lives in
-   *   `ForwardBoundWire.kt`.
+   *   `ForwardBoundWire.kt`. No default, so every construction names its wire.
    */
   data class BoundInterface(
     val qualifiedName: kotlin.String,
     val csharpType: kotlin.String,
     val implementable: kotlin.Boolean = true,
-    val simpleNameCollides: kotlin.Boolean = false,
-    val wire: BoundWire = BoundWire.GcHandle,
+    val wire: BoundWire,
   ) : BridgeType
 
   /**
