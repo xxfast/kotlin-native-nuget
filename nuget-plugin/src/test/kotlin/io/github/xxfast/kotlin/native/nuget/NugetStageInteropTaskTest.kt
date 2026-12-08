@@ -102,6 +102,50 @@ class NugetStageInteropTaskTest {
     assertEquals(22621, stage.projectionSdkBuild.get())
   }
 
+  // A resolved graph, not only a declared coordinate: the projection arrives transitively through
+  // an ordinary library, so only the walk over selected components can find it.
+  @Test fun `a projection resolved transitively turns on the gate with its selected build`(
+    @TempDir repo: File,
+  ) {
+    fun pom(group: String, name: String, version: String, dependency: String = "") {
+      val dir = File(repo, "${group.replace('.', '/')}/$name/$version")
+      dir.mkdirs()
+      File(dir, "$name-$version.pom").writeText(
+        """
+        <project xmlns="http://maven.apache.org/POM/4.0.0">
+          <modelVersion>4.0.0</modelVersion>
+          <groupId>$group</groupId>
+          <artifactId>$name</artifactId>
+          <version>$version</version>
+          <packaging>pom</packaging>
+          $dependency
+        </project>
+        """.trimIndent(),
+      )
+    }
+    pom("io.github.compose-fluent", "winrt-projections-windows-sdk-mingwx64", "10.0.26100.0")
+    pom(
+      "demo", "widgets", "1.0",
+      "<dependencies><dependency><groupId>io.github.compose-fluent</groupId>" +
+        "<artifactId>winrt-projections-windows-sdk-mingwx64</artifactId>" +
+        "<version>10.0.26100.0</version></dependency></dependencies>",
+    )
+    val project: Project = ProjectBuilder.builder().build()
+    project.repositories.maven { it.setUrl(repo.toURI()) }
+    project.plugins.apply("org.jetbrains.kotlin.multiplatform")
+    project.plugins.apply("io.github.xxfast.kotlin.native.nuget")
+    project.extensions.getByType(KotlinMultiplatformExtension::class.java)
+      .mingwX64 { binaries { sharedLib { baseName = "test" } } }
+    project.dependencies.add("mingwX64MainImplementation", "demo:widgets:1.0")
+    project.extensions.getByType(NugetExtension::class.java).publish {
+      it.packageId.set("TestLibrary")
+    }
+    (project as ProjectInternal).evaluate()
+    val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
+    assertTrue(stage.winrtSuperset.get())
+    assertEquals(26100, stage.projectionSdkBuild.get())
+  }
+
   @OptIn(ExperimentalNugetWinRTApi::class)
   @Test fun `the DSL build wins over the resolved projection`() {
     val project: Project = ProjectBuilder.builder().build()
