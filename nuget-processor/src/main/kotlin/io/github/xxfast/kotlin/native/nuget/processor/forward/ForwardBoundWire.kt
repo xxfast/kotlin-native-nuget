@@ -151,6 +151,6 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
           "nuget${qualifiedName.substringAfterLast('.')}HandleOut($invocation)"
   }
 
-/** Kotlin: [handleOutExpression] for a nullable [invocation], a null handing out the null pointer. */
+/** Kotlin: [handleOutExpression] for a nullable [invocation], null handing out the null pointer. */
 internal fun BridgeType.BoundInterface.nullableHandleOutExpression(invocation: String): String =
   "$invocation?.let { ${handleOutExpression("it")} }"

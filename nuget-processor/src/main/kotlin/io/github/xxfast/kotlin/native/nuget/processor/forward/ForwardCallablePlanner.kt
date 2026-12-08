@@ -1762,7 +1762,9 @@ internal class ForwardCallablePlanner(
         // shipped value-class route spells its arguments inline with no prelude, so it named a
         // local it never declared (CS0103). On the ordinary route the member gains an error slot.
         val takesPrelude: Boolean = method.parameters.any { parameter ->
-          val type: BridgeType = classifier.classifyParameter(parameter.type.resolve()).unwrapNullable()
+          val type: BridgeType = classifier
+            .classifyParameter(parameter.type.resolve())
+            .unwrapNullable()
           type is BridgeType.BoundInterface || type is BridgeType.Collection ||
             type == BridgeType.ByteArray || type is BridgeType.Interface ||
             type is BridgeType.DataValue

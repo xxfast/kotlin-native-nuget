@@ -1478,8 +1478,8 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
 
   ForwardPlanSkipReason.BOUND_INTERFACE_POSITION ->
     "a bound C# interface is marshalled at parameter, return and property positions, nullable " +
-        "ones included, but not yet as a collection element; expose the value at one of those " +
-        "positions instead"
+        "ones included, but not yet as a collection element, a suspend result, a Flow element " +
+        "or an Any value; expose the value at one of those positions instead"
 
   // Names the sealed type, because the reason line cannot. ADR-105 scope (d) closed the position
   // half of this reason and ADR-112 narrowed it again: what is left is a sealed type with no

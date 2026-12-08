@@ -295,7 +295,8 @@ class Tier1BoundInterfacePositionTest {
 
     val cs: String = result.generatedCSharp
     listOf("Lodge(", "LodgeLaterAsync(").forEach { method ->
-      val start: Int = cs.indexOf("public ${if (method == "Lodge(") "string" else "Task<string>"} $method")
+      val returnType: String = if (method == "Lodge(") "string" else "Task<string>"
+      val start: Int = cs.indexOf("public $returnType $method")
       assertTrue(start >= 0, "expected $method in the C#:\n$cs")
       val body: String = cs.substring(start, cs.indexOf("\n        }\n", start))
       val declared: Int = body.indexOf("IntPtr feedableHandle = IntPtr.Zero;")
@@ -434,12 +435,15 @@ class Tier1BoundInterfacePositionTest {
     assertTrue(
       palsSetter.indexOf(give) < palsSetter.indexOf("valueHandle = NugetMarshal.CreateList(") &&
         free in palsSetter,
-      "expected the receiver given before the list is built, and freed in the finally:\n$palsSetter",
+      "expected the receiver given before the list is built, " +
+        "and freed in the finally:\n$palsSetter",
     )
     val weight: String = member(cs, "public int? Weight")
-    val presence: Int = weight.indexOf("Native_IfeedableGetWeight(receiverHandle, out IntPtr error);")
+    val presence: Int =
+      weight.indexOf("Native_IfeedableGetWeight(receiverHandle, out IntPtr error);")
     val regiven: Int = weight.indexOf(give, presence)
-    val value: Int = weight.indexOf("Native_IfeedableGetWeightValue(receiverHandle, out IntPtr error2);")
+    val value: Int =
+      weight.indexOf("Native_IfeedableGetWeightValue(receiverHandle, out IntPtr error2);")
     assertTrue(
       presence >= 0 && weight.indexOf(handOver, presence) < regiven && regiven < value &&
         weight.indexOf(handOver, value) > value,
@@ -498,17 +502,24 @@ class Tier1BoundInterfacePositionTest {
       "expected every Flow member to bind; kspWarnings=${result.kspWarnings}",
     )
     val cs: String = result.generatedCSharp
-    val gives: List<String> = Regex("""[^\n]*GCHandle\.ToIntPtr\(GCHandle\.Alloc\((f|receiver)\)\)[^\n]*""")
-      .findAll(cs).map { it.value.trim() }.toList()
+    val gives: List<String> =
+      Regex("""[^\n]*GCHandle\.ToIntPtr\(GCHandle\.Alloc\((f|receiver)\)\)[^\n]*""")
+        .findAll(cs).map { it.value.trim() }.toList()
     assertTrue(gives.size >= 10, "expected a give per Flow call site:\n${gives.joinToString("\n")}")
     assertTrue(
       gives.all { line -> Regex("""^(f|receiver)Handle = GCHandle""").containsMatchIn(line) },
       "expected every give to be a hoisted statement, never inline in a call:\n" +
         gives.joinToString("\n"),
     )
-    val frees: Int = Regex("""if \((f|receiver)Handle != IntPtr\.Zero\) GCHandle\.FromIntPtr\((f|receiver)Handle\)\.Free\(\);""")
+    val frees: Int = Regex(
+      """if \((f|receiver)Handle != IntPtr\.Zero\) """ +
+        """GCHandle\.FromIntPtr\((f|receiver)Handle\)\.Free\(\);""",
+    )
       .findAll(cs).count()
-    assertTrue(frees == gives.size, "expected a finally free per give: ${gives.size} gives, $frees frees")
+    assertTrue(
+      frees == gives.size,
+      "expected a finally free per give: ${gives.size} gives, $frees frees",
+    )
     assertCompiles(result)
   }
 
@@ -555,7 +566,8 @@ class Tier1BoundInterfacePositionTest {
     val value: Int = keeper.indexOf("(bound.menagerie.nugetIFeedableValue(value)).let {")
     assertTrue(
       value >= 0 && value < keeper.indexOf("Gate(receiver)"),
-      "expected the setter's bound value read ahead of the receiver's lowering:\n${keeper.take(600)}",
+      "expected the setter's bound value read ahead of the receiver's lowering:\n" +
+        keeper.take(600),
     )
   }
 
