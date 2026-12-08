@@ -103,13 +103,15 @@ internal fun BridgeType.valueClassUnderlyingRole(): ForwardValueClassUnderlying 
   BridgeType.Duration,
   BridgeType.Uuid,
   is BridgeType.Interface,
+  // ADR-245: a bound C# interface or a WinRT runtime class, on its own wire at every position the
+  // value class reaches, so its preludes and releases are the underlying's.
+  is BridgeType.BoundInterface,
   is BridgeType.ValueClass,
   BridgeType.ByteArray,
   is BridgeType.Collection,
     -> ForwardValueClassUnderlying.WIRE
   BridgeType.Unit,
   is BridgeType.Throwable,
-  is BridgeType.BoundInterface,
   is BridgeType.Callback,
   is BridgeType.AsyncCallback,
   is BridgeType.FlowSource,
@@ -211,7 +213,8 @@ internal data class ForwardValueClassView(val declared: BridgeType) {
     }
     val innermost: BridgeType = chain.last().underlying
     val guarded: Boolean = innermost == BridgeType.ByteArray ||
-        innermost is BridgeType.Collection || innermost is BridgeType.Interface
+        innermost is BridgeType.Collection || innermost is BridgeType.Interface ||
+        innermost is BridgeType.BoundInterface
     if (!guarded) return if (isNullable) "($value?.$properties)" else "$value.$properties"
     val structName: String = chain.first().qualifiedName.substringAfterLast('.')
     if (!isNullable) return valueClassUnderlyingOrThrow(value, properties, structName, parameter)

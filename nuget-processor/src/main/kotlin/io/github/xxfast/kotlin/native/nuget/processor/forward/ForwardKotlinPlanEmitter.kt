@@ -2156,9 +2156,11 @@ private fun declaredInvocationExpression(
           "Value-class member plan ${plan.invocation.symbol} has no public receiver"
         }
         // ADR-235: a WIRE receiver arrives as its innermost underlying; its own lowering re-wraps
-        // the whole value class chain, so each `init` runs inside this export's error slot.
+        // the whole value class chain, so each `init` runs inside this export's error slot. A
+        // bound underlying was read first into its `let` local ([lowered] names it), and a second
+        // read would take the transferred handle twice.
         val rewrapped: String = if (self.view != null) {
-          loweredArgument(self)
+          lowered(self)
         } else {
           val type: BridgeType.ValueClass = self.type as BridgeType.ValueClass
           "$construction(${valueClassUnderlyingLowering(self.ref, type.underlying)})"

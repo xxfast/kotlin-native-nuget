@@ -6,7 +6,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTHelper
 /**
  * ADR-245 decisions 4 and 12, ADR-246 rule (a): the WinRT half of a marked `Interop.cs`, as one
  * post-pass over the rendered text. Every generated member that names a WinRT type in its
- * signature carries `[Experimental("KNNUGETWINRT001")]`; every member that names one anywhere, or
+ * signature, or a generated type over one, carries `[Experimental("KNNUGETWINRT001")]`; every
+ * member that names one anywhere, or
  * calls one that does, and every `[DllImport]` only such members call, sits in its own
  * `#region knnuget winrt` region, so a consumer without the Windows projection compiles none of
  * it (the single-producer case, where rule (b) has no other producer to compare against). The file
@@ -254,6 +255,23 @@ private class WinRTMemberPass(
     Array(lines.size) { index -> result[index].sortedBy { region -> region.close - region.open } }
   }
 
+  /**
+   * A generated type whose own head names a WinRT type (a value class's record struct over a
+   * runtime class) is experimental itself, so a member whose signature names it is too. Matched
+   * in its `global::`-qualified spelling only, the one signatures use, so a member that merely
+   * shares the type's name never matches.
+   */
+  private val experimentalTypes: List<Regex> by lazy {
+    bodies.flatMap { body -> body.members }
+      .filter { chunk ->
+        chunk.gated && isTypeHead(lines[chunk.head]) &&
+          patterns.any { it.containsMatchIn(lines[chunk.head]) }
+      }
+      .map { chunk ->
+        Regex("::(?:\\w+\\.)*" + Regex.escape(typeName(lines[chunk.head])) + "(?!\\w)")
+      }
+  }
+
   private fun wrap(chunk: Chunk, indent: Int, owner: String?) {
     val pad: String = " ".repeat(indent)
     val key = "member:${owner ?: rootNamespace}.${chunk.name}"
@@ -261,7 +279,8 @@ private class WinRTMemberPass(
     val head: String = lines[chunk.head]
     // An `extension(...)` block takes no attribute (CS7014): each member inside it does.
     val experimental: List<Pair<Int, Int>> = when {
-      isExtern(chunk) || patterns.none { it.containsMatchIn(head) } -> emptyList()
+      isExtern(chunk) || (patterns + experimentalTypes).none { it.containsMatchIn(head) } ->
+        emptyList()
       !isExtensionHead(head) -> listOf(chunk.head to indent)
       else -> {
         val open: Int = (chunk.head until chunk.end)

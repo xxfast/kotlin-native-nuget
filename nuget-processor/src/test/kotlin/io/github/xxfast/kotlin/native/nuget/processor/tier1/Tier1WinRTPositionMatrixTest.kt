@@ -117,6 +117,14 @@ class Tier1WinRTPositionMatrixTest {
       "public static int Shadow(this $MEDIA receiver, $MEDIA nugetBound0, int? receiver_ = null)",
       // A value class's secondary constructor taking a runtime class.
       "public Take($MEDIA source, int offset)",
+      // A value class over a runtime class, a record struct riding the COM wire as a view.
+      "public readonly record struct Reel($MEDIA Source)",
+      "public string Label()",
+      "public global::Interop.Reel With($MEDIA other)",
+      "public int Hold(global::Interop.Reel reel)",
+      "public global::Interop.Reel Pick()",
+      "public global::Interop.Reel? MaybeReel(global::Interop.Reel? reel)",
+      "public global::Interop.Reel? ReelSlot",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
   }
 
@@ -143,12 +151,19 @@ class Tier1WinRTPositionMatrixTest {
       "@CName(\"library_tier1_winrtmatrix__editor_rename\")" to listOf("nugetBound0"),
       // The value-class secondary constructor, which reads its bound input first.
       "tier1.winrtmatrix.Take(nugetBound0, offset)" to listOf("source"),
+      // A value class over a runtime class: its receiver, and an argument beside it.
+      "@CName(\"library_tier1_winrtmatrix__reel_label\")" to listOf("value"),
+      "@CName(\"library_tier1_winrtmatrix__reel_with\")" to listOf("value", "other"),
+      "@CName(\"library_tier1_winrtmatrix__editor_hold\")" to listOf("reel"),
     ).forEach { (marker, slots) ->
       val body: String = export(marker)
       slots.forEach { slot ->
         val release = "WinRTPlatformApi.releaseRaw(io.github.composefluent.winrt.runtime." +
           "RawAddress($slot.toLong()))"
         assertEquals(1, body.split(release).size - 1, "expected one release of `$slot`:\n$body")
+        // Read once too: a second read of a transferred GCHandle would free it twice.
+        val read = "RawAddress($slot.toLong()))!!"
+        assertEquals(1, body.split(read).size - 1, "expected one read of `$slot`:\n$body")
       }
     }
   }
@@ -221,10 +236,9 @@ class Tier1WinRTPositionMatrixTest {
       },
       "expected the ILoader implementer bridge refused; kspWarnings=${matrix.kspWarnings}",
     )
-    // Positions closed to every type, WinRT or not, keep their own reason: a value class over a
-    // reference type with no value-class wire (and a member taking one), and a `Flow` parameter
-    // of a plain class method.
-    listOf("winrtmatrix.Reel:", "Editor.hold:", "Editor.feed:").forEach { member ->
+    // A position closed to every type, WinRT or not, keeps its own reason: a `Flow` parameter of
+    // a plain class method.
+    listOf("Editor.feed:").forEach { member ->
       assertTrue(
         matrix.kspWarnings.any { warning -> "[nuget:SKIPPED_" in warning && member in warning },
         "expected $member to skip by name; kspWarnings=${matrix.kspWarnings}",
@@ -233,17 +247,21 @@ class Tier1WinRTPositionMatrixTest {
     val cs: String = code(matrix.generatedCSharp)
     listOf("Attempt(", "Batch(", "Index(", "Stream(", "Relay(", "Register(", "LaterAsync(",
       "AwaitAsync(", "DrainAsync(", "OpenAsync(", "FetchAsync(", "FetchMaybeAsync(",
-      "StreamMaybe(", "LoadAsync(", "LoadMaybeAsync(", "Watch(", "Hold(").forEach { head ->
+      "StreamMaybe(", "LoadAsync(", "LoadMaybeAsync(", "Watch(").forEach { head ->
       assertTrue(" $head" !in cs, "expected `$head` absent:\n$cs")
     }
     assertTrue("public Task<int> RestAsync(" in cs, "expected a plain suspend member to bind:\n$cs")
   }
 
-  /** ADR-245 decision 12: a member whose signature names a WinRT type is experimental. A C# 14
-   *  `extension(...)` block takes no attribute (CS7014), so each member inside one does. */
+  /** ADR-245 decision 12: a member whose signature names a WinRT type, or the record struct of a
+   *  value class over one, is experimental; so is that struct, which covers its own members. A
+   *  C# 14 `extension(...)` block takes no attribute (CS7014), so each member inside one does. */
   @Test
   fun `every member naming a WinRT type is experimental, extension members included`() {
     val lines: List<String> = code(matrix.generatedCSharp).lines()
+    val struct: Int = lines.indexOfFirst { "public readonly record struct Reel(" in it }
+    val structEnd: Int = (struct until lines.size).first { index -> lines[index] == "    }" }
+    assertTrue(struct > 0 && experimental(lines, struct), "expected the Reel struct experimental")
     val heads: List<Int> = lines.indices.filter { index ->
       val line: String = lines[index].trim()
       // An interface member has no modifier; it sits at type-member depth, a local deeper.
@@ -251,7 +269,8 @@ class Tier1WinRTPositionMatrixTest {
         lines[index].startsWith(" ".repeat(8) + line) && lines[index].length - line.length == 8 &&
         Regex("""^(bool|void|$MEDIA_PATTERN)\b""").containsMatchIn(line)
       member && " extern " !in line && !line.startsWith("public sealed class") &&
-        (MEDIA in line || "global::System.Uri" in line)
+        index !in struct..structEnd &&
+        (MEDIA in line || "global::System.Uri" in line || "global::Interop.Reel" in line)
     }
     assertTrue(heads.size > 20, "expected the matrix's WinRT members; found ${heads.size}")
     heads.forEach { head -> assertTrue(experimental(lines, head), "not experimental: ${lines[head]}") }
@@ -345,7 +364,10 @@ class Tier1WinRTPositionMatrixTest {
       }
 
       @JvmInline
-      value class Reel(val source: MediaSource)
+      value class Reel(val source: MediaSource) {
+        fun label(): String = "reel"
+        fun with(other: MediaSource): Reel = Reel(other)
+      }
 
       class Editor(val first: MediaSource, val speed: Int = 1) {
         fun trim(source: MediaSource, start: Int = 0, end: Int = 10): MediaSource = source
@@ -370,6 +392,9 @@ class Tier1WinRTPositionMatrixTest {
         fun streamMaybe(): Flow<MediaSource?> = emptyFlow()
         fun rename(nugetBound0: MediaSource, nugetBound1: Int = 0): MediaSource = nugetBound0
         fun hold(reel: Reel): Int = 0
+        fun pick(): Reel = Reel(first)
+        fun maybeReel(reel: Reel?): Reel? = reel
+        var reelSlot: Reel? = null
         companion object {
           fun blank(): MediaSource = error("none")
         }
