@@ -660,7 +660,9 @@ class Tier1WinRTPositionMatrixTest {
     )
     listOf(".title:", ".length:").forEach { name ->
       assertTrue(
-        review.kspWarnings.any { warning -> "SKIPPED_" in warning && name in warning },
+        review.kspWarnings.any { warning ->
+          "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && name in warning
+        },
         "expected `$name` to skip by name; kspWarnings=${review.kspWarnings}",
       )
     }

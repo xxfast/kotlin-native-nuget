@@ -166,10 +166,22 @@ class Tier1WinRTAsyncCollectionTest {
     runs.forEach { (run, pkg) ->
       assertTrue(run.kspErrors.isEmpty(), "expected no error in $pkg; kspErrors=${run.kspErrors}")
       assertTrue(run.compiledClean, "expected the Kotlin to compile: ${run.compileErrors}")
-      val unnamed: List<String> = run.kspWarnings.filter { warning ->
-        pkg in warning && "Skipping" in warning && "[nuget:SKIPPED_" !in warning
+      // Only the nullable map key skips, and it names the reason: a .NET dictionary has no null
+      // key. Everything else binds.
+      val skipped: List<String> = run.kspWarnings.filter { warning -> "Skipping" in warning }
+      val expected: Map<String, String> = mapOf(
+        "${pkg}Odd.keysMaybe:" to "SKIPPED_UNSUPPORTED_RETURN",
+        "${pkg}Odd.keysMaybeIn:" to "SKIPPED_UNSUPPORTED_INPUT",
+      )
+      assertTrue(skipped.size == expected.size, "expected only the null keys to skip: $skipped")
+      expected.forEach { (declaration, kind) ->
+        assertTrue(
+          skipped.any { warning ->
+            "[nuget:$kind] Skipping $declaration" in warning && "cannot hold a null key" in warning
+          },
+          "expected $kind for $declaration: $skipped",
+        )
       }
-      assertTrue(unnamed.isEmpty(), "expected every skip in $pkg to carry its code: $unnamed")
     }
     listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
       val build: Tier1CSharpBuild =
@@ -192,11 +204,22 @@ class Tier1WinRTAsyncCollectionTest {
     assertTrue(run.kspErrors.isEmpty(), "expected no error; kspErrors=${run.kspErrors}")
     assertTrue(run.compiledClean, "expected the Kotlin to compile: ${run.compileErrors}")
     val skipped: List<String> = run.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
-    listOf("fetch", "stream", "playlist", "queue", "keyed", "attempt", "playlistProp").forEach {
-      member ->
+    // The implementable twin binds every member, so the missing mint bridge is the one cause:
+    // every skip names it, the generic input, return and property codes included.
+    val named = "[nuget:SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE]"
+    val loader = "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE] Skipping tier1.boundnomint.Loader:"
+    val unnamed: List<String> =
+      skipped.filterNot { warning -> named in warning || loader in warning }
+    assertTrue(unnamed.isEmpty(), "expected every skip to name the missing mint: $unnamed")
+    listOf(
+      "fetch", "stream", "playlist", "queue", "keyed", "attempt", "playlistProp", "indexProp",
+      "drain", "relay", "feed", "feedMaybe", "awaitMaybe", "register", "inspectAll", "gather",
+      "inspectIndex", "playlistLater", "queueLater", "playlistFlow", "watchAll", "attemptLater",
+      "suppliers", "awaitAll", "onEach",
+    ).forEach { member ->
       assertTrue(
-        skipped.any { warning -> "Studio.$member:" in warning },
-        "expected Studio.$member to skip: $skipped",
+        skipped.any { warning -> named in warning && "Studio.$member:" in warning },
+        "expected Studio.$member to skip by name: $skipped",
       )
     }
     val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(run, CONSUMER_FEEDABLE)

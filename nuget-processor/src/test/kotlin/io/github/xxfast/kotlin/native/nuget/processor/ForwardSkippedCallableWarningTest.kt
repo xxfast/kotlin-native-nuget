@@ -270,7 +270,7 @@ class ForwardSkippedCallableWarningTest {
       ForwardCallableCatalogEntry.Skipped(
         symbol = "com.example.Api.provide",
         reason = ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE,
-      ) to "it returns a bound C# interface that Kotlin cannot implement",
+      ) to "a bound C# interface that Kotlin cannot implement crosses only as a plain parameter",
       // ADR-064 amendment: an owner kind, not a type. The interface reads its own sentence,
       // because its C# twin is an `interface`, which is given no statics at all.
       ForwardCallableCatalogEntry.Skipped(
