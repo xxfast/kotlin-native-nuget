@@ -387,7 +387,8 @@ class Tier1WinRTEnumTest {
    * enum on the way, wherever the enum sits in it, and must leave no `typeof` row behind: one the
    * consumer's projection lacks would fail its build for a member it never got. And `Any` carries
    * an enum only where a bound member names it: here none does, so `Boxed()` reaches C# as an
-   * opaque `KotlinObject`, and a C# enum passed to `Raw` reaches Kotlin as a managed object.
+   * opaque `KotlinObject`, and a C# enum passed to `Raw` reaches Kotlin as a managed object. The
+   * enum a bound member does name in the same module keeps its rows.
    */
   @Test
   fun `an enum no bound member names gets no erased rows`() {
@@ -398,9 +399,11 @@ class Tier1WinRTEnumTest {
 
           import windows.media.core.MediaSourceState
           import windows.security.cryptography.certificates.ChainValidationResult
+          import windows.storage.FileAttributes
 
           class Desk {
             fun title(): String = "Mylo"
+            fun attributes(): FileAttributes = FileAttributes.Archive
             fun boxed(): Any = ChainValidationResult.Revoked
             fun raw(value: Any): Int = (value as ChainValidationResult).abiValue
             fun first(verdict: ChainValidationResult, state: MediaSourceState): Int = 0
@@ -425,6 +428,8 @@ class Tier1WinRTEnumTest {
     val cs: String = code(result.generatedCSharp)
     assertTrue("public object Boxed()" in cs, "expected the Any members to bind:\n$cs")
     assertTrue(VERDICT !in cs, "expected no row naming the enum:\n$cs")
+    val kept = "[typeof($ATTRIBUTES)] = static handle =>"
+    assertTrue(kept in cs, "expected the bound enum's `$kept` row:\n$cs")
     gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
       assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
     }
