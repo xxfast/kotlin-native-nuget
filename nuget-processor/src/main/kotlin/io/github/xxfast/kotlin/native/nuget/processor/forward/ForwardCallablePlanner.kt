@@ -319,11 +319,6 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  widens to a `DateTimeOffset`. */
   WINRT_NON_BLITTABLE_STRUCT(droppedFromCSharp = true),
 
-  /** Review of #632: a `kotlin-winrt` interface a runtime class activates through (its
-   *  `StaticInterfaces` or `ActivationFactory` names it, as `AppInfo` names `IAppInfoStatics`).
-   *  CsWinRT makes such an interface internal in some SDK builds and generations, so a member
-   *  naming it breaks the consumer's build where it does. */
-  WINRT_ACTIVATION_INTERFACE(droppedFromCSharp = true),
   /** Review of #632: a `kotlin-winrt` type the name table marks hidden from C#, whatever its kind
    *  (`KotlinWinRTContract.HIDDEN_REASONS`): the consumer's C# projection cannot name it, so a
    *  member naming it would break the consumer's build. Today an activation interface, one a
