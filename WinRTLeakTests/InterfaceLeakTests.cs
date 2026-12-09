@@ -237,9 +237,9 @@ public class InterfaceLeakTests
         Func<IBuffer, bool> check = pantry.Checker();
         for (int i = 0; i < Crossings; i++)
         {
-            Assert.Throws<KotlinException>(() => pantry.CapacityOf(pretender));
-            Assert.Throws<KotlinException>(() => check(pretender));
-            Assert.Throws<KotlinException>(() => pantry.TotalCapacity([pretender]));
+            Assert.Throws<InvalidCastException>(() => pantry.CapacityOf(pretender));
+            Assert.Throws<InvalidCastException>(() => check(pretender));
+            Assert.Throws<InvalidCastException>(() => pantry.TotalCapacity([pretender]));
         }
     }
 
@@ -259,7 +259,7 @@ public class InterfaceLeakTests
     {
         for (int i = 0; i < Crossings; i++)
         {
-            Assert.Throws<KotlinException>(
+            Assert.Throws<InvalidCastException>(
                 () => pantry.CapacityOfBothAsync(pretender, tray).GetAwaiter().GetResult());
         }
     }
@@ -278,7 +278,7 @@ public class InterfaceLeakTests
     {
         for (int i = 0; i < Crossings; i++)
         {
-            Assert.Throws<KotlinException>(
+            Assert.Throws<InvalidCastException>(
                 () => pretender.CapacityWithAsync(tray).GetAwaiter().GetResult());
         }
     }
