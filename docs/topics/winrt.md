@@ -100,6 +100,63 @@ Kotlin.
 Each side owns its own reference. Disposing the Kotlin `Clip` releases Kotlin's hold and never
 closes the shared `MediaSource`.
 
+## Interfaces
+
+A non-generic `kotlin-winrt` interface (`IBuffer`, `IMediaPlaybackSource`) crosses at every position a runtime class does, as the CsWinRT projected interface over the same COM object. Its members are `[Experimental("KNNUGETWINRT001")]` and Windows-only, like a runtime class.
+
+```kotlin
+private class Bowl(override val capacity: UInt) : IBuffer {
+  override var length: UInt = 0u
+}
+
+class Pantry(capacity: Int) {
+  private val bowl: IBuffer = Bowl(capacity.toUInt())
+
+  fun bowl(): IBuffer = bowl
+  fun isOwnBowl(candidate: IBuffer): Boolean = candidate === bowl
+  fun capacityOf(candidate: IBuffer): Int = candidate.capacity.toInt()
+}
+```
+
+```C#
+public global::Windows.Storage.Streams.IBuffer Bowl()
+public bool IsOwnBowl(global::Windows.Storage.Streams.IBuffer candidate)
+```
+
+A Kotlin class that implements the interface can be returned or passed at an interface-typed position. C# gets a CsWinRT object that casts to the interface, the same C# object on every crossing of the same Kotlin object, and handing it back gives Kotlin its own instance (`===`). A projected runtime class at an interface position arrives as the real class: `Buffer` for `IBuffer`, `MediaSource` for `IMediaPlaybackSource`.
+
+A C# class that implements the projected interface can be passed into Kotlin. Kotlin reads and writes through it, and handing it back gives C# the very object. Declare it `partial`, as CsWinRT's source generator wants:
+
+```C#
+private sealed partial class Tray(uint capacity) : IBuffer
+{
+    public uint Capacity => capacity;
+    public uint Length { get; set; }
+}
+
+var tray = new Tray(40);
+pantry.CapacityOf(tray);          // 40, read by Kotlin through the interface
+Assert.Same(tray, pantry.Echo(tray));
+```
+
+Kotlin may keep a C# implementation it was given, so each crossing holds one COM reference, owned by the Kotlin wrapper, until Kotlin's garbage collector runs.
+
+At an `Any` position a Kotlin implementation arrives in C# as a Kotlin object, not as the interface, while a projected object arrives as its projected class.
+
+An exported Kotlin class that implements a WinRT interface stays an ordinary class whose C# wrapper does not implement the interface (`SKIPPED_UNEXPORTED_SUPERTYPE`). Expose the value typed as the interface instead.
+
+Three interface shapes skip:
+
+| Kotlin | Diagnostic |
+|---|---|
+| `IClosable` (`kotlin-winrt` projects it with no `TYPE_HANDLE` or `wrap`), and any generic WinRT interface | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| an interface the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
+| a non-`Windows.*` interface with no declared projection | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
+
+## First WinRT calls from several threads
+
+`kotlin-winrt` 0.1.0 fills its type registry from lazy initialization with no lock. If two threads make their first WinRT calls at the same time, the registry can be corrupted for the rest of the process: every later WinRT access then fails with "There was an error during file or class initialization" (`FileFailedToInitializeException`). Make the first WinRT calls from one thread. This is an upstream defect; it is not reported yet.
+
 ## What skips today
 
 A skipped member is absent from the C# surface, the build still succeeds, and the warning names the

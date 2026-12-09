@@ -217,6 +217,9 @@ Primitive types follow the standard [Kotlin/Native C interop mappings](https://k
 | `kotlin-winrt` runtime class (`MediaSource`) at a parameter, return, property, receiver or lambda position | → | the CsWinRT type, `Windows.Media.Core.MediaSource` | The same COM object, no annotation, `[Experimental]`; only a `-windows` consumer sees it. `suspend`, `Flow`, `Result` and collection positions skip, named. | [Windows Runtime objects](winrt.md) |
 | value class over a `kotlin-winrt` runtime class | → | `record struct` over the projected type | Crosses as the source's pointer, experimental; `default(Reel)` throws `ArgumentException`. Not in collections, `suspend`, `Flow` or `Result` yet. | [Windows Runtime objects](winrt.md) |
 | `kotlin-winrt` mapped class (`Windows.Foundation.Uri`) | → | `System.Uri` | Experimental, same positions as a runtime class; every crossing makes a new WinRT object, so compare by value. | [Windows Runtime objects](winrt.md) |
+| `kotlin-winrt` interface (`IBuffer`) at any position a runtime class crosses | → | the CsWinRT projected interface, `Windows.Storage.Streams.IBuffer` | Same COM object, `[Experimental]`, `-windows` only; `IClosable` and generic interfaces skip, named. | [Windows Runtime objects](winrt.md) |
+| Kotlin class implementing a `kotlin-winrt` interface, typed as that interface | → | a CsWinRT object that casts to it | The same C# object on each crossing; at `Any` it stays a Kotlin object. An exported class's wrapper does not implement it. | [Windows Runtime objects](winrt.md) |
+| C# class implementing a projected interface, passed to Kotlin | ← | the same C# object, read and written by Kotlin | Declare the class `partial`; it comes back as itself. Kotlin holds one COM reference per crossing until its collector runs. | [Windows Runtime objects](winrt.md) |
 
 ## Runtime and packaging
 
