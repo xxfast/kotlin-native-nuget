@@ -6928,6 +6928,9 @@ internal fun BridgeType.unsupportedTypeDetail(): String? =
       "$ARITY_REFUSAL_MARKER${unsupported.reason}"
     } else if (unsupported.isGenericRefusal) {
       "${unsupported.rendered}$GENERIC_REFUSAL_SEPARATOR${unsupported.reason}"
+    } else if (unsupported.boundRefusal == ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP) {
+      // Review of #632: which table mark hid the type reaches the warning, the same shape.
+      "${unsupported.rendered}$GENERIC_REFUSAL_SEPARATOR${unsupported.reason}"
     } else {
       unsupported.rendered
     }

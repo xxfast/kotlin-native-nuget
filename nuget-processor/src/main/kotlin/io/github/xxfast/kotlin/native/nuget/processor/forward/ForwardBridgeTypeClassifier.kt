@@ -836,11 +836,6 @@ internal class ForwardBridgeTypeClassifier(
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
-    // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
-    // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3). The table marks it, not the kind.
-    row.hiddenFromCSharp()?.let { why ->
-      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
-    }
     val signed: String? = signature
       ?.takeIf { runtimeClass }
       ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
@@ -864,6 +859,13 @@ internal class ForwardBridgeTypeClassifier(
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
         "kotlin-winrt projects `${row.name}` with no TYPE_HANDLE or wrap to adopt it through",
       )
+    }
+    // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
+    // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3, `IStorageProviderUICommand` is
+    // absent from the 19041 reference). The table marks it, not the kind. Last, so every refusal
+    // above keeps its own code.
+    row.hiddenFromCSharp()?.let { why ->
+      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
     }
     val mapped: String? = KotlinWinRTContract.MAPPED_CLASSES[row.name]
     val kind: ComKind = when {

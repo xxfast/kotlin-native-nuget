@@ -120,6 +120,8 @@ internal object KotlinWinRTContract {
   val HIDDEN_REASONS: Map<String, String> = mapOf(
     "ACTIVATION" to "a runtime class's statics or factory interface, which CsWinRT may make " +
       "internal (`IAppInfoStatics` for 26100 and in CsWinRT 3)",
+    "ABSENT" to "not public in the pinned C# Windows SDK references the package compiles " +
+      "against (10.0.19041, and CsWinRT 3 for 10.0.26100)",
   )
 }
 
@@ -134,8 +136,10 @@ internal data class WinRTName(val kind: String, val name: String, val hidden: St
  * Review of #632: why the consumer's C# projection cannot name this row's type, or null when it
  * can. The one check for every kind: a runtime class, interface, enum, struct or delegate row.
  */
-internal fun WinRTName.hiddenFromCSharp(): String? =
-  hidden?.let { token -> "`$name` is ${KotlinWinRTContract.HIDDEN_REASONS.getValue(token)}" }
+internal fun WinRTName.hiddenFromCSharp(): String? = hidden
+  // CsWinRT maps `Uri` to `System.Uri`: absent from the references, it still crosses (ADR-245).
+  ?.takeUnless { token -> token == "ABSENT" && name in KotlinWinRTContract.MAPPED_CLASSES }
+  ?.let { token -> "`$name` is ${KotlinWinRTContract.HIDDEN_REASONS.getValue(token)}" }
 
 /**
  * Reads the `nuget.winrtNames` table: the header line, then `<Kotlin FQN>\t<KIND>\t<WinRT name>`
