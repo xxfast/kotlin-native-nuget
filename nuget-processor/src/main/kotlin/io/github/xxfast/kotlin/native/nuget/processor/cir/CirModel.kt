@@ -1026,6 +1026,9 @@ internal data class CirCallbackDelegate(
   val name: String,
   val paramList: String,
   val returnType: String,
+  // ADR-245: the statement that frees payload slot N (the thunk's `aN`) when the delegate never
+  // runs, for a slot that is not a `NugetHandles.retain` box. Every other `IntPtr` slot is one.
+  val slotReleases: Map<Int, String> = emptyMap(),
 )
 
 /**

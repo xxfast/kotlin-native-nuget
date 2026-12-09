@@ -13,7 +13,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundBoxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.handleOutExpression
-import io.github.xxfast.kotlin.native.nuget.processor.forward.valueExpression
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinTakeExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.managedExceptionLowering
 import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableEnvelopeExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableFromTextExport
@@ -72,7 +72,7 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
         .addAnnotation(cNameAnnotation(box, owner))
         .addParameter("gcHandle", cOpaquePointer)
         .returns(cOpaquePointer)
-        .addCode("return NugetHandles.retain(${bound.valueExpression("gcHandle")})\n")
+        .addCode("return NugetHandles.retain(${bound.kotlinTakeExpression("gcHandle")})\n")
         .build(),
     )
     val unbox: String = symbols.boundUnboxExport(bound)

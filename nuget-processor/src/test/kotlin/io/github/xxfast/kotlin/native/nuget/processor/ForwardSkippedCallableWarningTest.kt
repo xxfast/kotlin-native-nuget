@@ -441,6 +441,11 @@ class ForwardSkippedCallableWarningTest {
         // catalog's drop-reporting path carries it, which is the only thing that reports it at all;
         // unlike every other entry here it maps to an ERROR_* kind and fails the build.
         ForwardPlanSkipReason.INTERNAL_FAILURE,
+        // ADR-245 decision 13: a kotlin-winrt type with no name, at a later slice's position, or
+        // outside a declared projection. No legacy route re-emits any of them.
+        ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
+        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
       ),
       dropped,
     )

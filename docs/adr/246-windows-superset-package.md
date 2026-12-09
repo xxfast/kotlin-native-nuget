@@ -1,7 +1,7 @@
 # ADR-246: Packaging, a multi-RID package carries `kotlin-winrt` members as a gated superset of one `net10.0` content file
 
 ## Status
-Proposed (2026-12-08), GitHub issue #623. Revised the same day after a conditional GO, and again after an independent review of PR #625 (a staging task before the compile, helper markers, the gate build's source). Corrected on 2026-12-09 to the as-built slice 3: the marker grammar and keys, the else arm, the stage task's comparison rules, the DSL, and what the pre-pack compile runs. Decision 6 (the nuspec dependency group, the `projection(...)` DSL, a `-windows` package TFM) is still design, built in slice 10.
+Proposed (2026-12-08), GitHub issue #623. Revised the same day after a conditional GO, and again after an independent review of PR #625 (a staging task before the compile, helper markers, the gate build's source). Corrected on 2026-12-09 to the as-built slice 3: the marker grammar and keys, the else arm, the stage task's comparison rules, the DSL, and what the pre-pack compile runs. Slice 4 then emitted the `winrt` tag and member-level regions (rule (a) and Granularity below, as built). Decision 6 (the nuspec dependency group, the `projection(...)` DSL, a `-windows` package TFM) is still design, built in slice 10.
 
 - Amends [ADR-184](184-configurable-target-framework.md) (platform TFMs as an opt-in), [ADR-138](138-pack-time-interop-compile-check.md) (the compile reads a staged, validated file set, once per gate branch) and [ADR-189](189-cross-target-package-contract.md) (the cross-RID contract tolerates a gated Windows superset).
 - Companion of [ADR-245](245-winrt-objects-at-forward-positions.md), which owns the crossing.
@@ -54,14 +54,14 @@ Owner decision: packages without `kotlin-winrt` get **no gate**. Nothing in this
 
 A region of the Windows producer is gated when either:
 
-- **(a)** it carries the `winrt` tag. The plugin reads the tag and gates such a region unconditionally, so a single-producer WinRT package still gates and a `net10.0` consumer still compiles. **No producer emits the tag yet**: the processor's `region` helper has no way to write it, and slice 4 adds it with the first WinRT type;
+- **(a)** it carries the `winrt` tag. The plugin reads the tag and gates such a region unconditionally, so a single-producer WinRT package still gates and a `net10.0` consumer still compiles. **Slice 4 emits it** on every region that names a `kotlin-winrt` type: the `NugetWinRT` helper (`helper:NugetWinRT`), the `ComUnboxers` table and the `FromHandle<T>` COM arm, the COM boxer entries, and one `member:<Owner>.<Name>` region per member (below). A processor post-pass (`cir/CirWinRTMembers.kt`) finds them from the C# spellings the classifier put on the COM wire;
 - **(b)** none of its keys, nor its children's keys, appears in any non-Windows producer. This needs at least one other producer: with the Windows producer alone, rule (b) gates nothing.
 
 The walk stops at a gated region, so the gate covers the **maximal** region all of whose keys are Windows-only (a type whose every nested key is Windows-only gates as one region). Adjacent gated siblings that touch (only whitespace between) share one `#if`/`#endif`. A member present on a non-Windows producer and missing from Windows is not a superset: today's ADR-189 failure.
 
 **Several Windows producers.** With more than one `win-` RID, their marker-stripped tokens must equal each other in full, and the first one is the one gated and shipped. "Elsewhere" is computed from the non-Windows producers only, so a key present on two Windows producers and no other is still Windows-only.
 
-**Granularity.** Only whole declarations and helper entries are regions. A Windows-only member inside a class every producer has cannot gate: its class key is present elsewhere, so the class is not gated and the member fails the comparison. Member-level regions are future work.
+**Granularity.** Whole declarations, helper entries and, since slice 4, members. A member that names a `kotlin-winrt` type anywhere in its text, or calls one that does, gets its own `winrt` region keyed `member:<Owner>.<Name>`, so a WinRT member on a class every producer has (an `expect`/`actual` class, say) gates alone and the class stays. The `[DllImport]`s only such members call are gated with them, and a keyed helper region that calls a gated member gains the `winrt` tag. A Windows-only member with **no** WinRT type in it, inside a class every producer has, still cannot gate: its class key is present elsewhere, so the member fails the comparison (a ROADMAP item). An interface whose every member is gated stays as an empty interface under a single Windows producer (a ROADMAP item).
 
 ### 3. Markers and the rewrite
 
@@ -93,7 +93,7 @@ Keys are one word; whitespace inside a key is dropped. The shared helpers span t
 
 **The token comparison** strips markers from every non-Windows file and strips markers, gated regions and the owned symbols from the Windows file, then runs ADR-189's comparison. A Windows-only token outside any gated region (a missed marker) fails the pack loudly.
 
-**Left unmarked on purpose.** `csharpHelperMembers` (the bound-wire members of `NugetMarshal`) is not a region: one wire renders the same members everywhere. It diverges once the COM wire exists, so slice 4 marks it (tracked in the ROADMAP).
+**The bound-wire helper members.** `csharpHelperMembers` (the bound-wire members of `NugetMarshal`) is a region keyed by the wire (`helper:NugetMarshal.GcHandle`; `helper:NugetMarshal.Com` for the COM wire), written by `csharpHelperMembersKey`. The COM wire adds no member to it: its helper is the separate `winrt`-tagged `helper:NugetWinRT`, so the GCHandle members stay the same on every producer.
 
 **What ships.** When something is gated, the Windows producer's rewritten `Interop.cs`. When nothing is gated, the unmarked Windows producer's file, or the first producer's when there is no Windows producer. For a non-superset module, `producers.take(1)`'s file copied byte for byte.
 
@@ -140,7 +140,7 @@ Not built in slice 3.
 
 Branches 2 and 3 each run in their own directory (`obj/` never shared), add `EnableWindowsTargeting=true`, and restore apart from build. A failed restore of branch 3 is a warning unless `publish { strictCompileCheck }`, matching that flag's "absent SDK skips" rule. A failed restore of branch 2 is always an error, and a compile error in any branch is always an error. Branches 2 and 3 run only when something is gated.
 
-**Where it is proven.** The gated C# of ADR-245's COM slices does not exist yet, so slice 3's tests run real processor output through the plugin's gate (`Tier1SupersetStagingTest`) and the stage task over hand-written producer directories (`NugetStageInteropTaskTest`, `InteropGateTest`). A staging test against the real `kotlin-winrt` module waits for slice 4.
+**Where it is proven.** Slice 3's tests run real processor output through the plugin's gate (`Tier1SupersetStagingTest`) and the stage task over hand-written producer directories (`NugetStageInteropTaskTest`, `InteropGateTest`). Slice 4 adds the real module: `scripts/verify-winrt.sh` packs `test-winrt-library` (a `mingwX64` producer with `kotlin-winrt` and a `linuxX64` one) through `nugetStageInterop` and `nugetCompileInterop`, checks that the staged `Interop.cs` is the gated superset, then runs `WinRTIntegrationTests` against the package, and repeats the stage and compile with the Windows producer alone (`-Pwinrt.singleProducer=true`) to prove the `winrt` tag gates by itself. `scripts/verify.sh` runs it on a Windows host.
 
 ### 8. RIDs
 

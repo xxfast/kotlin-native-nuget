@@ -1,6 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.getAllPlainProperties
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinImports
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedExtensionReceiver
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.findActualType
@@ -35,6 +36,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.KOTLIN_EXCEPTION_TYPES
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionRow
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withMethodTypeParameterConstraints
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutRegionMarkers
+import io.github.xxfast.kotlin.native.nuget.processor.cir.withWinRTMembers
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
@@ -130,6 +132,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnostic
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ownedBy
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardDiagnosticOwner
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isKotlinWinRTDeclaration
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardFileClassOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticKind
 import io.github.xxfast.kotlin.native.nuget.processor.forward.MAX_OPTIONAL_DEFAULTS
@@ -1406,24 +1409,33 @@ internal fun warnRefusedLegacyRouteMembers(
           member, "$owner.${member.simpleName.asString()}", ownerDeclaration,
         )
       }
-      // ADR-245: `I<Name>` drops a member that awaits or emits a bound C# interface. Only that
-      // refusal is named here; the interface's other legacy refusals keep their existing owners.
+      // ADR-245: `I<Name>` drops a member that awaits or emits a bound C# interface or a WinRT
+      // runtime class. Only that refusal is named here; the interface's other legacy refusals keep
+      // their existing owners.
       iface.getAllFunctions()
         .filter { method -> method.getVisibility() == Visibility.PUBLIC }
         .forEach { method ->
-          val refusal: BridgeType.Unsupported = classifier.legacyRefusedReturnShape(method)
-            ?.second?.takeIf { it.isBoundInterfacePosition } ?: return@forEach
+          fun BridgeType.Unsupported.named(): Boolean =
+            isBoundInterfacePosition || winrtRefusal != null
+          // A parameter first, as the class walk reads them (a `suspend fun take(box: FeedBox)`).
+          val input: BridgeType.Unsupported? = classifier
+            .legacyRefusedParameterShape(method.parameters)
+            ?.second?.refusal?.takeIf { method.isForwardLegacyAsyncRoute() && it.named() }
+          val refusal: BridgeType.Unsupported = input
+            ?: classifier.legacyRefusedReturnShape(method)?.second?.takeIf { it.named() }
+            ?: return@forEach
+          val position: ForwardSkipPosition =
+            if (input != null) ForwardSkipPosition.INPUT else ForwardSkipPosition.RETURN
           val declaration = "$owner.${method.simpleName.asString()}"
-          refusedDependency(
-            method, declaration, refusal, ForwardSkipPosition.RETURN, ownerDeclaration,
-          )?.let(::add)
+          refusedDependency(method, declaration, refusal, position, ownerDeclaration)?.let(::add)
         }
       iface.getAllProperties()
         .filter { property -> property.getVisibility() == Visibility.PUBLIC }
         .forEach { property ->
           val refused: Pair<String, BridgeType.Unsupported?> =
             classifier.legacyRefusedFlowElementShape(property.type.resolve()) ?: return@forEach
-          if (refused.second?.isBoundInterfacePosition != true) return@forEach
+          val position: BridgeType.Unsupported = refused.second ?: return@forEach
+          if (!position.isBoundInterfacePosition && position.winrtRefusal == null) return@forEach
           add(
             refusedFlowProperty(
               property, "$owner.${property.simpleName.asString()}", refused, ownerDeclaration,
@@ -1821,8 +1833,21 @@ internal class NugetProcessor(
       .filter { !it.isExpect }
       .toList()
 
+    // ADR-245 decision 1: a module's own `kotlin-winrt` object (a subclass of a projected class,
+    // an `IWinRTObject` implementer) has no CsWinRT projection to cross as, and a generated
+    // wrapper would hide the COM object it is. Never a root; named below.
+    fun isOwnWinRTObject(declaration: KSDeclaration): Boolean =
+      declaration is KSClassDeclaration && declaration.isKotlinWinRTDeclaration()
+
     val allDeclarations: List<KSDeclaration> =
-      candidateDeclarations.filter(::isExportedAndUnmarked)
+      candidateDeclarations.filter(::isExportedAndUnmarked).filterNot(::isOwnWinRTObject)
+
+    ForwardDiagnosticSink.emit(
+      candidateDeclarations.filter { declaration ->
+        isExportedAndUnmarked(declaration) && isOwnWinRTObject(declaration)
+      }.map { declaration -> winrtObjectDiagnostic(declaration as KSClassDeclaration, own = true) },
+      logger,
+    )
 
     // ADR-157: the name index `armIneligibility` reads, so a `{Enum}Arm` box whose name is already
     // taken refuses its hierarchy by name instead of emitting a CS0101 nothing explains. Every
@@ -2098,7 +2123,7 @@ internal class NugetProcessor(
     // the same `isExported` predicate the roots already did, and only when the module
     // crosses into `include`/`rootPackage` scope at all (admission rule 4).
     val reachability: ForwardReachabilityResult = ForwardReachabilityClosure(
-      isExported = ::isExportedAndUnmarked,
+      isExported = { declaration -> isExportedAndUnmarked(declaration) && !isOwnWinRTObject(declaration) },
       isExcluded = { declaration ->
         ownScope.excludes(declaration.packageName.asString(), declaration.qualifiedName?.asString())
       },
@@ -2118,6 +2143,10 @@ internal class NugetProcessor(
       extensionFunctions = extensionFunctions,
       properties = properties + constProperties,
       extensionProperties = extensionProperties,
+    )
+    ForwardDiagnosticSink.emit(
+      reachability.winrtDeclined.map { declaration -> winrtObjectDiagnostic(declaration, own = false) },
+      logger,
     )
     if (reachability.admitted.isNotEmpty()) {
       ForwardDiagnosticSink.emit(
@@ -2452,6 +2481,7 @@ internal class NugetProcessor(
         refusedDependencyTypes = reachability.refused,
         exportMarkers = context.exportMarkers,
         symbols = context.symbols,
+        winrtNames = context.winrtNames,
       ),
     )
     // A value class whose underlying neither wire implements (`Char`, a plain interface,
@@ -3269,6 +3299,8 @@ internal class NugetProcessor(
       .replace(RENDERED_ENTRY_POINT) { match ->
         "EntryPoint = \"${match.groupValues[1].asCSymbol()}\""
       }
+      // ADR-245 decision 12 / ADR-246 rule (a): the identity for a module with no WinRT member.
+      .withWinRTMembers(forwardClassifier.winrtSpellings, context.rootNamespace)
     // ADR-246: the contracts below always read the unmarked text; only the written file carries
     // the markers, and only for a kotlin-winrt module.
     val csharp: String = marked.withoutRegionMarkers()
@@ -4140,6 +4172,20 @@ internal class NugetProcessor(
       },
       logger,
     )
+    // ADR-245: the `kotlinx.cinterop` members a COM wire's spellings call, once some type has one.
+    forwardClassifier.classifiedWires.kotlinImports()
+      .forEach { member -> builder.addImport("kotlinx.cinterop", member) }
+    // ADR-245 decision 1: a name table that disagrees with a type's own signature would spell a C#
+    // type that is not the object's. Failed here, once, naming both names.
+    forwardClassifier.winrtNameMismatches.forEach { (kotlin, names) ->
+      val (table: String, signed: String) = names
+      logger.error(
+        "[nuget] The kotlin-winrt name table names `$kotlin` `$table`, but its own " +
+          "@WindowsRuntimeType signature names it `$signed`: the table is stale or from another " +
+          "kotlin-winrt version. Re-run nugetExtractWinRTNames against the klibs this module " +
+          "compiles with.",
+      )
+    }
 
     importReferencedRootPackageTypes(builder, rootPackageTypes)
     return builder.build()
@@ -4161,4 +4207,31 @@ private fun KSType.mentionsAnyType(): Boolean {
     argument.variance == Variance.STAR || argument.type?.resolve()?.mentionsAnyType() == true
   }
   return isAny || argumentsMentionAny
+}
+
+/**
+ * ADR-245 decision 1: a `kotlin-winrt` declaration is never a generated wrapper. [own] names a
+ * module's own subclass or `IWinRTObject` implementer, skipped; otherwise one an `include(...)` or
+ * `admit(...)` reached, declined, which still crosses as its CsWinRT projected type.
+ */
+private fun winrtObjectDiagnostic(declaration: KSClassDeclaration, own: Boolean): ForwardDiagnostic {
+  val name: String = requireNotNull(declaration.qualifiedName).asString()
+  return ForwardDiagnostic(
+    kind = ForwardDiagnosticKind.SKIPPED_WINRT_UNSUPPORTED_SHAPE,
+    symbol = declaration,
+    declaration = name,
+    reason = if (own) {
+      "`$name` is a kotlin-winrt object of this module's own, with no CsWinRT projection to " +
+        "cross as, and a generated wrapper would hide the COM object it is"
+    } else {
+      "`$name` is a kotlin-winrt declaration: it crosses as its CsWinRT projected type, never " +
+        "as a generated wrapper, so include(...) and admit(...) leave it out"
+    },
+    hint = if (own) {
+      "expose the projected runtime class it wraps, or a plain Kotlin class, instead"
+    } else {
+      "drop the include(...) or admit(...) entry that names it; nothing else changes"
+    },
+    owner = null,
+  )
 }

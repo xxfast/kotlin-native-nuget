@@ -1,8 +1,14 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.forward.BoundWire
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ErasedUnboxTable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpErasedTakeCall
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveCall
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembers
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembersKey
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpTakeCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.erasedUnboxTable
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isWinRT
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
 
 internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
@@ -230,8 +236,10 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   }
   // ADR-239: a bound C# interface at an erased position: the GCHandle wire (ADR-088) behind a
   // Kotlin handle, through the two generated exports per interface.
+  // ADR-245: a COM box's regions are tagged `winrt`, since its type only compiles where the
+  // projection does.
   helper.boundBoxes.forEachIndexed { index, bound ->
-    region("        ", boundKey(bound)) {
+    region("        ", boundKey(bound), winrt = bound.wire.isWinRT) {
       appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.boxEntry}\")]")
       appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(IntPtr gcHandle);")
       appendLine()
@@ -256,7 +264,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
     val given: String = bound.wire.csharpGiveCall("value", inMarshal = true)
-    region("            ", boundKey(bound)) {
+    region("            ", boundKey(bound), winrt = bound.wire.isWinRT) {
       appendLine("            [typeof(${bound.csharpType})] = static value => ${boundBoxName(helper, index, bound)}($given),")
     }
   }
@@ -266,12 +274,32 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<IntPtr, IntPtr>>")
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
+    if (bound.wire.erasedUnboxTable != ErasedUnboxTable.BOUND_UNBOXERS) return@forEachIndexed
     region("            ", boundKey(bound)) {
       appendLine("            [typeof(${bound.csharpType})] = static handle => ${boundUnboxName(helper, index, bound)}(handle),")
     }
   }
   appendLine("        };")
   appendLine()
+  // ADR-245 decision 3: a COM value read at an erased position is adopted outright, so its pointer
+  // never reaches `BoundUnboxers`' GCHandle read. Rendered only once a COM box exists.
+  val comBoxes: List<IndexedValue<CirBoundBox>> = helper.boundBoxes.withIndex()
+    .filter { (_, bound) -> bound.wire.erasedUnboxTable == ErasedUnboxTable.COM_UNBOXERS }
+  if (comBoxes.isNotEmpty()) region("        ", "helper:NugetMarshal.ComUnboxers", winrt = true) {
+    appendLine("        internal static readonly System.Collections.Generic.Dictionary<Type, Func<IntPtr, object>> ComUnboxers =")
+    appendLine("            new System.Collections.Generic.Dictionary<Type, Func<IntPtr, object>>")
+    appendLine("        {")
+    comBoxes.forEach { (index, bound) ->
+      val adopted: String =
+        bound.wire.csharpTakeCall(
+          bound.csharpType,
+          "${boundUnboxName(helper, index, bound)}(handle)",
+        )
+      appendLine("            [typeof(${bound.csharpType})] = static handle => $adopted,")
+    }
+    appendLine("        };")
+    appendLine()
+  }
   // ADR-239: the closed collections an erased position carries, keyed by their static type. Indexer
   // initialisers, so two Kotlin spellings with one C# type (`List<String>` and `List<String?>`)
   // write one entry instead of throwing at type initialisation.
@@ -297,10 +325,12 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine()
   // ADR-239: a bound C# interface at a callback position crosses as a GCHandle (ADR-088): the
   // receiving side takes the target and frees the handle; the sending side allocates a fresh one.
-  // ADR-246: unmarked, since one wire renders the same members on every producer (a baseline
-  // with no box at all); a wire only Windows renders fails the token comparison loudly.
-  helper.boundBoxes.map { bound -> bound.wire }.csharpHelperMembers()
-    .forEach { line -> appendLine(line) }
+  // ADR-246: one wire renders the same members on every producer (a baseline with no box at all),
+  // so the region is keyed by the wire and never gated by rule (b).
+  val wires: List<BoundWire> = helper.boundBoxes.map { bound -> bound.wire }
+  region("        ", wires.csharpHelperMembersKey()) {
+    wires.csharpHelperMembers().forEach { line -> appendLine(line) }
+  }
   renderAnyWire(helper)
   appendLine("        internal static T Materialize<T>(IntPtr handle)")
   appendLine("        {")
@@ -379,6 +409,25 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine("                IntPtr envelope = Native_throwable_envelope(handle);")
     appendLine("                Native_dispose(handle);")
     appendLine("                return (T)(object)NugetErrorNative.BuildException(envelope);")
+    appendLine("            }")
+  }
+  // ADR-245 decision 3: ahead of `BoundUnboxers`, so a COM type never reaches its GCHandle read.
+  // The Kotlin box is disposed whatever the adopt does; the adopt releases the pointer itself.
+  if (comBoxes.isNotEmpty()) region(
+    "            ",
+    "helper:NugetMarshal.FromHandle.com",
+    winrt = true,
+  ) {
+    appendLine("            if (ComUnboxers.TryGetValue(typeof(T), out Func<IntPtr, object>? unboxCom))")
+    appendLine("            {")
+    appendLine("                try")
+    appendLine("                {")
+    appendLine("                    return (T)unboxCom(handle);")
+    appendLine("                }")
+    appendLine("                finally")
+    appendLine("                {")
+    appendLine("                    Native_dispose(handle);")
+    appendLine("                }")
     appendLine("            }")
   }
   appendLine("            if (BoundUnboxers.TryGetValue(typeof(T), out Func<IntPtr, IntPtr>? unboxBound))")

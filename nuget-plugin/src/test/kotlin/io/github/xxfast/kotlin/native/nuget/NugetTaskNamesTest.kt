@@ -50,6 +50,7 @@ class NugetTaskNamesTest {
       NugetTaskNames.RESTORE,
       NugetTaskNames.IMPORT,
       NugetTaskNames.EXTRACT_API,
+      NugetTaskNames.EXTRACT_WINRT_NAMES,
       NugetTaskNames.GENERATE_BINDINGS,
       NugetTaskNames.GENERATE_SHIMS,
       NugetTaskNames.REPORT_DIAGNOSTICS,

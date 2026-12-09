@@ -1715,9 +1715,12 @@ internal object ForwardCirPlanProjection {
       type.unwrapNullable() as? BridgeType.BoundInterface ?: return null
     val nullable: Boolean = type is BridgeType.Nullable
     val name: String = parameter.csharpName
-    val alloc: String = bound.wire.csharpGive(name)
     // ADR-238: a null `IFeedable?` ships the null pointer and allocates nothing.
-    val built: String = if (nullable) "$name != null ? $alloc : IntPtr.Zero" else alloc
+    val built: String = if (nullable) {
+      bound.wire.csharpGiveNullable(name) { alloc -> "$name != null ? $alloc : IntPtr.Zero" }
+    } else {
+      bound.wire.csharpGive(name)
+    }
     val handle = "${parameter.csharpLocal}Handle"
     return ForwardCirHandleStep(
       flat = "IntPtr $handle = $built;",

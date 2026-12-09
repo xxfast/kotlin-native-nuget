@@ -70,6 +70,9 @@ internal data class ForwardReachabilityResult(
   /** Refused cross-module declarations, keyed by qualified name: the reason the classifier's
    *  "not in the exported handle set" view cannot reconstruct on its own. */
   val refused: Map<String, ForwardAdmissionRefusal> = emptyMap(),
+  /** ADR-245 decision 1: the `kotlin-winrt` declarations an `include(...)` or `admit(...)` would
+   *  have admitted, declined: each crosses as its CsWinRT projected type, never as a wrapper. */
+  val winrtDeclined: List<KSClassDeclaration> = emptyList(),
 )
 
 /**
@@ -115,6 +118,7 @@ internal class ForwardReachabilityClosure(
   private val admitted: MutableMap<String, KSClassDeclaration> = mutableMapOf()
   private val bucketOf: MutableMap<String, ForwardReachabilityBucket> = mutableMapOf()
   private val refused: MutableMap<String, ForwardAdmissionRefusal> = mutableMapOf()
+  private val winrtDeclined: MutableList<KSClassDeclaration> = mutableListOf()
 
   fun walk(
     classes: List<KSClassDeclaration>,
@@ -149,7 +153,7 @@ internal class ForwardReachabilityClosure(
     properties.forEach(::walkProperty)
     extensionProperties.forEach(::walkProperty)
 
-    return ForwardReachabilityResult(admitted, bucketOf, refused)
+    return ForwardReachabilityResult(admitted, bucketOf, refused, winrtDeclined)
   }
 
   private fun walkFunction(function: KSFunctionDeclaration) {
@@ -264,6 +268,14 @@ internal class ForwardReachabilityClosure(
 
     // Cross-module (klib) declaration: ADR-066's admission predicate.
     if (classDeclaration.getVisibility() != Visibility.PUBLIC) return
+    // ADR-245 decision 1: a `kotlin-winrt` declaration is never admitted, nor walked, nor refused
+    // (it crosses on the COM wire by name). One `include(...)` or `admit(...)` reached is named.
+    if (classDeclaration.isKotlinWinRTDeclaration()) {
+      val declined: Boolean = !isExcluded(classDeclaration) && crossModuleAdmissionAllowed &&
+        isAdmitted(classDeclaration)
+      if (declined) winrtDeclined += classDeclaration
+      return
+    }
     // Exclude is tested ahead of the admission rules for the same reason `PackageScope.covers`
     // tests it first: an explicitly excluded type is excluded whatever else the scope says, and
     // that is the refusal the author can act on.

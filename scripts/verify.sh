@@ -166,4 +166,17 @@ case "$(uname -s)" in
     ;;
 esac
 
+# ADR-245 / ADR-246 (#623): `kotlin-winrt` objects crossing as their CsWinRT projected types. The
+# consumers load the real Windows Runtime, so this runs on a Windows host only.
+cd "$ROOT"
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*)
+    echo "==> WinRT: kotlin-winrt fixture and consumers (scripts/verify-winrt.sh)"
+    bash "$ROOT/scripts/verify-winrt.sh"
+    ;;
+  *)
+    echo "==> WinRT: skipped, the WinRT consumers need a Windows host (uname: $(uname -s))"
+    ;;
+esac
+
 echo "==> Verify complete"

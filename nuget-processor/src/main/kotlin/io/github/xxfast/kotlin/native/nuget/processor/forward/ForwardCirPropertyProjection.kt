@@ -877,8 +877,11 @@ internal object ForwardCirPropertyProjection {
       // one for its `_value` call ([ForwardCirHandleStep.consumedPerCall]).
       // ADR-238: a null `IFeedable?` receiver ships the null pointer and allocates nothing.
       is BridgeType.BoundInterface -> {
-        val alloc: String = value.wire.csharpGive(name)
-        val built: String = if (nullable) "$name != null ? $alloc : IntPtr.Zero" else alloc
+        val built: String = if (nullable) {
+          value.wire.csharpGiveNullable(name) { alloc -> "$name != null ? $alloc : IntPtr.Zero" }
+        } else {
+          value.wire.csharpGive(name)
+        }
         ForwardCirHandleStep(
           flat = "IntPtr ${name}Handle = $built;",
           declarations = listOf("IntPtr ${name}Handle = IntPtr.Zero;"),

@@ -67,6 +67,10 @@ dependencies {
   compileOnly(kotlin("gradle-plugin"))
   implementation("com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.10")
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+  // ADR-245 decision 1: compiled against only. The reader runs in an isolated worker classloader from
+  // the consumer's own `nugetWinRTNameReader` configuration (`NugetExtractWinRTNamesTask`), because its jar
+  // carries Kotlin compiler internals. Keep the version in step with WINRT_NAMES_READER_VERSION.
+  compileOnly("org.jetbrains.kotlinx:kotlinx-metadata-klib:0.0.6")
 
   testImplementation(kotlin("test"))
   testImplementation(gradleTestKit())

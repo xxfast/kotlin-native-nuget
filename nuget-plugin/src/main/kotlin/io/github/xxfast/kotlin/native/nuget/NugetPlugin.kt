@@ -4,6 +4,16 @@ import io.github.xxfast.kotlin.native.nuget.rir.deriveResolvedVersions
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.Task
+import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.attributes.Category
+import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.attributes.Usage
+import org.gradle.api.file.FileCollection
+import org.gradle.api.provider.ListProperty
+import org.gradle.process.CommandLineArgumentProvider
+import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.gradle.api.artifacts.ModuleVersionIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentSelector
 import org.gradle.api.artifacts.result.ResolvedComponentResult
@@ -284,6 +294,20 @@ private fun applyNugetPlugin(project: Project) {
     }
 
     project.pluginManager.withPlugin(KSP_PLUGIN) { _ -> registerKspArgs(project, extension) }
+
+    // ADR-245 decision 1: a mingw target's KSP task reads the kotlin-winrt name table. Every
+    // other target's never does, so its output cannot change.
+    kotlin.targets.withType(KotlinNativeTarget::class.java).configureEach { target ->
+      if (!target.konanTarget.name.startsWith("mingw")) return@configureEach
+      // One predicate runs the table task and sets the option, so the option never names a table
+      // the task did not write.
+      val winrt: Provider<Boolean> = winrtSuperset(extension.winrtModules)
+      val names: TaskProvider<NugetExtractWinRTNamesTask> = winrtNamesTask(project, winrt)
+      val ksp = "kspKotlin${target.name.replaceFirstChar { it.uppercase() }}"
+      project.tasks.matching { it.name == ksp }.configureEach { task ->
+        kspArgumentProviders(task)?.add(WinRTNamesArgument(names.flatMap { it.namesFile }, winrt))
+      }
+    }
   }
 
   // `withPlugin` inside the hook: a script that applies KMP imperatively after `nuget {}` still
@@ -544,6 +568,76 @@ private fun registerReverse(project: Project, extension: NugetExtension) {
     }
   }
 }
+
+// ADR-245 decision 1: one name table per module, from every mingw target's compile classpath.
+private fun winrtNamesTask(
+  project: Project,
+  winrt: Provider<Boolean>,
+): TaskProvider<NugetExtractWinRTNamesTask> {
+  val name: String = NugetTaskNames.EXTRACT_WINRT_NAMES
+  if (name in project.tasks.names) {
+    return project.tasks.named(name, NugetExtractWinRTNamesTask::class.java)
+  }
+  // The reader's own runtime, resolved as a JVM library from the consumer's repositories (the
+  // ones kotlin-winrt itself resolves from) into the task's isolated worker classloader.
+  val reader: Configuration = project.configurations.create(WINRT_NAMES_READER) { configuration ->
+    configuration.isCanBeConsumed = false
+    configuration.isCanBeResolved = true
+    configuration.isVisible = false
+    configuration.description = "kotlinx-metadata-klib, for ${NugetTaskNames.EXTRACT_WINRT_NAMES}."
+    configuration.attributes { attributes ->
+      attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        project.objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+      )
+      attributes.attribute(
+        Category.CATEGORY_ATTRIBUTE,
+        project.objects.named(Category::class.java, Category.LIBRARY),
+      )
+      attributes.attribute(
+        LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+        project.objects.named(LibraryElements::class.java, LibraryElements.JAR),
+      )
+      attributes.attribute(KotlinPlatformType.attribute, KotlinPlatformType.jvm)
+    }
+    configuration.defaultDependencies { dependencies ->
+      dependencies.add(
+        project.dependencies.create(
+          "org.jetbrains.kotlinx:kotlinx-metadata-klib:$WINRT_NAMES_READER_VERSION",
+        ),
+      )
+    }
+  }
+  val klibs: Provider<List<FileCollection>> = project
+    .provider { mingwCompileConfigurations(project) }
+    .map { configurations ->
+      configurations.map { configuration ->
+        project.configurations.getByName(configuration).incoming.artifactView { view ->
+          view.componentFilter { id ->
+            id is ModuleComponentIdentifier && id.group == KOTLIN_WINRT_GROUP
+          }
+        }.files
+      }
+    }
+  return project.tasks.register(name, NugetExtractWinRTNamesTask::class.java) { task ->
+    task.group = "nuget"
+    task.description = "Reads the WinRT name of every kotlin-winrt type for the forward bridge"
+    task.winrt.set(winrt)
+    task.klibs.from(klibs)
+    task.readerClasspath.from(reader)
+    task.namesFile.set(project.layout.buildDirectory.file("nuget-winrt/names.tsv"))
+  }
+}
+
+// KSP's per-task `commandLineArgumentProviders` (KSP2's `KspAATask`), read reflectively as
+// `registerKspArgs` reads KSP's extension. Null for a task type without one.
+@Suppress("UNCHECKED_CAST")
+private fun kspArgumentProviders(task: Task): ListProperty<CommandLineArgumentProvider>? =
+  task.javaClass.methods
+    .firstOrNull { it.name == "getCommandLineArgumentProviders" && it.parameterCount == 0 }
+    ?.invoke(task) as? ListProperty<CommandLineArgumentProvider>
+
+private const val WINRT_NAMES_READER: String = "nugetWinRTNameReader"
 
 // ADR-050 Alternative 6: registered whether or not `publish {}` is declared. Without it there is
 // nothing meaningful to derive these from, so they fall back to empty/placeholder values

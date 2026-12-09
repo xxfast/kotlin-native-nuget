@@ -24,7 +24,15 @@ internal fun BridgeType.Callback.forwardCallbackDelegate(): CirCallbackDelegate 
     forwardCallbackDelegateName(),
     forwardCallbackDelegateParameterList(),
     forwardCallbackDelegateReturnType(),
+    // ADR-245: a payload that is not a `StableRef` box frees through its own wire on a ctx miss.
+    slotReleases = parameters.withIndex()
+      .mapNotNull { (index, parameter) -> parameter.ownedSlotWire()?.let { wire -> index to wire } }
+      .associate { (index, wire) -> index to wire.csharpReleaseUnsent("a$index") },
   )
+
+/** ADR-245: the wire of a payload whose slot its own wire frees ([ownsCallbackSlot]), or null. */
+private fun BridgeType.ownedSlotWire(): BoundWire? =
+  (this as? BridgeType.BoundInterface)?.wire?.takeIf { wire -> wire.ownsCallbackSlot }
 
 /** `Nuget{Arg}..{Result}Callback`, the shipped ADR-036 naming, minted off the wire. */
 internal fun BridgeType.Callback.forwardCallbackDelegateName(): String {
@@ -181,10 +189,42 @@ private fun forwardCallbackBody(
   omittable: Boolean,
   lambdaNames: List<String>,
 ): String {
+  // ADR-245: with a payload its own wire frees, each pointer slot is claimed before its read, and
+  // the `finally` frees the slots no read reached, each by its own kind (a bound payload by its
+  // wire, any other pointer as the `StableRef` box it is): an earlier read that throws strands
+  // none of them. Without one the delegate keeps its shipped text.
+  val claims: Boolean = type.parameters.any { parameter -> parameter.ownedSlotWire() != null }
+  val claimed: String = freshName("nugetClaimed", (lambdaNames + name.removePrefix("@")).toSet())
   val arguments: String = type.parameters
-    .mapIndexed { index, parameter -> parameter.callbackArgumentExpression(lambdaNames[index]) }
+    .mapIndexed { index, parameter ->
+      val slot: String = lambdaNames[index]
+      if (claims && parameter.callbackWireCsharpType() == "IntPtr") {
+        csharpClaim(slot, claimed) { read -> parameter.callbackArgumentExpression(read) }
+      } else {
+        parameter.callbackArgumentExpression(slot)
+      }
+    }
     .joinToString(", ")
   val call: String = if (omittable) "$name!($arguments)" else "$name($arguments)"
+  val body: String = forwardCallbackResultBody(name, type, lambdaNames, call)
+  if (!claims) return body
+  val releases: String = type.parameters.withIndex()
+    .filter { (_, parameter) -> parameter.callbackWireCsharpType() == "IntPtr" }
+    .joinToString(" ") { (index, parameter) ->
+      val slot: String = lambdaNames[index]
+      (parameter as? BridgeType.BoundInterface)?.wire?.csharpReleaseUnsent(slot)
+        ?: "if ($slot != IntPtr.Zero) NugetMarshal.Dispose($slot);"
+    }
+  return "try { $body } finally { $releases }"
+}
+
+/** [call]'s statement in the delegate, handing its result to the wire. */
+private fun forwardCallbackResultBody(
+  name: String,
+  type: BridgeType.Callback,
+  lambdaNames: List<String>,
+  call: String,
+): String {
   return when (val result: BridgeType = type.result) {
     BridgeType.Unit -> "$call;"
     // `WrapString` mints a StableRef box over the managed string; the Kotlin side reads it and
@@ -361,7 +401,8 @@ private fun BridgeType.callbackWireCsharpType(): String {
  * therefore an `Int` segment, exactly like a `kotlin.Int`.
  */
 private fun BridgeType.wireSuffix(): String {
-  if (isBoxedCallbackPayload() || this is BridgeType.BoundInterface) return "Object"
+  if (this is BridgeType.BoundInterface) return wire.callbackSegment
+  if (isBoxedCallbackPayload()) return "Object"
 
   return when (this) {
     BridgeType.Unit -> "Void"

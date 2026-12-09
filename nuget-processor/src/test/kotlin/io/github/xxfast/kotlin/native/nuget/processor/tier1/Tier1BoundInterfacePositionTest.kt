@@ -826,6 +826,76 @@ class Tier1BoundInterfacePositionTest {
   }
 
   /**
+   * ADR-235 on the GCHandle wire: a value class over a bound interface is a view of its
+   * underlying, so its record struct crosses as the interface's own GCHandle at every position
+   * (receiver, argument, result, nullable, property) and Kotlin re-wraps it. The receiver is read
+   * once: a second read of a transferred GCHandle would free it twice.
+   */
+  @Test
+  fun `a value class over a bound interface binds at every position`() {
+    val result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundpen
+
+          import bound.menagerie.IFeedable
+
+          @JvmInline value class Pen(val feedable: IFeedable) {
+            fun label(): String = feedable.describe()
+            fun with(other: IFeedable): Pen = Pen(other)
+          }
+
+          class Yard {
+            fun hold(pen: Pen): Int = 1
+            fun pick(): Pen = error("none")
+            fun maybe(pen: Pen?): Pen? = pen
+            var slot: Pen? = null
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+    )
+
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(
+      result.kspWarnings.none { "Pen" in it || "Yard" in it },
+      "expected every Pen position to bind; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = result.generatedCSharp
+    val feedable = "global::Test.Menagerie.IFeedable"
+    listOf(
+      "public readonly record struct Pen($feedable Feedable)",
+      "public string Label()",
+      "public global::Interop.Pen With($feedable other)",
+      "public int Hold(global::Interop.Pen pen)",
+      "public global::Interop.Pen Pick()",
+      "public global::Interop.Pen? Maybe(global::Interop.Pen? pen)",
+      "public global::Interop.Pen? Slot",
+    ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    // A `default(Pen)` has no interface to hand over: refused before `GCHandle.Alloc(null)`.
+    val hold: String = member(cs, "public int Hold(global::Interop.Pen pen)")
+    val refusal: Int = hold.indexOf("default(Pen) carries no Feedable")
+    assertTrue(
+      refusal >= 0 && refusal < hold.indexOf("GCHandle.Alloc("),
+      "expected the default struct refused before its interface is given:\n$hold",
+    )
+    val kotlin: String = result.generated.orEmpty()
+    listOf("pen_label", "pen_with").forEach { name ->
+      val start: Int = kotlin.indexOf("@CName(\"library_tier1_boundpen__$name\")")
+      assertTrue(start >= 0, "expected the `$name` export:\n$kotlin")
+      val end: Int = kotlin.indexOf("@CName(", start + 1).let { if (it < 0) kotlin.length else it }
+      val body: String = kotlin.substring(start, end)
+      assertTrue(
+        body.split("nugetIFeedableValue(value").size - 1 == 1,
+        "expected the receiver read once:\n$body",
+      )
+    }
+    assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
+    assertCompiles(result)
+  }
+
+  /**
    * An interface-bridge slot boxes a bound interface through `NugetMarshal.Wrap<T>` (a C# getter's
    * result) and `FromHandle<T>` (a setter's argument), which find it in `BoundBoxers` /
    * `BoundUnboxers`. Those were filled only from lambda types, so in a module with no lambda over

@@ -402,7 +402,7 @@ message.</p>
 
 ## `winrt { }`, Windows-only members with `kotlin-winrt` (experimental) {id="winrt-superset"}
 
-A multi-RID package whose `mingwX64` target depends on [`kotlin-winrt`](https://github.com/compose-fluent/kotlin-winrt) can export declarations that only the Windows target has. They ship in the same `net10.0` package, behind a `#if` that only a Windows consumer on a recent enough SDK satisfies. A package without `kotlin-winrt` is unchanged: a declaration only one RID exports still fails the pack as described above.
+A multi-RID package whose `mingwX64` target depends on [`kotlin-winrt`](https://github.com/compose-fluent/kotlin-winrt) can export declarations that only the Windows target has. They ship in the same `net10.0` package, behind a `#if` that only a Windows consumer on a recent enough SDK satisfies. A package without `kotlin-winrt` is unchanged: a declaration only one RID exports still fails the pack as described above. What crosses, and what a Windows consumer writes, is on [Windows Runtime objects](winrt.md).
 
 The gate needs the Windows SDK build the members were compiled against. It comes from `winrt-projections-windows-sdk` on the `mingwX64` classpath (version `10.0.<build>.0`), or from the DSL, which also takes precedence:
 
@@ -425,9 +425,8 @@ What a consumer sees:
 
 Limits today:
 
-- Only whole declarations gate. A Windows-only member inside a class every target exports still fails the pack.
+- A declaration that names a `kotlin-winrt` type gates on its own, even inside a class every target exports, and even when `mingwX64` is the only target. A Windows-only member with no WinRT type inside a class every target exports still fails the pack.
 - `targetFramework` stays `net10.0`; a `-windows` framework fails the build when a task reads it.
-- `kotlin-winrt` types do not cross to C# yet, so the gate currently serves plain-typed Windows-only declarations.
 - The API is experimental and outside the stability guarantee.
 
 When something is gated, `nugetCompileInterop` also compiles the staged C# for `net10.0-windows10.0.<build>.0` and `net10.0-windows10.0.26100.1` (CsWinRT 3.0 preview). If the preview packages of the CsWinRT 3.0 branch cannot be restored, for example offline, that branch is skipped with a warning unless `strictCompileCheck` is on.
