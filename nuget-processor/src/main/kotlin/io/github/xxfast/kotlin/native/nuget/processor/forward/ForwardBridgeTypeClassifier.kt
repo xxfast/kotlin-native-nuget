@@ -841,6 +841,10 @@ internal class ForwardBridgeTypeClassifier(
     // Slice 8: a struct names itself in its signature too, and has no name-table row at all.
     val projectedStruct: Boolean = signature?.startsWith(KotlinWinRTContract.STRUCT_PREFIX) == true
     if (projectedStruct && declaration.typeParameters.isEmpty()) {
+      // Review of #632: the table may still list a struct to mark it hidden from C#.
+      row?.hiddenFromCSharp()?.let { why ->
+        return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+      }
       return winrtStruct(declaration, qualifiedName, requireNotNull(signature))
     }
     val crossable: Boolean = runtimeClass || projectedInterface || projectedEnum

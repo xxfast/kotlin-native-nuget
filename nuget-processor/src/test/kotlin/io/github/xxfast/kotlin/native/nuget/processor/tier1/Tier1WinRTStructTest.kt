@@ -335,7 +335,30 @@ class Tier1WinRTStructTest {
     )
   }
 
-  private fun assertSkipped(code: String, member: String, declaration: String) {
+  /**
+   * Review of #632: the plugin's table lists structs too (`STRUCT`), and a row marked hidden from
+   * C# refuses the struct like any other kind, ahead of the signature that would carry it.
+   */
+  @Test
+  fun `a struct the name table marks hidden skips with WINRT_HIDDEN_FROM_CSHARP`() {
+    val size = "windows.graphics.SizeInt32"
+    assertSkipped(
+      "SKIPPED_WINRT_HIDDEN_FROM_CSHARP",
+      "window",
+      "fun window(): $size = $size(1, 2)",
+      table = nameTable(
+        TABLE + Triple(size, "STRUCT", "Windows.Graphics.SizeInt32"),
+        hidden = mapOf(size to "ACTIVATION"),
+      ),
+    )
+  }
+
+  private fun assertSkipped(
+    code: String,
+    member: String,
+    declaration: String,
+    table: String = nameTable(TABLE),
+  ) {
     val result: Tier1Result = Tier1Harness.run(
       sources = mapOf(
         "Fixture.kt" to """
@@ -347,7 +370,7 @@ class Tier1WinRTStructTest {
           }
         """.trimIndent(),
       ),
-      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      processorOptions = mapOf("nuget.winrtNames" to table),
       libraries = listOf(winrtStubs),
     )
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
