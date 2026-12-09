@@ -44,8 +44,8 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
  * member this file renders names the enum. The classifier records an enum as it classifies it, so
  * a member skipped for another of its types records one too, wherever the enum sits in it; its
  * rows would name a type the consumer's projection may lack, for a member the consumer never got.
- * So `Any` carries an enum only where a bound member names it. Doc lines do not count: a skip
- * remark names the types of the member it skipped.
+ * So `Any` carries an enum only where a bound member names it. A skip remark names the skipped
+ * member's types by their Kotlin names, never this `global::` spelling, so it never counts.
  */
 internal fun String.withoutUnboundWinRTEnums(enums: List<CirWinRTEnum>): String {
   if (enums.isEmpty()) return this
@@ -63,9 +63,7 @@ internal fun String.withoutUnboundWinRTEnums(enums: List<CirWinRTEnum>): String 
     if (opened == null && text == REGION_CLOSE) inside = null
     owner
   }
-  val named: List<String> = lines.filterIndexed { index, line ->
-    owners[index] == null && !line.trimStart().startsWith("///")
-  }
+  val named: List<String> = lines.filterIndexed { index, _ -> owners[index] == null }
   val bound: Set<String> = enums
     .filter { enum -> named.any { line -> enum.csharpType.mentionedIn(line) } }
     .map { enum -> enum.regionKey }
