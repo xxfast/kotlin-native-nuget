@@ -29,7 +29,7 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
   // spelling, to a fixpoint, before anything is wrapped.
   var known: Set<String> = spellings
   while (true) {
-    val pass = WinRTMemberPass(lines, known.map { spelling -> spelling.pattern() }, rootNamespace)
+    val pass = WinRTMemberPass(lines, known, rootNamespace)
     pass.gather()
     val gatedTypes: Set<String> = pass.gatedTypeSpellings() - known
     if (gatedTypes.isEmpty()) return pass.render()
@@ -58,9 +58,11 @@ private val IDENTIFIER: Regex = Regex("""@?[A-Za-z_]\w*""")
 
 private class WinRTMemberPass(
   private val lines: List<String>,
-  private val patterns: List<Regex>,
+  private val spellings: Set<String>,
   private val rootNamespace: String,
 ) {
+  private val patterns: List<Regex> = spellings.map { spelling -> spelling.pattern() }
+
   /** Lines already inside a `winrt` region (`ComUnboxers`, a COM box): never wrapped again. */
   private val covered: BooleanArray = coveredLines()
 
@@ -109,8 +111,33 @@ private class WinRTMemberPass(
     }
     tagDependentRegions()
     pragma()
+    demoteGatedCrefs()
     val text: String = text()
     return if ("NugetWinRT." in text) text.withHelper() else text
+  }
+
+  /**
+   * A doc comment outside every `winrt` region compiles on the `net10.0` floor too, where a
+   * `<see cref>` to a gated type is CS1574 (fatal with warnings as errors, ADR-150): there it
+   * renders as `<c>`, as any link that does not resolve does.
+   */
+  private fun demoteGatedCrefs() {
+    val gated = BooleanArray(lines.size) { index -> covered[index] }
+    bodies.flatMap { body -> body.members }.filter { chunk -> chunk.gated }
+      .forEach { chunk -> (chunk.start until chunk.end).forEach { index -> gated[index] = true } }
+    val crefs: List<Regex> = spellings.map { spelling ->
+      val target: String = Regex.escape(spelling) + """(?:\.[\w.]+)?"""
+      Regex("""<see cref="($target)"\s*/>|<see cref="$target">(.*?)</see>""")
+    }
+    lines.indices.filter { index -> !gated[index] && isDoc(lines[index]) }.forEach { index ->
+      val demoted: String = crefs.fold(lines[index]) { line, cref ->
+        cref.replace(line) { match ->
+          val label: String = match.groupValues[2].ifEmpty { match.groupValues[1].substringAfterLast('.') }
+          "<c>$label</c>"
+        }
+      }
+      if (demoted != lines[index]) replaced[index] = demoted
+    }
   }
 
   /**

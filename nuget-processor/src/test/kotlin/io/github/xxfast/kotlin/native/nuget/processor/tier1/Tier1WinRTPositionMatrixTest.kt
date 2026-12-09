@@ -28,13 +28,13 @@ class Tier1WinRTPositionMatrixTest {
   }
 
   /**
-   * ADR-246 rule (a) over every position at once: the marked output with each `winrt` region
-   * dropped compiles with no projection. The cross-type references (the interface bridge factory
-   * calling `impl.Current`, the thunk pointers a callback passes) are what this covers that the
-   * single-class cell does not.
+   * ADR-246 rule (a) over every position at once, through the plugin's real gate: the `net10.0`
+   * floor has no WinRT name and compiles with no projection, and both Windows branches build. The
+   * cross-type references (the interface bridge factory calling `impl.Current`, the thunk pointers
+   * a callback passes) are what this covers that the single-class cell does not.
    */
   @Test
-  fun `the marked matrix compiles with every winrt region dropped and no projection`() {
+  fun `the marked matrix compiles on every gate branch and the floor drops every winrt region`() {
     val marked: Tier1Result = Tier1Harness.run(
       sources = mapOf("Fixture.kt" to source),
       processorOptions = mapOf(
@@ -43,18 +43,16 @@ class Tier1WinRTPositionMatrixTest {
       ),
       libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
     )
-    val interop: String = marked.generatedFiles.keys.single { it.endsWith("Interop.cs") }
-    val dropped: String = withoutWinRTRegions(marked.generatedCSharp)
+    val floor: String = floorText(marked.generatedCSharp)
     listOf("Windows.Media.Core", "System.Uri", "NugetWinRT", "ComUnboxers").forEach { token ->
-      assertTrue(token !in code(dropped), "expected no `$token` once winrt regions drop")
+      assertTrue(token !in code(floor), "expected no `$token` on the floor")
     }
     listOf("public Task<int> RestAsync(", "public string Title", "public Deck()").forEach { kept ->
-      assertTrue(kept in dropped, "expected `$kept` to stay outside every winrt region")
+      assertTrue(kept in floor, "expected `$kept` to stay outside every winrt region")
     }
-    val view: Tier1Result =
-      marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
-    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(view, "")
-    assertTrue(build.succeeded, "expected the non-Windows view to compile: ${build.log}")
+    gatedBranchBuilds(marked, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
   }
 
   /**
@@ -277,11 +275,12 @@ class Tier1WinRTPositionMatrixTest {
     assertTrue(struct > 0 && experimental(lines, struct), "expected the Reel struct experimental")
     val heads: List<Int> = lines.indices.filter { index ->
       val line: String = lines[index].trim()
-      // An interface member has no modifier; it sits at type-member depth, a local deeper.
+      // An interface member has no modifier; it sits at type-member depth, a local deeper. Any
+      // return type: `Type Name(` or `Type Name {`, never a modifier, a statement or a call.
       val publicMember: Boolean = line.startsWith("public ")
       val memberDepth: Boolean =
         lines[index].startsWith(" ".repeat(8) + line) && lines[index].length - line.length == 8
-      val typedReturn: Boolean = Regex("""^(bool|void|$MEDIA_PATTERN)\b""").containsMatchIn(line)
+      val typedReturn: Boolean = INTERFACE_MEMBER.containsMatchIn(line)
       val member: Boolean = publicMember || memberDepth && typedReturn
       val declared: Boolean = " extern " !in line && !line.startsWith("public sealed class")
       val concrete: Boolean = declared && index !in struct..structEnd
@@ -292,6 +291,11 @@ class Tier1WinRTPositionMatrixTest {
     assertTrue(heads.size > 20, "expected the matrix's WinRT members; found ${heads.size}")
     heads.forEach { head ->
       assertTrue(experimental(lines, head), "not experimental: ${lines[head]}")
+    }
+    // The interface slots the filter must reach whatever their return type.
+    listOf("global::Interop.Reel Reel()", "global::System.Uri Origin()", "string Label(").forEach { slot ->
+      val head: Int = lines.indexOfFirst { line -> line.trim().startsWith(slot) }
+      assertTrue(head in heads, "expected the interface slot `$slot` among the checked members")
     }
     listOf("public string Tag", "public string MaybeTag").forEach { member ->
       val head: Int = lines.indexOfFirst { it.trim() == member }
@@ -608,11 +612,12 @@ class Tier1WinRTPositionMatrixTest {
 
   /**
    * ADR-246 rule (a) to a fixpoint: a generated type over a WinRT type (`Reel`, then `OuterReel`
-   * over it) is a WinRT type to every declaration naming it, an interface or abstract member and
-   * an extension block included; a generic bridge's `BridgeState<T>.Create` call gates its
-   * caller, and the interface keeps `INugetBridgeable<I>` on the Windows branch only; an overload
-   * beside a gated one (`Open(string)` beside `Open(MediaSource)`) keeps its own callers ungated.
-   * Read off the real gate's `net10.0` text; the builds are the cell above.
+   * over it) is a WinRT type to every declaration naming it, an interface or abstract member
+   * included; a generic bridge's `BridgeState<T>.Create` call gates its caller, and the interface
+   * keeps `INugetBridgeable<I>` on the Windows branch only; an overload beside a gated one
+   * (`Open(string)` beside `Open(MediaSource)`) keeps its own callers ungated. A top-level
+   * extension over `Reel` skips by name and leaves no extension block on either branch. Read off
+   * the real gate's `net10.0` text; the builds are the cell above.
    */
   @Test
   fun `a declaration naming a gated generated type gates with it, to a fixpoint`() {
@@ -622,7 +627,6 @@ class Tier1WinRTPositionMatrixTest {
       "public abstract global::Interop.Reel Current()",
       "record struct OuterReel(",
       "public global::Interop.OuterReel Outer()",
-      "extension(global::Interop.Reel ",
       "GenericProjectorHandleOf",
       "INugetBridgeable<IGenericProjector<T>>",
       "bool Project(T item",
@@ -645,6 +649,23 @@ class Tier1WinRTPositionMatrixTest {
       val head: Int = lines.indexOfFirst { line -> line.trim().startsWith(member) }
       assertTrue(head > 0 && experimental(lines, head), "expected `$member` experimental")
     }
+    assertTrue(
+      lines.none { line -> "extension(global::Interop.Reel " in line },
+      "expected no extension block over Reel on either branch",
+    )
+    // A doc on an ungated declaration links a gated type as `<c>`, never a cref (CS1574).
+    val floorDocs: String = floorText(review.generatedCSharp)
+    assertTrue(
+      Regex("""cref="global::Interop\.(Outer)?Reel"""").find(floorDocs) == null &&
+        "<c>Reel</c>" in floorDocs && "<c>OuterReel</c>" in floorDocs,
+      "expected the ungated docs to demote their gated crefs:\n$floorDocs",
+    )
+    listOf(".title:", ".length:").forEach { name ->
+      assertTrue(
+        review.kspWarnings.any { warning -> "SKIPPED_" in warning && name in warning },
+        "expected `$name` to skip by name; kspWarnings=${review.kspWarnings}",
+      )
+    }
   }
 
   /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
@@ -654,6 +675,8 @@ class Tier1WinRTPositionMatrixTest {
   private companion object {
     const val MEDIA: String = "global::Windows.Media.Core.MediaSource"
     val MEDIA_PATTERN: String = Regex.escape(MEDIA)
+    val INTERFACE_MEMBER: Regex =
+      Regex("""^(?!(?:private|internal|protected|static|return|throw|new|var|await)\b)[\w:.?\[\]]+(?:<[^()]*>)?\??\s+\w+\s*[({]""")
 
     val source: String =
       """
@@ -696,6 +719,19 @@ class Tier1WinRTPositionMatrixTest {
         override fun play(source: MediaSource): Boolean = true
         override fun queue(source: MediaSource?, at: Int) {}
         fun drive(player: Player, source: MediaSource): Boolean = player.play(source)
+      }
+
+      // Interface slots of every return type, for the experimental filter (#630 review 13).
+      interface Gallery {
+        fun reel(): Reel
+        fun origin(): Uri
+        fun label(source: MediaSource): String
+      }
+
+      class Hall : Gallery {
+        override fun reel(): Reel = error("none")
+        override fun origin(): Uri = error("none")
+        override fun label(source: MediaSource): String = ""
       }
 
       @JvmInline
@@ -857,8 +893,10 @@ class Tier1WinRTPositionMatrixTest {
         fun ping(): Int = 0
       }
 
+      /** Hands out a [Reel]; only [ping] reaches every producer. */
       interface Archive { fun current(): Reel; fun ping(): Int }
       abstract class ArchiveBase { abstract fun current(): Reel; fun ping(): Int = 0 }
+      /** Opens an [Archive] of [Reel]s, see [OuterReel]. */
       class Vault {
         fun open(archive: Archive): Int = archive.ping()
         fun base(archive: ArchiveBase): Int = archive.ping()

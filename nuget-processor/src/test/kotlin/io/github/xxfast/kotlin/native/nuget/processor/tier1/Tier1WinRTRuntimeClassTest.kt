@@ -614,13 +614,13 @@ class Tier1WinRTRuntimeClassTest {
   }
 
   /**
-   * ADR-246 rule (a), the single-producer case: with every `winrt` region of the marked output
-   * dropped, which is what a consumer without the Windows projection compiles, the rest still
-   * compiles with no CsWinRT at all. A member left outside a region that calls a gated one, or a
-   * gated `[DllImport]` some ungated member still calls, fails here.
+   * ADR-246 rule (a), the single-producer case, through the plugin's real gate: the `net10.0`
+   * floor it leaves a consumer without the Windows projection has no WinRT name and compiles with
+   * no CsWinRT at all, and both Windows branches still build. A member left outside a region that
+   * calls a gated one, or a gated `[DllImport]` some ungated member still calls, fails here.
    */
   @Test
-  fun `the marked output compiles with every winrt region dropped and no projection`() {
+  fun `the marked output compiles on every gate branch and the floor drops every winrt region`() {
     val marked: Tier1Result = Tier1Harness.run(
       sources = mapOf("Fixture.kt" to clipSource),
       processorOptions = mapOf(
@@ -629,16 +629,14 @@ class Tier1WinRTRuntimeClassTest {
       ),
       libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
     )
-    val interop: String = marked.generatedFiles.keys.single { it.endsWith("Interop.cs") }
-    val dropped: String = withoutWinRTRegions(marked.generatedCSharp)
+    val floor: String = floorText(marked.generatedCSharp)
     listOf("Windows.Media.Core", "System.Uri", "NugetWinRT", "KNNUGETWINRT001").forEach { token ->
-      assertTrue(token !in code(dropped), "expected no `$token` once winrt regions drop:\n$dropped")
+      assertTrue(token !in code(floor), "expected no `$token` on the floor:\n$floor")
     }
-    assertTrue("public string Title" in dropped, "expected the plain member to stay:\n$dropped")
-    val view: Tier1Result =
-      marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
-    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(view, "")
-    assertTrue(build.succeeded, "expected the non-Windows view to compile: ${build.log}")
+    assertTrue("public string Title" in floor, "expected the plain member to stay:\n$floor")
+    gatedBranchBuilds(marked, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
   }
 
   private fun assertSkipped(code: String, member: String, csharp: String, source: String) {
@@ -949,37 +947,6 @@ class Tier1WinRTRuntimeClassTest {
   }
 }
 
-/**
- * What a consumer without the Windows projection compiles of a marked `Interop.cs` (ADR-246 rule
- * (a)): every `#region knnuget winrt` region dropped, nesting included, and each
- * `#region knnuget else` arm kept only when the region right before it was dropped.
- */
-internal fun withoutWinRTRegions(cs: String): String {
-  var depth = 0
-  var dropping = 0
-  // Whether the last region closed at each depth was dropped, for the `else` arm after it.
-  val droppedAt: MutableMap<Int, Boolean> = mutableMapOf()
-  return cs.lines().filter { line ->
-    val text: String = line.trim()
-    val opens: Boolean = text.startsWith("#region knnuget")
-    val closes: Boolean = text == "#endregion knnuget"
-    if (opens) {
-      val fallback: Boolean = text == "#region knnuget else"
-      val gated: Boolean = text.startsWith("#region knnuget winrt") ||
-        fallback && droppedAt[depth + 1] != true
-      depth++
-      if (dropping == 0 && gated) dropping = depth
-    }
-    val keep: Boolean = dropping == 0
-    if (closes) {
-      droppedAt[depth] = dropping == depth
-      if (dropping == depth) dropping = 0
-      depth--
-    }
-    keep
-  }.joinToString("\n")
-}
-
 /** The gate symbol the single-producer staging row compiles against (Windows 10 build 19041). */
 internal val WINRT_GATE: String = winrtGateSymbol(19041)
 
@@ -987,7 +954,8 @@ internal val WINRT_GATE: String = winrtGateSymbol(19041)
  * ADR-246 rule (a) through the real gate: [result]'s marked `Interop.cs` rewritten by the plugin's
  * own `interopMarkers` / `gatedGroups` / `rewriteMarkers`, as the single-producer staging row
  * ships it, then built on each branch. The Windows branch builds with [stubs] for both CsWinRT
- * generations; the `net10.0` floor builds with [floor] only, no projection.
+ * generations; the `net10.0` floor builds with [floor] only, no projection. Each builds its XML
+ * documentation as `nugetCompileInterop` does, so a cref to a gated type is CS1574.
  *
  * @return each branch's name to its build, so a failure names the branch.
  */
@@ -1003,9 +971,9 @@ internal fun gatedBranchBuilds(
   val gated: String = rewriteMarkers(cs, markers, groups, WINRT_GATE)
   val view: Tier1Result = result.copy(generatedFiles = result.generatedFiles + (interop to gated))
   return mapOf(
-    "windows" to Tier1CSharpCompile.compile(view, stubs, WINRT_GATE),
-    "windows CsWinRT 3" to Tier1CSharpCompile.compile(view, stubs, "$WINRT_GATE;CSWINRT3_0"),
-    "net10.0" to Tier1CSharpCompile.compile(view, floor, ""),
+    "windows" to Tier1CSharpCompile.compile(view, stubs, WINRT_GATE, documentationFile = true),
+    "windows CsWinRT 3" to Tier1CSharpCompile.compile(view, stubs, "$WINRT_GATE;CSWINRT3_0", documentationFile = true),
+    "net10.0" to Tier1CSharpCompile.compile(view, floor, "", documentationFile = true),
   )
 }
 
