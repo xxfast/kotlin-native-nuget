@@ -832,7 +832,19 @@ internal data class CirMarshalHelper(
   // ADR-246: under `nuget.winrtSuperset` a bound box's externs are named for its exports, not its
   // position, so a Windows-only box ahead of a shared one leaves the shared one's tokens alone.
   val stableBoundNames: Boolean = false,
+  // ADR-245 decision 5: the `Any` wire's WinRT arms, when the module reached a WinRT type.
+  val winrtAny: CirWinRTAny? = null,
 ) : CirDeclaration
+
+/**
+ * ADR-245 decision 5: the two exports `ReadAny` and `WrapAnyReference` call for a WinRT object, and
+ * the C# spelling of every reached mapped class, matched by type ahead of any CsWinRT object.
+ */
+internal data class CirWinRTAny(
+  val tryUnboxEntry: String,
+  val adoptEntry: String,
+  val mapped: List<String>,
+)
 
 /**
  * ADR-239: one bound C# interface at an erased position: its `typeof` key, its two exports, and

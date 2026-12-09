@@ -96,3 +96,15 @@ internal fun ForwardSymbolTable.throwableEnvelopeExport(): String = "${librarySe
 
 /** ADR-239: the export that builds a `NugetManagedException` from C#'s managed-exception text. */
 internal fun ForwardSymbolTable.throwableFromTextExport(): String = "${librarySegment}__throwable_from_text"
+
+/**
+ * ADR-245 decision 5 (out): the export `NugetMarshal.ReadAny` probes first in a `kotlin-winrt`
+ * module, an owned COM pointer when a Kotlin `Any` box holds a WinRT object, else null.
+ */
+internal fun ForwardSymbolTable.winrtTryUnboxExport(): String = "${librarySegment}__winrt_try_unbox"
+
+/**
+ * ADR-245 decision 5 (in): the export `NugetMarshal.WrapAnyReference` hands a C# WinRT object to,
+ * adopting the owned pointer untyped into a Kotlin `Any` handle.
+ */
+internal fun ForwardSymbolTable.winrtAdoptAnyExport(): String = "${librarySegment}__winrt_adopt_any"

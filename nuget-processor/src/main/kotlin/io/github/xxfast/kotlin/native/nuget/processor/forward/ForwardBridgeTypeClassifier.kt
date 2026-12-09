@@ -139,6 +139,10 @@ internal class ForwardBridgeTypeClassifier(
    *  the C# post-pass marks experimental and gates wherever a member names one. */
   internal val winrtSpellings: MutableSet<String> = linkedSetOf()
 
+  /** ADR-245 decision 5: every WinRT type classified onto the COM wire, which an `Any` position
+   *  may carry: registered before an untyped adoption, and a mapped one matched by type. */
+  internal val winrtTypes: MutableSet<BridgeType.BoundInterface> = linkedSetOf()
+
   /**
    * ADR-245 decision 1: every `kotlin-winrt` type whose name-table row disagrees with its own
    * `guidSignature`, by Kotlin FQN, to the table's name and the signature's. A stale or foreign
@@ -847,6 +851,7 @@ internal class ForwardBridgeTypeClassifier(
     ).also { bound ->
       classifiedWires += bound.wire
       winrtSpellings += bound.csharpType
+      winrtTypes += bound
     }
   }
 

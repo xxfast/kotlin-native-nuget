@@ -1,5 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTReadAnyArm
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTWrapAnyArm
+
 /**
  * ADR-237: the `object` wire inside `NugetMarshal`. A Kotlin `Any` box is read by its runtime kind
  * (`nuget_box_kind`): a primitive, `Char` or `String` reads as its boxed C# value, a collection as
@@ -21,6 +24,17 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   appendLine("        [DllImport(\"$library\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_box_managed\")]")
   appendLine("        private static extern IntPtr Native_box_managed(IntPtr token, IntPtr release);")
   appendLine()
+  helper.winrtAny?.let { winrt ->
+    // ADR-245 decision 5: the WinRT `Any` exports, only where the projection compiles.
+    region("        ", "helper:NugetMarshal.WinRTAny.imports", winrt = true) {
+      appendLine("        [DllImport(\"$library\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${winrt.tryUnboxEntry}\")]")
+      appendLine("        private static extern IntPtr Native_winrt_try_unbox(IntPtr handle);")
+      appendLine()
+      appendLine("        [DllImport(\"$library\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${winrt.adoptEntry}\")]")
+      appendLine("        private static extern IntPtr Native_winrt_adopt_any(IntPtr pointer);")
+      appendLine()
+    }
+  }
   // One statically written line per Kotlin class with a C# wrapper, keyed by the name the Kotlin
   // box reports. A generic class reads at `object?` for every argument.
   appendLine(
@@ -59,6 +73,12 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   appendLine("        internal static object? ReadAny(IntPtr handle)")
   appendLine("        {")
   appendLine("            if (handle == IntPtr.Zero) return null;")
+  if (helper.winrtAny != null) {
+    // ADR-245 decision 5 (out): a WinRT object leaves as itself, ahead of the box-kind switch.
+    region("            ", "helper:NugetMarshal.ReadAny.winrt", winrt = true) {
+      csharpWinRTReadAnyArm("Native_winrt_try_unbox", "Native_dispose").forEach(::appendLine)
+    }
+  }
   appendLine("            switch (Native_box_kind(handle))")
   appendLine("            {")
   listOf(
@@ -127,6 +147,12 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
   appendLine("            if (value is INugetGenericValue generic) return generic.NugetBox();")
   // A value class or an enum, keyed on its runtime type (ADR-171, ADR-094).
   appendLine("            if (Boxers.TryGetValue(value.GetType(), out Func<object, IntPtr>? box)) return box(value);")
+  helper.winrtAny?.let { winrt ->
+    // ADR-245 decision 5 (in): after the value boxers, before any .NET collection arm.
+    region("            ", "helper:NugetMarshal.WrapAnyReference.winrt", winrt = true) {
+      csharpWinRTWrapAnyArm(winrt.mapped, "Native_winrt_adopt_any").forEach(::appendLine)
+    }
+  }
   if (helper.includesBytes) region("            ", "helper:NugetMarshal.WrapAnyReference.bytes") {
     appendLine("            if (value is byte[] bytes) return CreateBytes(bytes);")
   }

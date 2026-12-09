@@ -39,6 +39,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutRegionMarkers
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withWinRTMembers
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
+import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTAnyExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addRetainHandleExport
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetMappedTypeFunction
@@ -4104,6 +4105,8 @@ internal class NugetProcessor(
     )
     // ADR-239: a bound C# interface at an erased position, once the routes above recorded it.
     builder.addBoundInterfaceBoxExports(forwardClassifier.boundInterfaces, context.symbols)
+    // ADR-245 decision 5: a WinRT object at an `Any` position, once any WinRT type was reached.
+    builder.addWinRTAnyExports(forwardClassifier.winrtTypes, context.symbols)
     if (forwardClassifier.boxesThrowable || exportedExceptions.isNotEmpty()) {
       builder.addThrowableBoxExports(context.symbols)
     }

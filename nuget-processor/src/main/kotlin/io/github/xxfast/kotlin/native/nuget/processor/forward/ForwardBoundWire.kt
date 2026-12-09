@@ -462,3 +462,80 @@ internal fun BridgeType.BoundInterface.isErasable(): Boolean = when (wire) {
   is BoundWire.Com -> true
 }
 
+/**
+ * Kotlin: ADR-245 decision 5 (out), the owned COM pointer of the WinRT object behind the `Any`
+ * box [handle] (borrowed), or null when it holds anything else. The C# caller adopts it.
+ */
+internal fun kotlinWinRTTryUnbox(handle: String): String =
+  "($handle.asStableRef<Any>().get() as? ${KotlinWinRTContract.WINRT_OBJECT})" +
+    "?.let { winrt -> winrt.$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>() }"
+
+/**
+ * Kotlin: ADR-245 decision 5 (in), the owned COM [pointer] adopted untyped into a Kotlin `Any`
+ * handle, null when the runtime yields no object. Every reached projection ([types]) is
+ * registered first, so the object arrives as its projected class rather than a generic wrapper.
+ */
+internal fun kotlinWinRTAdoptAny(
+  pointer: String,
+  types: Collection<BridgeType.BoundInterface>,
+): List<String> {
+  val handles: String =
+    types.joinToString { type -> "${type.qualifiedName}.${KotlinWinRTContract.TYPE_HANDLE}" }
+  return listOf(
+    "listOf<Any>($handles)",
+    "return ${KotlinWinRTContract.ADOPT_UNTYPED}($RAW_ADDRESS($pointer.toLong()))" +
+      "?.let { adopted -> NugetHandles.retain(adopted) }",
+  )
+}
+
+/**
+ * C#: ADR-245 decision 5 (out), `ReadAny`'s first arm: a Kotlin box over a WinRT object releases
+ * the box and adopts the owned pointer [tryUnbox] hands out, as the object's own C# type.
+ */
+internal fun csharpWinRTReadAnyArm(tryUnbox: String, dispose: String): List<String> = listOf(
+  "            IntPtr winrt = $tryUnbox(handle);",
+  "            if (winrt != IntPtr.Zero)",
+  "            {",
+  "                $dispose(handle);",
+  "                return NugetWinRT.AdoptObject<object>(winrt);",
+  "            }",
+)
+
+/**
+ * C#: ADR-245 decision 5 (in), `WrapAnyReference`'s WinRT arm: every reached mapped class by type
+ * ([mapped], as CsWinRT never makes it a projected object), then any CsWinRT object, handed to
+ * [adopt] as one owned pointer. A null back means Kotlin adopted nothing.
+ */
+internal fun csharpWinRTWrapAnyArm(mapped: List<String>, adopt: String): List<String> {
+  val give = "                IntPtr adopted = $adopt(NugetWinRT.Give(value));"
+  val arm: List<String> = listOf(
+    "            {",
+    give,
+    "                return adopted != IntPtr.Zero ? adopted : throw new " +
+      "InvalidOperationException(\"Kotlin adopted no object for a WinRT value.\");",
+    "            }",
+  )
+  fun test(winrtObject: String): String =
+    (mapped + winrtObject).joinToString(" || ") { type -> "value is $type" }
+  return listOf(
+    "#if CSWINRT3_0",
+    "            if (${test("global::WindowsRuntime.WindowsRuntimeObject")})",
+    "#else",
+    "            if (${test("global::WinRT.IWinRTObject")})",
+    "#endif",
+  ) + arm
+}
+
+/**
+ * ADR-245 decision 5: whether `WrapAnyReference` matches a value on this wire by its own C# type,
+ * ahead of the CsWinRT object test. A mapped class's .NET type (`System.Uri`) is no projected
+ * object, so only its type finds it; a runtime class is one, so the object test does.
+ */
+internal val BoundWire.matchedByTypeAtAny: Boolean
+  get() = when (this) {
+    BoundWire.GcHandle -> false
+    is BoundWire.Com -> when (kind) {
+      ComKind.RUNTIME_CLASS -> false
+      ComKind.MAPPED_CLASS -> true
+    }
+  }

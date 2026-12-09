@@ -17,6 +17,10 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinTakeExpressi
 import io.github.xxfast.kotlin.native.nuget.processor.forward.managedExceptionLowering
 import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableEnvelopeExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableFromTextExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTAdoptAny
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTTryUnbox
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtTryUnboxExport
 
 /**
  * ADR-215 lane A: the Kotlin half of `<lib>__retain_handle`, a fresh StableRef over the object a
@@ -117,6 +121,39 @@ internal fun FileSpec.Builder.addThrowableBoxExports(symbols: ForwardSymbolTable
       .addParameter("text", String::class)
       .returns(cOpaquePointer)
       .addCode("return NugetHandles.retain($lowered)\n")
+      .build(),
+  )
+}
+
+/**
+ * ADR-245 decision 5: the two exports an `Any` position needs in a `kotlin-winrt` module, so a
+ * WinRT object crosses as itself rather than as a Kotlin box or a managed one. `try_unbox` reads
+ * an `Any` box (borrowed: the C# caller disposes it once it has the pointer); `adopt_any` takes
+ * one owned COM pointer. Emitted only when [types] (every WinRT type the module reached) is not
+ * empty, the same predicate `NugetMarshal`'s two gated arms are rendered on.
+ */
+internal fun FileSpec.Builder.addWinRTAnyExports(
+  types: Collection<BridgeType.BoundInterface>,
+  symbols: ForwardSymbolTable,
+) {
+  if (types.isEmpty()) return
+  val owner = ForwardExportOwnerTag(symbol = "kotlin.Any", role = "winrt any unbox")
+  val tryUnbox: String = symbols.winrtTryUnboxExport()
+  addFunction(
+    FunSpec.builder("export_$tryUnbox")
+      .addAnnotation(cNameAnnotation(tryUnbox, owner))
+      .addParameter("handle", cOpaquePointer)
+      .returns(cOpaquePointer.copy(nullable = true))
+      .addCode("return ${kotlinWinRTTryUnbox("handle")}\n")
+      .build(),
+  )
+  val adopt: String = symbols.winrtAdoptAnyExport()
+  addFunction(
+    FunSpec.builder("export_$adopt")
+      .addAnnotation(cNameAnnotation(adopt, owner.copy(role = "winrt any adopt")))
+      .addParameter("pointer", cOpaquePointer)
+      .returns(cOpaquePointer.copy(nullable = true))
+      .addCode(kotlinWinRTAdoptAny("pointer", types).joinToString("\n", postfix = "\n"))
       .build(),
   )
 }
