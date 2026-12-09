@@ -25,6 +25,8 @@ import java.util.zip.ZipFile
  *   carrying both `@WindowsRuntimeType` and a companion `TYPE_NAME` constant.
  * - `KIND` is the `guidSignature` prefix: `rc(` `RUNTIME_CLASS`, `enum(` `ENUM`, `struct(`
  *   `STRUCT`, `delegate(` `DELEGATE`, `{` `INTERFACE`. A signature of any other shape is left out.
+ * - An interface a runtime class names as its statics or factory interface is
+ *   `ACTIVATION_INTERFACE` instead: CsWinRT may make it internal (`IAppInfoStatics` on 26100).
  */
 public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters> {
   public interface Parameters : WorkParameters {
@@ -33,17 +35,38 @@ public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters>
   }
 
   override fun execute() {
+    val read: MutableList<Pair<File, WinRTNameRow>> = mutableListOf()
+    val activation: MutableSet<String> = mutableSetOf()
     // By whole path, so two klibs sharing a file name still read in one order on every machine.
-    val read: List<Pair<File, WinRTNameRow>> = parameters.klibs.files
-      .sortedBy { it.invariantSeparatorsPath }
-      .flatMap { klib -> rowsOf(klib).map { row -> klib to row } }
+    parameters.klibs.files.sortedBy { it.invariantSeparatorsPath }.forEach { klib ->
+      val classes: List<KmClass> = classesOf(klib)
+      rowsOf(classes).forEach { row -> read += klib to row }
+      activation += activationInterfacesOf(classes)
+    }
     val output: File = parameters.namesFile.get().asFile
     output.parentFile.mkdirs()
-    output.writeText(winrtNameTable(read), Charsets.UTF_8)
+    output.writeText(winrtNameTable(read, activation), Charsets.UTF_8)
   }
 
-  private fun rowsOf(klib: File): List<WinRTNameRow> {
-    val classes: List<KmClass> = try {
+  /**
+   * The WinRT names a runtime class activates through: every String constant of its nested
+   * `StaticInterfaces` object, and its `ActivationFactory`'s `FACTORY_INTERFACE`. kotlin-winrt
+   * names no other activation interface by name (a composable factory only by IID).
+   */
+  private fun activationInterfacesOf(classes: List<KmClass>): Set<String> =
+    classes.flatMap { holder ->
+      val constants: List<String> = when (holder.name.substringAfterLast('.')) {
+        STATIC_INTERFACES -> holder.properties.map { it.name }
+        ACTIVATION_FACTORY -> listOf(FACTORY_INTERFACE)
+        else -> return@flatMap emptyList()
+      }
+      holder.properties.filter { it.name in constants }.mapNotNull { property ->
+        (property.compileTimeValue as? KmAnnotationArgument.StringValue)?.value
+      }
+    }.toSet()
+
+  private fun classesOf(klib: File): List<KmClass> =
+    try {
       read(klib)
     } catch (failure: Exception) {
       throw GradleException(
@@ -55,6 +78,8 @@ public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters>
         failure,
       )
     }
+
+  private fun rowsOf(classes: List<KmClass>): List<WinRTNameRow> {
     val byName: Map<String, KmClass> = classes.associateBy { it.name }
     return classes.mapNotNull { type ->
       val signature: String = type.annotations
@@ -137,6 +162,9 @@ public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters>
 
   private companion object {
     const val TYPE_NAME: String = "TYPE_NAME"
+    const val STATIC_INTERFACES: String = "StaticInterfaces"
+    const val ACTIVATION_FACTORY: String = "ActivationFactory"
+    const val FACTORY_INTERFACE: String = "FACTORY_INTERFACE"
     const val WINDOWS_RUNTIME_TYPE: String =
       "io/github/composefluent/winrt/runtime/WindowsRuntimeType"
   }
@@ -150,6 +178,11 @@ internal const val WINRT_NAMES_READER_VERSION: String = "0.0.6"
 
 /** Where a klib's module header sits, `/`-separated as a zip entry names it. */
 private const val KLIB_MODULE: String = "linkdata/module"
+
+private const val INTERFACE_KIND: String = "INTERFACE"
+
+/** An interface a runtime class activates through, which a consumer's C# may not make public. */
+private const val ACTIVATION_INTERFACE_KIND: String = "ACTIVATION_INTERFACE"
 
 /** One table row: a Kotlin FQN to its `KIND` and WinRT name. */
 internal typealias WinRTNameRow = Pair<String, Pair<String, String>>
@@ -166,9 +199,13 @@ internal fun klibModuleRoot(klib: File): File = klib.walkTopDown()
 /**
  * The table text from every klib's rows, in read order. One Kotlin FQN defined the same way twice
  * (one klib on two paths) is one row; defined two ways, the build fails naming both, since the
- * table cannot say which the generated C# should spell.
+ * table cannot say which the generated C# should spell. An `INTERFACE` row whose WinRT name is in
+ * [activation] (a runtime class's statics or factory interface) is written `ACTIVATION_INTERFACE`.
  */
-internal fun winrtNameTable(read: List<Pair<File, WinRTNameRow>>): String {
+internal fun winrtNameTable(
+  read: List<Pair<File, WinRTNameRow>>,
+  activation: Set<String> = emptySet(),
+): String {
   read.groupBy { (_, row) -> row.first }.forEach { (kotlin, definitions) ->
     val distinct: Map<Pair<String, String>, List<File>> =
       definitions.groupBy({ (_, row) -> row.second }, { (klib, _) -> klib })
@@ -186,7 +223,10 @@ internal fun winrtNameTable(read: List<Pair<File, WinRTNameRow>>): String {
   return buildString {
     append(WINRT_NAMES_HEADER).append('\n')
     rows.toSortedMap().forEach { (kotlin, row) ->
-      append(kotlin).append('\t').append(row.first).append('\t').append(row.second).append('\n')
+      val (kind: String, name: String) = row
+      val written: String =
+        if (kind == INTERFACE_KIND && name in activation) ACTIVATION_INTERFACE_KIND else kind
+      append(kotlin).append('\t').append(written).append('\t').append(name).append('\n')
     }
   }
 }

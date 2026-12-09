@@ -321,10 +321,12 @@ internal fun KSType.usesManagedListener(): Boolean {
   if (components.lastOrNull()?.declaration?.qualifiedName?.asString() != "kotlin.Unit") return true
   return components.dropLast(1).any { payload ->
     val name: String = payload.declaration.qualifiedName?.asString().orEmpty()
+    val isValueClassPayload: Boolean =
+      (payload.declaration as? KSClassDeclaration)?.isValueClass() == true
     payload.isMarkedNullable || payload.declaration is KSTypeParameter ||
         name in MANAGED_LISTENER_PAYLOADS ||
         name.startsWith("kotlin.collections.") ||
-        (payload.declaration as? KSClassDeclaration)?.isValueClass() == true ||
+        isValueClassPayload ||
         payload.isBoundPayload()
   }
 }

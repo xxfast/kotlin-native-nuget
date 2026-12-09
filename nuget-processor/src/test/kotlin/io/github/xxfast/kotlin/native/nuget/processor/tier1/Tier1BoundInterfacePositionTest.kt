@@ -1077,7 +1077,8 @@ class Tier1BoundInterfacePositionTest {
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
 
-    val skipped: List<String> = result.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
+    val skipped: List<String> =
+      result.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
     assertTrue(skipped.isEmpty(), "expected every member to bind; skipped=$skipped")
     val cs: String = result.generatedCSharp
     val feedable = "global::Test.Menagerie.IFeedable"

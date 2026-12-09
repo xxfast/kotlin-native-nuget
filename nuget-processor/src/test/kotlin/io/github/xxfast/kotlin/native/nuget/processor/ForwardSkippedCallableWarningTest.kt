@@ -446,6 +446,8 @@ class ForwardSkippedCallableWarningTest {
         ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
         ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+        // Review of #632: an activation interface, which no route carries either.
+        ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE,
       ),
       dropped,
     )

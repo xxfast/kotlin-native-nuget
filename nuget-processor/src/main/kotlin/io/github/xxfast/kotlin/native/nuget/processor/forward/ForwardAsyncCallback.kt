@@ -459,9 +459,12 @@ internal fun asyncCallbackExpression(
   // Payloads, the completion callback, awaitForKotlin's pending ctx, the key, then ADR-161's slot.
   val beginSignature: String =
     (payloadWire + listOf(POINTER, POINTER, POINTER, "$POINTER?")).joinToString(", ")
+  // #631 review 3: the COM payloads are taken first, as the plain callback takes them, so a failing
+  // take strands no payload already minted for a Begin that never ran.
+  val owned: Map<Int, String> = ownedComPayloads(type.parameters, name)
   val beginArguments: String = (
       type.parameters.mapIndexed { index, parameter ->
-        parameter.asyncPayloadArgument(arguments[index])
+        owned[index] ?: parameter.asyncPayloadArgument(arguments[index])
       } + listOf("nugetCallback", "nugetCtx", "$holder.key", "nugetErr")
       ).joinToString(", ")
   // ADR-239: a boxed result is the owned `Object` box, whatever its payload wire would be.
@@ -488,6 +491,8 @@ internal fun asyncCallbackExpression(
           ".invoke(nugetSource, if (nugetCancelled) 1 else 0) },"
     )
     appendLine("      begin = { nugetCallback, nugetCtx ->")
+    ownedComPayloadTakes(type.parameters, owned, arguments, POINTER)
+      .forEach { line -> appendLine("        $line") }
     appendLine(
       "        nugetCallbackCall { nugetErr -> ${slots.begin}" +
           ".reinterpret<$CFUNCTION<($beginSignature) -> $POINTER?>>()" +

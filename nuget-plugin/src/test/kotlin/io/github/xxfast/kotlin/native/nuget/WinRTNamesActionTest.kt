@@ -50,6 +50,39 @@ class WinRTNamesActionTest {
     )
   }
 
+  /**
+   * An interface a runtime class's `StaticInterfaces` or `ActivationFactory` names is an activation
+   * interface, which a consumer's C# projection may not make public (`IAppInfoStatics` on 26100).
+   */
+  @Test
+  fun `an interface named as a class's activation interface is its own kind`(@TempDir dir: File) {
+    val klib = File(dir, "winrt.klib")
+    val statics: WinRTNameRow = "windows.applicationmodel.IAppInfoStatics" to
+      ("INTERFACE" to "Windows.ApplicationModel.IAppInfoStatics")
+    val buffer: WinRTNameRow =
+      "windows.storage.streams.IBuffer" to ("INTERFACE" to "Windows.Storage.Streams.IBuffer")
+    val info: WinRTNameRow =
+      "windows.applicationmodel.AppInfo" to ("RUNTIME_CLASS" to "Windows.ApplicationModel.AppInfo")
+
+    val table: String = winrtNameTable(
+      read = listOf(klib to statics, klib to buffer, klib to info),
+      activation = setOf(
+        "Windows.ApplicationModel.IAppInfoStatics",
+        // A name that is also a runtime class's stays that class's kind.
+        "Windows.ApplicationModel.AppInfo",
+      ),
+    )
+
+    assertEquals(
+      "$WINRT_NAMES_HEADER\n" +
+        "windows.applicationmodel.AppInfo\tRUNTIME_CLASS\tWindows.ApplicationModel.AppInfo\n" +
+        "windows.applicationmodel.IAppInfoStatics\tACTIVATION_INTERFACE\t" +
+        "Windows.ApplicationModel.IAppInfoStatics\n" +
+        "windows.storage.streams.IBuffer\tINTERFACE\tWindows.Storage.Streams.IBuffer\n",
+      table,
+    )
+  }
+
   @Test
   fun `one FQN defined two ways fails naming both klibs`(@TempDir dir: File) {
     val older = File(dir, "older.klib")

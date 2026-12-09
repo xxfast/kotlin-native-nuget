@@ -267,14 +267,19 @@ internal enum class ForwardDiagnosticKind(
    *  so no WinRT name, and so no C# spelling, is known for it. */
   SKIPPED_WINRT_UNNAMED_TYPE(ForwardDiagnosticSeverity.WARNING),
 
-  /** ADR-245 decision 13: a WinRT kind or position a later slice carries: an interface, enum,
-   *  struct, delegate or generic WinRT type, a module's own `kotlin-winrt` object, or a value
-   *  class over a runtime class at an erased or extension position. */
+  /** ADR-245 decision 13: a WinRT kind or position a later slice carries: a struct, delegate or
+   *  generic WinRT type, an interface with no `TYPE_HANDLE` or wrap, an enum with no `Int` or
+   *  `UInt` `abiValue`, a module's own `kotlin-winrt` object, or a value class over a runtime
+   *  class at an erased or extension position. */
   SKIPPED_WINRT_UNSUPPORTED_SHAPE(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-245 decision 6: a WinRT type outside the Windows SDK projection a
    *  `net10.0-windows10.0.<B>.0` consumer gets, whose C# projection no package declares. */
   SKIPPED_WINRT_UNDECLARED_PROJECTION(ForwardDiagnosticSeverity.WARNING),
+
+  /** Review of #632: a WinRT interface a runtime class activates through, which the consumer's
+   *  C# projection may make internal (`IAppInfoStatics` for 26100 and in CsWinRT 3). */
+  SKIPPED_WINRT_ACTIVATION_INTERFACE(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-084: the forward twin of [SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE]. A reachable Kotlin
    *  interface with a member outside the bridge's slot vocabulary (a `var`, a `suspend` or `Flow`
@@ -722,6 +727,9 @@ internal fun ForwardPlanSkipReason.toDiagnosticKind(
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     ForwardDiagnosticKind.SKIPPED_WINRT_UNDECLARED_PROJECTION
 
+  ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
+    ForwardDiagnosticKind.SKIPPED_WINRT_ACTIVATION_INTERFACE
+
   ForwardPlanSkipReason.CHAR,
   ForwardPlanSkipReason.ENUM,
   ForwardPlanSkipReason.HANDLE,
@@ -1083,6 +1091,10 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
 
     ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
       "no C# projection is declared for the WinRT type ${detail?.let { "`$it`" } ?: "it uses"}"
+
+    ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
+      "${detail?.let { "`$it`" } ?: "its WinRT interface"} is a runtime class's activation " +
+        "interface, which a consumer's C# projection may not make public"
 
     // The type is what failed, so the sentence names it. Without this arm the author read
     // "its UNSUPPORTED type combination is not supported", which names a reason constant and no
@@ -1647,15 +1659,21 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "in its place"
 
   ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
-    "a WinRT runtime class or interface crosses at every position a Kotlin class does; WinRT " +
-        "enums, structs and delegates, a generic WinRT type, an interface kotlin-winrt projects " +
-        "with no TYPE_HANDLE or wrap (IClosable), and a value class over a runtime class at a " +
-        "collection, suspend, Flow, Result, Any or extension position come in later releases. " +
-        "expose the runtime class or interface itself instead"
+    "a WinRT runtime class, interface or enum crosses at every position a Kotlin class does; " +
+        "WinRT structs and delegates, a generic WinRT type, an interface kotlin-winrt projects " +
+        "with no TYPE_HANDLE or wrap (IClosable), an enum projected without an Int or UInt " +
+        "abiValue, and a value class over a runtime class at a suspend, Flow, Result, Any or " +
+        "extension position come in later releases. expose the runtime class, interface or " +
+        "enum itself instead"
 
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +
         "net10.0-windows consumer; expose a Windows SDK type instead"
+
+  ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
+    "a runtime class's statics or factory interface is internal in some CsWinRT projections " +
+        "(IAppInfoStatics for 26100 and in CsWinRT 3), so a consumer may not be able to name " +
+        "it; call it in Kotlin and expose the result, or the runtime class itself, instead"
 
   ForwardPlanSkipReason.SHADOWED_BY_MEMBER ->
     "rename the extension property so the member no longer shadows it, or expose a top-level " +

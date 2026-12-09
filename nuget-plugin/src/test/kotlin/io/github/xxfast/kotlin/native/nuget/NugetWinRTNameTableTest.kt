@@ -176,6 +176,19 @@ class NugetWinRTNameTableTest {
         "INTERFACE",
         "Windows.Foundation.Collections.IObservableVector",
       ),
+      // Review of #632: named by `AppInfo.StaticInterfaces` and by an `ActivationFactory`'s
+      // `FACTORY_INTERFACE`; a composable class's default interface stays an ordinary one.
+      listOf(
+        "windows.applicationmodel.IAppInfoStatics",
+        "ACTIVATION_INTERFACE",
+        "Windows.ApplicationModel.IAppInfoStatics",
+      ),
+      listOf(
+        "windows.networking.vpn.IVpnRouteFactory",
+        "ACTIVATION_INTERFACE",
+        "Windows.Networking.Vpn.IVpnRouteFactory",
+      ),
+      listOf("windows.ui.composition.IVisual", "INTERFACE", "Windows.UI.Composition.IVisual"),
       listOf(
         "windows.system.threading.TimerElapsedHandler",
         "DELEGATE",
@@ -192,9 +205,16 @@ class NugetWinRTNameTableTest {
 
     val kinds: Map<String, Int> = entries.groupingBy { it[1] }.eachCount()
     assertEquals(
-      mapOf("INTERFACE" to 5074, "RUNTIME_CLASS" to 2927, "ENUM" to 1278, "DELEGATE" to 57),
+      mapOf(
+        "INTERFACE" to 3873,
+        "ACTIVATION_INTERFACE" to 1201,
+        "RUNTIME_CLASS" to 2927,
+        "ENUM" to 1278,
+        "DELEGATE" to 57,
+      ),
       kinds,
-      "expected every annotated type with a TYPE_NAME, and only those",
+      "expected every annotated type with a TYPE_NAME, and only those (review of #632: the 5074 " +
+        "interfaces split into ordinary and activation ones)",
     )
   }
 
