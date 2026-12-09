@@ -36,6 +36,12 @@ class Pantry(capacity: Int) {
   /** True only for the very object [bowl] hands out: a round trip must give Kotlin its own. */
   fun isOwnBowl(candidate: IBuffer): Boolean = candidate === bowl
 
+  /**
+   * A Kotlin lambda C# calls with a buffer: its argument reaches Kotlin through the bound boxer
+   * (`Wrap<T>`), not through an export of its own.
+   */
+  fun checker(): (IBuffer) -> Boolean = { candidate -> candidate.capacity > 0u }
+
   /** Reads through the interface, in Kotlin: C#'s own implementation answers. */
   fun capacityOf(candidate: IBuffer): Int = candidate.capacity.toInt()
 

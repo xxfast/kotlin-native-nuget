@@ -212,6 +212,37 @@ public class InterfaceLeakTests
         for (int i = 0; i < Crossings; i++) Assert.Equal(40, pantry.CapacityOf(tray));
     }
 
+    /// <summary>A C# implementation CsWinRT exposes without <c>IBuffer</c> on its vtable.</summary>
+    [WinRT.WinRTExposedType]
+    private sealed class Pretender : IBuffer
+    {
+        public uint Capacity => 9;
+
+        public uint Length { get; set; }
+    }
+
+    // Review of #632: a failed interface query releases the reference C# handed over, at a direct
+    // argument and through the bound boxer a Kotlin lambda's argument and a list element go through.
+    [Fact]
+    public void FailedInterfaceQuery_EveryWayIn_ReturnsToBaseline()
+    {
+        using var pantry = new Pantry(32);
+        var pretender = new Pretender();
+        AssertBalanced(pretender, () => FailPretender(pantry, pretender));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailPretender(Pantry pantry, Pretender pretender)
+    {
+        Func<IBuffer, bool> check = pantry.Checker();
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.Throws<KotlinException>(() => pantry.CapacityOf(pretender));
+            Assert.Throws<KotlinException>(() => check(pretender));
+            Assert.Throws<KotlinException>(() => pantry.TotalCapacity([pretender]));
+        }
+    }
+
     // While Kotlin holds a C# implementation it adds its reference; releasing returns to the
     // baseline, and the C# object is collected once Kotlin let go and C# keeps nothing.
     [Fact]

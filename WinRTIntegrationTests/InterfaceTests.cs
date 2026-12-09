@@ -142,6 +142,35 @@ public class InterfaceTests
         Assert.Equal(24u, ((IBuffer)pantry.SystemAsAny(24)).Capacity);
     }
 
+    /// <summary>
+    /// A C# implementation CsWinRT exposes as <c>IInspectable</c> only: <c>WinRTExposedType</c>
+    /// with no details leaves <c>IBuffer</c> off its COM vtable, so Kotlin's query fails.
+    /// </summary>
+    [WinRT.WinRTExposedType]
+    private sealed class Pretender : IBuffer
+    {
+        public uint Capacity => 9;
+
+        public uint Length { get; set; }
+    }
+
+    // Review of #632: a failed interface query is a C# exception at every way in, the bound boxer
+    // a Kotlin lambda's argument goes through included, never a host abort.
+    [Fact]
+    public void AnObjectWithoutTheInterface_FailsItsQueryAsAnException()
+    {
+        using var pantry = new Pantry(32);
+        var pretender = new Pretender();
+
+        Assert.Throws<KotlinException>(() => pantry.CapacityOf(pretender));
+        Func<IBuffer, bool> check = pantry.Checker();
+        Assert.Throws<KotlinException>(() => check(pretender));
+        Assert.Throws<KotlinException>(() => pantry.TotalCapacity([pretender]));
+
+        Assert.True(check(new Tray(40)));
+        Assert.Equal(40, pantry.CapacityOf(new Tray(40)));
+    }
+
     [Fact]
     public void ANullInterfaceArgument_IsRefusedBeforeItCrosses()
     {
