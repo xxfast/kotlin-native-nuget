@@ -298,7 +298,8 @@ public class StructTests
     [Fact]
     public void AnExtensionReceiver_CarriesTheStructBothWays()
     {
-        Assert.Equal(new Point(4.5f, -2.25f), new Point(1.5f, -2.25f).Offset(3f));
+        // 0.25 keeps the sum exact at the receiver's precision, so a change to its low byte shows.
+        Assert.Equal(new Point(1.75f, -2.25f), new Point(1.5f, -2.25f).Offset(0.25f));
     }
 
     [Fact]
