@@ -8,6 +8,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeCla
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -53,7 +54,103 @@ class Tier1WinRTReviewFixTest {
     assertTrue(build.succeeded, "expected the GCHandle wire to compile: ${build.log}")
   }
 
+  /**
+   * Review item 5: two WinRT runtime classes share a simple name (`Windows.Media` and
+   * `Windows.Media.PlayTo` both declare `PlaybackRateChangeRequestedEventArgs`). Every name keyed
+   * by a bound type's simple name must tell them apart: the suspend-lambda End thunks are the only
+   * such names (the Begin, Current and delegate names are keyed by wire, the boxers by `typeof`, the
+   * box exports by the Kotlin name), so the fixture crosses each position once per type.
+   */
+  @Test
+  fun `two WinRT namesakes get distinct generated names`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf("Fixture.kt" to NAMESAKES),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE + NAMESAKE_ROWS),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(namesakeStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val build: Tier1CSharpBuild =
+      Tier1CSharpCompile.compile(staged(result), CSWINRT_STUBS + NAMESAKE_CSWINRT, GATE)
+    assertTrue(build.succeeded, "expected the C# to compile under the gate: ${build.log}")
+  }
+
   private companion object {
+    const val MEDIA_ARGS: String = "Windows.Media.PlaybackRateChangeRequestedEventArgs"
+    const val PLAY_TO_ARGS: String = "Windows.Media.PlayTo.PlaybackRateChangeRequestedEventArgs"
+
+    val NAMESAKE_ROWS: List<Triple<String, String, String>> = listOf(
+      Triple("windows.media.PlaybackRateChangeRequestedEventArgs", "RUNTIME_CLASS", MEDIA_ARGS),
+      Triple(
+        "windows.media.playto.PlaybackRateChangeRequestedEventArgs", "RUNTIME_CLASS", PLAY_TO_ARGS,
+      ),
+    )
+
+    val NAMESAKE_CSWINRT: String = """
+
+      namespace Windows.Media { public sealed class PlaybackRateChangeRequestedEventArgs { } }
+      namespace Windows.Media.PlayTo
+      {
+          public sealed class PlaybackRateChangeRequestedEventArgs { }
+      }
+    """.trimIndent()
+
+    val NAMESAKES: String = """
+      package tier1.namesake
+
+      import kotlinx.coroutines.flow.Flow
+      import windows.media.PlaybackRateChangeRequestedEventArgs
+      import windows.media.playto.PlaybackRateChangeRequestedEventArgs as PlayToArgs
+
+      class Player {
+        fun onRate(read: suspend () -> PlaybackRateChangeRequestedEventArgs) {}
+        fun onPlayToRate(read: suspend () -> PlayToArgs) {}
+        fun onRateSeen(seen: suspend (PlaybackRateChangeRequestedEventArgs) -> Unit) {}
+        fun onPlayToRateSeen(seen: suspend (PlayToArgs) -> Unit) {}
+        suspend fun rates(input: Flow<PlaybackRateChangeRequestedEventArgs>): Int = 0
+        suspend fun playToRates(input: Flow<PlayToArgs>): Int = 0
+      }
+    """.trimIndent()
+
+    /** The usual stubs plus the two namesakes, as `kotlin-winrt` declares runtime classes. */
+    val namesakeStubs: File by lazy {
+      fun runtimeClass(pkg: String, winrt: String, iid: String): String = """
+        package $pkg
+
+        import io.github.composefluent.winrt.runtime.IInspectableReference
+        import io.github.composefluent.winrt.runtime.WinRTObjectBase
+        import io.github.composefluent.winrt.runtime.WinRTTypeHandle
+        import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+        @WindowsRuntimeType(guidSignature = "rc($winrt;{$iid})")
+        class PlaybackRateChangeRequestedEventArgs internal constructor() : WinRTObjectBase() {
+          companion object Metadata {
+            const val TYPE_NAME: String = "$winrt"
+
+            val TYPE_HANDLE: WinRTTypeHandle = WinRTTypeHandle()
+
+            fun wrap(instance: IInspectableReference): PlaybackRateChangeRequestedEventArgs =
+              PlaybackRateChangeRequestedEventArgs()
+          }
+        }
+      """.trimIndent()
+      Tier1DependencyLibrary.compile(
+        mapOf("Runtime.kt" to Tier1WinRTRuntimeClassTest.RUNTIME) +
+          Tier1WinRTRuntimeClassTest.projections(annotated = true) +
+          mapOf(
+            "MediaArgs.kt" to runtimeClass(
+              "windows.media", MEDIA_ARGS, "2ce2f1d4-bcbc-4a7b-a2a2-a5d1c2f8a3e1",
+            ),
+            "PlayToArgs.kt" to runtimeClass(
+              "windows.media.playto", PLAY_TO_ARGS, "0f84e1a2-6b47-4a8c-9e3d-5c2b7d9f1a04",
+            ),
+          ),
+      )
+    }
+
     /** A module whose only async route is a `Flow` of [type] passed in, plain and nullable. */
     fun flowInputOnly(type: String, imports: String, pkg: String): String = """
       package $pkg

@@ -782,7 +782,7 @@ class Tier1WinRTRuntimeClassTest {
       fun MediaSource.label(): String = "reel"
       """.trimIndent()
 
-    private const val RUNTIME: String =
+    internal const val RUNTIME: String =
       """
       package io.github.composefluent.winrt.runtime
 
