@@ -1650,8 +1650,8 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
     "a WinRT runtime class or interface crosses at every position a Kotlin class does; WinRT " +
         "enums, structs and delegates, a generic WinRT type, an interface kotlin-winrt projects " +
         "with no TYPE_HANDLE or wrap (IClosable), and a value class over a runtime class at a " +
-        "collection, suspend, Flow, Result, Any or extension position come in later releases. " +
-        "expose the runtime class or interface itself instead"
+        "suspend, Flow, Result, Any or extension position come in later releases. expose the " +
+        "runtime class or interface itself instead"
 
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +

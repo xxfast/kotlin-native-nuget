@@ -191,7 +191,7 @@ class Granary {
 
   /**
    * A fresh [Stable] in every slot but the second, which throws on read, so C# fails part-way
-   * through. A [Stable] wrapper is released only by the read that built it, never by a cleaner.
+   * through. A [Stable] wrapper the read built is released by that read, not by a Kotlin cleaner.
    */
   fun brokenStables(): List<Stable> = object : AbstractList<Stable>() {
     override val size: Int get() = 3
@@ -199,6 +199,54 @@ class Granary {
     override fun get(index: Int): Stable =
       if (index == 1) error("Billy kicked the second stall down") else Stable()
   }
+
+  /**
+   * [brokenStables] as a `MutableList`, which C# reads through `ReadList`: a read-only list of
+   * handles is a `KotlinList` read through `ReadOwnedList` instead (ADR-243).
+   */
+  val brokenStableRow: MutableList<Stable>
+    get() = object : AbstractMutableList<Stable>() {
+      override val size: Int get() = 3
+
+      override fun get(index: Int): Stable =
+        if (index == 1) error("Billy kicked the second stall down") else Stable()
+
+      override fun add(index: Int, element: Stable): Unit = throw UnsupportedOperationException()
+      override fun removeAt(index: Int): Stable = throw UnsupportedOperationException()
+      override fun set(index: Int, element: Stable): Stable = throw UnsupportedOperationException()
+    }
+
+  /**
+   * Three [Stable]s whose second walk throws: the runtime walks the set once per element, so C#
+   * reads the first and fails on the second.
+   */
+  val brokenStableSet: Set<Stable>
+    get() = object : AbstractSet<Stable>() {
+      private val stables: List<Stable> = List(3) { Stable() }
+      private var walks: Int = 0
+      override val size: Int get() = 3
+
+      override fun iterator(): Iterator<Stable> =
+        if (walks++ == 0) stables.iterator() else error("Billy kicked the second stall down")
+    }
+
+  /**
+   * Three named [Stable]s whose third walk throws: C# reads the first key, then its value, and
+   * fails on the second key.
+   */
+  val brokenStableMap: Map<String, Stable>
+    get() = object : AbstractMap<String, Stable>() {
+      private val stables: Map<String, Stable> = List(3) { "stall $it" to Stable() }.toMap()
+      private var walks: Int = 0
+      override val entries: Set<Map.Entry<String, Stable>> =
+        object : AbstractSet<Map.Entry<String, Stable>>() {
+          override val size: Int get() = 3
+
+          override fun iterator(): Iterator<Map.Entry<String, Stable>> =
+            if (walks++ < 2) stables.entries.iterator()
+            else error("Billy kicked the second stall down")
+        }
+    }
 
   // Known limitation, pinned rather than intended: each crossing of a C# object is a fresh
   // reverse proxy with no `equals` or `hashCode` of its own, so Kotlin identity and equality tell

@@ -305,7 +305,8 @@ class Tier1CollectionHandleCleanupTest {
       "nuget_list_count" to "int CountOrFail(IntPtr handle, out IntPtr error);",
       "nuget_list_get" to "IntPtr GetOrFail(IntPtr handle, int index, out IntPtr error);",
       "nuget_set_count" to "int CountOrFail(IntPtr handle, out IntPtr error);",
-      "nuget_set_element_at" to "IntPtr ElementAtOrFail(IntPtr handle, int index, out IntPtr error);",
+      "nuget_set_element_at" to
+        "IntPtr ElementAtOrFail(IntPtr handle, int index, out IntPtr error);",
       "nuget_map_count" to "int CountOrFail(IntPtr handle, out IntPtr error);",
       "nuget_map_key_at" to "IntPtr KeyAtOrFail(IntPtr handle, int index, out IntPtr error);",
       "nuget_map_value_at" to "IntPtr ValueAtOrFail(IntPtr handle, int index, out IntPtr error);",
@@ -315,7 +316,10 @@ class Tier1CollectionHandleCleanupTest {
     listOf("NugetListNative", "NugetSetNative", "NugetMapNative").forEach { native ->
       val helper: String = cs.substringAfter("internal static class $native")
         .substringBefore("\n    }\n")
-      assertContains(helper, "if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);")
+      assertContains(
+        helper,
+        "if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);",
+      )
     }
     val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, "")
     assertTrue(build.succeeded, "expected the C# to compile: ${build.log}")

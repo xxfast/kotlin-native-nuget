@@ -5570,7 +5570,9 @@ internal class ForwardCallablePlanner(
         ) {
           null
         } else {
-          inner.valueClassBoundSkipReason() ?: ForwardPlanSkipReason.VALUE_CLASS
+          // No bound arm: a bound underlying is ordinary, and the declaration gate refuses a
+          // value class over a nullable one (`MediaSource?`) before any member is planned.
+          ForwardPlanSkipReason.VALUE_CLASS
         }
 
       // ROADMAP Phase 3: `Shape?` is not skipped *because* it is nullable -- a bare `Shape` is
