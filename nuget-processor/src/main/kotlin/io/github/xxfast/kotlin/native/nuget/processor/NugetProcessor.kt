@@ -132,6 +132,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnostic
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ownedBy
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardDiagnosticOwner
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isKotlinWinRTDeclaration
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardFileClassOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticKind
 import io.github.xxfast.kotlin.native.nuget.processor.forward.MAX_OPTIONAL_DEFAULTS
@@ -1832,8 +1833,21 @@ internal class NugetProcessor(
       .filter { !it.isExpect }
       .toList()
 
+    // ADR-245 decision 1: a module's own `kotlin-winrt` object (a subclass of a projected class,
+    // an `IWinRTObject` implementer) has no CsWinRT projection to cross as, and a generated
+    // wrapper would hide the COM object it is. Never a root; named below.
+    fun isOwnWinRTObject(declaration: KSDeclaration): Boolean =
+      declaration is KSClassDeclaration && declaration.isKotlinWinRTDeclaration()
+
     val allDeclarations: List<KSDeclaration> =
-      candidateDeclarations.filter(::isExportedAndUnmarked)
+      candidateDeclarations.filter(::isExportedAndUnmarked).filterNot(::isOwnWinRTObject)
+
+    ForwardDiagnosticSink.emit(
+      candidateDeclarations.filter { declaration ->
+        isExportedAndUnmarked(declaration) && isOwnWinRTObject(declaration)
+      }.map { declaration -> winrtObjectDiagnostic(declaration as KSClassDeclaration, own = true) },
+      logger,
+    )
 
     // ADR-157: the name index `armIneligibility` reads, so a `{Enum}Arm` box whose name is already
     // taken refuses its hierarchy by name instead of emitting a CS0101 nothing explains. Every
@@ -2109,7 +2123,7 @@ internal class NugetProcessor(
     // the same `isExported` predicate the roots already did, and only when the module
     // crosses into `include`/`rootPackage` scope at all (admission rule 4).
     val reachability: ForwardReachabilityResult = ForwardReachabilityClosure(
-      isExported = ::isExportedAndUnmarked,
+      isExported = { declaration -> isExportedAndUnmarked(declaration) && !isOwnWinRTObject(declaration) },
       isExcluded = { declaration ->
         ownScope.excludes(declaration.packageName.asString(), declaration.qualifiedName?.asString())
       },
@@ -2129,6 +2143,10 @@ internal class NugetProcessor(
       extensionFunctions = extensionFunctions,
       properties = properties + constProperties,
       extensionProperties = extensionProperties,
+    )
+    ForwardDiagnosticSink.emit(
+      reachability.winrtDeclined.map { declaration -> winrtObjectDiagnostic(declaration, own = false) },
+      logger,
     )
     if (reachability.admitted.isNotEmpty()) {
       ForwardDiagnosticSink.emit(
@@ -4189,4 +4207,31 @@ private fun KSType.mentionsAnyType(): Boolean {
     argument.variance == Variance.STAR || argument.type?.resolve()?.mentionsAnyType() == true
   }
   return isAny || argumentsMentionAny
+}
+
+/**
+ * ADR-245 decision 1: a `kotlin-winrt` declaration is never a generated wrapper. [own] names a
+ * module's own subclass or `IWinRTObject` implementer, skipped; otherwise one an `include(...)` or
+ * `admit(...)` reached, declined, which still crosses as its CsWinRT projected type.
+ */
+private fun winrtObjectDiagnostic(declaration: KSClassDeclaration, own: Boolean): ForwardDiagnostic {
+  val name: String = requireNotNull(declaration.qualifiedName).asString()
+  return ForwardDiagnostic(
+    kind = ForwardDiagnosticKind.SKIPPED_WINRT_UNSUPPORTED_SHAPE,
+    symbol = declaration,
+    declaration = name,
+    reason = if (own) {
+      "`$name` is a kotlin-winrt object of this module's own, with no CsWinRT projection to " +
+        "cross as, and a generated wrapper would hide the COM object it is"
+    } else {
+      "`$name` is a kotlin-winrt declaration: it crosses as its CsWinRT projected type, never " +
+        "as a generated wrapper, so include(...) and admit(...) leave it out"
+    },
+    hint = if (own) {
+      "expose the projected runtime class it wraps, or a plain Kotlin class, instead"
+    } else {
+      "drop the include(...) or admit(...) entry that names it; nothing else changes"
+    },
+    owner = null,
+  )
 }

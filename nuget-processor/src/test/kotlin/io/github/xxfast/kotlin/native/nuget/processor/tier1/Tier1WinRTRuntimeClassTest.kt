@@ -410,6 +410,106 @@ class Tier1WinRTRuntimeClassTest {
     )
   }
 
+  /**
+   * ADR-245 decision 1: `include(...)` and `admit(...)` never wrap a `kotlin-winrt` declaration.
+   * Reached through a member, `MediaSource` is declined by name and still crosses as its CsWinRT
+   * projected type; no generated `class MediaSource` shadows it.
+   */
+  @Test
+  fun `include and admit decline a kotlin-winrt declaration by name`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtadmit
+
+          import windows.media.core.MediaSource
+
+          class Clipper {
+            fun cut(source: MediaSource): MediaSource = source
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.includePackages" to "tier1.winrtadmit,windows",
+        "nuget.admit" to "windows.media.core.MediaSource",
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning &&
+          "windows.media.core.MediaSource:" in warning && "include(...) and admit(...)" in warning
+      },
+      "expected MediaSource declined by name; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    assertTrue(" class MediaSource" !in cs, "expected no wrapper for MediaSource:\n$cs")
+    val media = "global::Windows.Media.Core.MediaSource"
+    val member = "public $media Cut($media source)"
+    assertTrue(member in cs, "expected `Cut` on the COM wire:\n$cs")
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  /**
+   * A module's own `kotlin-winrt` object, a subclass of the runtime's base or an `IWinRTObject`
+   * implementer, has no projection to cross as: skipped by name, with no wrapper, and a member
+   * taking one skips too rather than breaking the build.
+   */
+  @Test
+  fun `a module's own kotlin-winrt object skips with WINRT_UNSUPPORTED_SHAPE`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtown
+
+          import io.github.composefluent.winrt.runtime.ComObjectReference
+          import io.github.composefluent.winrt.runtime.IWinRTObject
+          import io.github.composefluent.winrt.runtime.WinRTObjectBase
+
+          class Subclassed : WinRTObjectBase()
+
+          class Implemented : IWinRTObject {
+            override val nativeObject: ComObjectReference = ComObjectReference()
+          }
+
+          class Holder {
+            fun take(value: Subclassed): Int = 0
+            fun ping(): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    listOf("tier1.winrtown.Subclassed", "tier1.winrtown.Implemented").forEach { name ->
+      assertTrue(
+        result.kspWarnings.any { warning ->
+          "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "$name:" in warning
+        },
+        "expected $name skipped; kspWarnings=${result.kspWarnings}",
+      )
+    }
+    assertTrue(
+      result.kspWarnings.any { warning -> "[nuget:SKIPPED_" in warning && "Holder.take:" in warning },
+      "expected `take` skipped by name; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    listOf(" class Subclassed", " class Implemented", " Take(").forEach { absent ->
+      assertTrue(absent !in cs, "expected `$absent` absent:\n$cs")
+    }
+    assertTrue("public int Ping()" in cs, "expected the plain member to bind:\n$cs")
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, CSWINRT_STUBS)
+    assertTrue(build.succeeded, "expected the C# to compile: ${build.log}")
+  }
+
   @Test
   fun `a type-parameterised WinRT interface skips with WINRT_UNSUPPORTED_SHAPE`() {
     assertSkipped(

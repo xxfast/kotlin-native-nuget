@@ -2435,3 +2435,22 @@ internal fun KSClassDeclaration.winrtSignature(): String? = annotations
   ?.arguments
   ?.firstOrNull { argument -> argument.name?.asString() == KotlinWinRTContract.SIGNATURE_ARGUMENT }
   ?.value as? String
+
+/**
+ * ADR-245 decision 1: a declaration `kotlin-winrt` owns, which crosses as its CsWinRT projected
+ * type and never as a generated wrapper: one carrying `@WindowsRuntimeType`, one in the runtime's
+ * own package, and any `IWinRTObject` (a projected class, or a user subclass of one).
+ */
+internal fun KSClassDeclaration.isKotlinWinRTDeclaration(): Boolean {
+  val pkg: String = packageName.asString()
+  val runtime: String = KotlinWinRTContract.RUNTIME_PACKAGE
+  if (pkg == runtime || pkg.startsWith("$runtime.")) return true
+  val annotated: Boolean = annotations.any { annotation ->
+    annotation.shortName.asString() == KotlinWinRTContract.ANNOTATION.substringAfterLast('.') &&
+      annotation.annotationType.resolve().declaration.qualifiedName?.asString() ==
+      KotlinWinRTContract.ANNOTATION
+  }
+  return annotated || getAllSuperTypes().any { supertype ->
+    supertype.declaration.qualifiedName?.asString() == KotlinWinRTContract.WINRT_OBJECT
+  }
+}
