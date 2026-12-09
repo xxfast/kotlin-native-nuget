@@ -198,6 +198,32 @@ public class DelegateTests
         Assert.Throws<ArgumentNullException>(() => feeder.Schedule(null!, 10));
     }
 
+    /// <summary>A defaulted nullable delegate may be left out, passed null, or passed.</summary>
+    [Fact]
+    public void ADefaultedNullableParameter_MayBeLeftOut()
+    {
+        using var feeder = new Feeder(null);
+        int rings = 0;
+
+        Assert.False(feeder.RingOr());
+        Assert.False(feeder.RingOr(null));
+        DeferralCompletedHandler handler = () => rings++;
+        Assert.True(feeder.RingOr(handler));
+        Assert.Equal(1, rings);
+    }
+
+    /// <summary>A <c>Result</c> of a delegate is the delegate, or its failure thrown.</summary>
+    [Fact]
+    public void AResultOfAHandler_IsTheHandlerOrItsFailure()
+    {
+        using var feeder = new Feeder(null);
+
+        DeferralCompletedHandler bowl = feeder.TryBowl(true);
+        bowl();
+        Assert.Equal(1, feeder.Refills);
+        Assert.ThrowsAny<Exception>(() => feeder.TryBowl(false));
+    }
+
     [Fact]
     public void ObjectTopLevelAndExtensionOwners_Bind()
     {

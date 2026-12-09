@@ -80,6 +80,16 @@ class Feeder(private val onServed: DeferralCompletedHandler?) {
 
   fun isPresent(handler: DeferralCompletedHandler?): Boolean = handler != null
 
+  /** A `Result` of a delegate: C# gets the delegate, or the failure as its exception. */
+  fun tryBowl(present: Boolean): Result<DeferralCompletedHandler> =
+    if (present) Result.success(bowl()) else Result.failure(IllegalStateException("no bowl"))
+
+  /** A defaulted nullable delegate: C# may leave it out. */
+  fun ringOr(handler: DeferralCompletedHandler? = null): Boolean {
+    handler?.invoke()
+    return handler != null
+  }
+
   /** A real WinRT object that keeps [handler] until C# completes it. */
   fun deferral(handler: DeferralCompletedHandler): Deferral = Deferral(handler)
 

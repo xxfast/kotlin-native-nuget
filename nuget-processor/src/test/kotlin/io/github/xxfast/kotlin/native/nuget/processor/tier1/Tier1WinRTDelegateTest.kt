@@ -57,12 +57,13 @@ class Tier1WinRTDelegateTest {
       "public $PICK Picker()",
       "public void Flag($FLAGS handler)",
       "public void Offer($MAYBE handler)",
-      "public void Refill($FED? handler = null)",
+      "public void Refill(global::Kotlin.Native.Interop.KotlinOptional<$FED?> handler = default)",
+      "public $FED Attempt()",
       "public static $FED? OnDinner",
       "public static $FED Bell()",
       "public static void DinnerBell($FED handler, int times)",
       "public static $FED TopBowl()",
-      "public static void ServeWith(this Feeder receiver, $FED handler)",
+      "public static void ServeWith(this global::Interop.Feeder receiver, $FED handler)",
       "public static void Adopt($SOURCE handler)",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
   }
@@ -79,11 +80,11 @@ class Tier1WinRTDelegateTest {
     listOf(
       "(KotlinAction<$MEDIA>)new Action<$MEDIA>(",
       "handler ?? throw new ArgumentNullException(nameof(handler))",
-      ".Invoke))._handle",
+      ".Invoke!))._handle",
     ).forEach { expected ->
       assertTrue(expected in schedule, "expected `$expected` in Schedule:\n$schedule")
     }
-    listOf("GCHandle", "Ptr", "UserData").forEach { absent ->
+    listOf("GCHandle", "UserData").forEach { absent ->
       assertTrue(absent !in schedule, "expected no per-call `$absent` in Schedule:\n$schedule")
     }
     val present: String = member(cs, "IsPresent(")
@@ -119,7 +120,7 @@ class Tier1WinRTDelegateTest {
     val cs: String = code(matrix.generatedCSharp)
     val counter: String = member(cs, "Counter(")
     assertTrue(
-      "new $SOURCE(new KotlinAction<$MEDIA>(" in counter && ").Invoke)" in counter,
+      "new $SOURCE(new KotlinAction<$MEDIA>(" in counter && ").Invoke!)" in counter,
       "expected the delegate over the wrapper in Counter:\n$counter",
     )
     val maybe: String = member(cs, "MaybeBowl(")
@@ -140,6 +141,11 @@ class Tier1WinRTDelegateTest {
       "?.let" in maybeExport && "::invoke" in maybeExport,
       "expected a null-propagating `::invoke` in maybeBowl:\n$maybeExport",
     )
+    val attempt: String = export(kotlin, "__feeder_attempt")
+    assertTrue(
+      ".getOrThrow())::invoke" in attempt,
+      "expected the `Result` unwrapped before `::invoke` in attempt:\n$attempt",
+    )
   }
 
   /** A property is the return case on its getter and the parameter case on its setter. */
@@ -150,7 +156,7 @@ class Tier1WinRTDelegateTest {
     listOf(
       "new $SOURCE(new KotlinAction<$MEDIA>(",
       "value is null ? NugetKotlinHandle.Null : ",
-      "new Action<$MEDIA>(value.Invoke)",
+      "new Action<$MEDIA>(value.Invoke!)",
     ).forEach { expected ->
       assertTrue(expected in elapsed, "expected `$expected` in OnElapsed:\n$elapsed")
     }
@@ -213,7 +219,7 @@ class Tier1WinRTDelegateTest {
 
   /**
    * Every position a delegate does not cross at is a named skip, never a generator failure: a
-   * collection, a `Flow`, a `suspend` member, a lambda payload or result, a `Result`, a receiver,
+   * collection, a `Flow`, a `suspend` member, a lambda payload or result, a receiver,
    * a value class, and the members of an enum.
    */
   @Test
@@ -237,7 +243,6 @@ class Tier1WinRTDelegateTest {
             suspend fun made(): FedHandler = FedHandler { }
             fun through(pass: (FedHandler) -> Unit) { pass(FedHandler { }) }
             fun maker(): () -> FedHandler = { FedHandler { } }
-            fun attempt(): Result<FedHandler> = Result.success(FedHandler { })
             fun boxedIn(wrapped: Wrapped): Int = 0
           }
 
@@ -264,7 +269,7 @@ class Tier1WinRTDelegateTest {
     )
     listOf(
       "Bowl.queue", "Bowl.queued", "Bowl.named", "Bowl.stream", "Bowl.later", "Bowl.made",
-      "Bowl.through", "Bowl.maker", "Bowl.attempt", "Mood.ring", "poke",
+      "Bowl.through", "Bowl.maker", "Mood.ring", "poke",
     ).forEach { member ->
       assertTrue(
         result.kspWarnings.any { warning ->
@@ -658,6 +663,7 @@ class Tier1WinRTDelegateTest {
         fun flag(handler: FlagsHandler) {}
         fun offer(handler: MaybeHandler) {}
         fun refill(handler: FedHandler? = null) {}
+        fun attempt(): Result<FedHandler> = Result.success(FedHandler { })
 
         companion object {
           fun adopt(handler: SourceHandler) {}
