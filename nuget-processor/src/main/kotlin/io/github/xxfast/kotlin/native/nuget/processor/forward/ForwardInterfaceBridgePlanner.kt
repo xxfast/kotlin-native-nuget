@@ -286,9 +286,8 @@ private const val CARRIED_TYPES: String = "the types an ordinary class member ta
 private fun KSType.boundAsyncRefusal(
   classifier: ForwardBridgeTypeClassifier,
 ): Pair<String, String>? =
-  (classifier.classify(this).unwrapNullable() as? BridgeType.BoundInterface)
-    ?.wire
-    ?.asyncSlotRefusal()
+  // A bound interface held in a collection or a value class, too (`List<MediaSource>`, `Reel`).
+  classifier.classify(this).boundInterfaceComponents().firstOrNull()?.wire?.asyncSlotRefusal()
 
 /**
  * ADR-084 / ADR-064: the named skip for a reachable interface whose walk refused, naming every
@@ -1176,13 +1175,16 @@ internal fun BridgeType.isSlotBoxable(): Boolean = when (this) {
   is BridgeType.ObjectHandle, is BridgeType.DataValue,
   is BridgeType.Interface,
   is BridgeType.BoundInterface,
-  is BridgeType.ValueClass,
   BridgeType.ByteArray,
     -> true
 
+  // ADR-171: a value class boxes only with a box pair (none over a bound interface, ADR-245).
+  is BridgeType.ValueClass -> hasErasedCrossing()
+
   // A nullable map key is refused at every position (the plan names it), so no slot carries one.
+  // ADR-245: nor does one hold a bound interface, which `I<Name>` drops at such a position.
   is BridgeType.Collection ->
-    key !is BridgeType.Nullable &&
+    key !is BridgeType.Nullable && boundInterfaceComponents().isEmpty() &&
       listOfNotNull(element, key, value).all { component ->
         component.isSlotBoxable() || component.unwrapNullable() is BridgeType.TypeParameter
       }

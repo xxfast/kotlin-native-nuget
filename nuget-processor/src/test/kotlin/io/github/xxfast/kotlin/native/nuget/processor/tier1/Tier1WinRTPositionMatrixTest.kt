@@ -485,6 +485,53 @@ class Tier1WinRTPositionMatrixTest {
     )
   }
 
+  /**
+   * Slice 4's review: a C#-implemented interface slot, a lambda and a `suspend`, `Flow`, `Result`
+   * or collection position reached through a value class over a runtime class (`Reel`) or over a
+   * bound C# interface (`FeedBox`), or through a collection of either, is a later slice's. Each
+   * skips by name, the C# implementer bridge is refused with its reason, and the marked output
+   * builds through the real gate on the Windows branch and on the `net10.0` floor.
+   */
+  @Test
+  fun `later-slice shapes through a value class or a collection skip by name and build`() {
+    assertTrue(review.kspErrors.isEmpty(), "expected no error; kspErrors=${review.kspErrors}")
+    assertTrue(review.compiledClean, "expected the Kotlin to compile: ${review.compileErrors}")
+    fun skipped(kind: String, declaration: String) = assertTrue(
+      review.kspWarnings.any { warning -> "[nuget:$kind]" in warning && "$declaration:" in warning },
+      "expected $kind for $declaration; kspWarnings=${review.kspWarnings}",
+    )
+    val winrt = "SKIPPED_WINRT_UNSUPPORTED_SHAPE"
+    val bound = "SKIPPED_BOUND_TYPE_POSITION"
+    // Item 3: each C#-implemented slot names its member, and the implementer is refused.
+    mapOf(
+      "ListScreen.show" to winrt, "BatchScreen.next" to winrt, "ReelScreen.nextReel" to winrt,
+      "StreamScreen.stream" to winrt, "FeedsScreen.feeds" to bound, "BoxScreen.nextBox" to bound,
+      "BoxScreen.takeBox" to bound, "BoxScreen.boxes" to bound,
+    ).forEach { (declaration, kind) -> skipped(kind, declaration) }
+    listOf("ListScreen", "BatchScreen", "ReelScreen", "StreamScreen", "FeedsScreen", "BoxScreen",
+      "BoxSlotScreen").forEach { screen ->
+      skipped("SKIPPED_UNIMPLEMENTABLE_INTERFACE", "winrtreview.$screen")
+    }
+    // Item 9: a value class over a runtime class at every async or container position.
+    listOf("attempt", "reels", "stream", "open", "take").forEach { member ->
+      skipped(winrt, "Loader.$member")
+    }
+    // The bound-interface twin: a suspend result or parameter and a Flow element.
+    listOf("next", "take", "stream").forEach { member -> skipped(bound, "BoxLoader.$member") }
+    // Item 4: a collection payload has no callback crossing for any element, so its own reason.
+    skipped("SKIPPED_UNSUPPORTED_INPUT", "Batcher.batch")
+    skipped("SKIPPED_UNSUPPORTED_RETURN", "Batcher.batches")
+    val cs: String = code(review.generatedCSharp)
+    // A Kotlin-backed `IBoxSlotScreen` still declares its viewed slot as the struct it returns.
+    listOf(
+      "global::Interop.FeedBox Box(global::Interop.FeedBox box);",
+      "public int Ping()",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    gatedBranchBuilds(review, "$CSWINRT_STUBS\n$FEEDABLE", FEEDABLE).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the $branch branch to build: ${build.log}")
+    }
+  }
+
   /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
   private fun code(cs: String): String =
     cs.lineSequence().filterNot { it.trimStart().startsWith("///") }.joinToString("\n")
@@ -603,6 +650,108 @@ class Tier1WinRTPositionMatrixTest {
       fun MediaSource.clip(start: Int = 0, label: String = "Mylo"): String = label
       fun MediaSource.shadow(nugetBound0: MediaSource, receiver: Int = 0): Int = receiver
       """.trimIndent()
+
+    /** The consumer's own declaration of the bound interface `bound.menagerie.IFeedable` names. */
+    const val FEEDABLE: String =
+      "namespace Test.Menagerie { public interface IFeedable { string Describe(); } }"
+
+    /** `bound.menagerie.IFeedable` as the reverse direction's generated stub declares it. */
+    val boundSource: String =
+      """
+      package bound.menagerie
+
+      import kotlinx.cinterop.COpaquePointer
+
+      interface IFeedable {
+        fun describe(): String
+      }
+
+      internal fun nugetIFeedableValue(handle: COpaquePointer): IFeedable = TODO()
+      internal fun nugetIFeedableHandleOut(value: IFeedable): COpaquePointer = TODO()
+      """.trimIndent()
+
+    /** A bound-types manifest naming `bound.menagerie.IFeedable`, implementable. */
+    fun boundManifest(): String = java.nio.file.Files.createTempFile("nuget-bound-types-", ".json")
+      .toFile()
+      .apply {
+        deleteOnExit()
+        writeText(
+          """{ "interfaces": [ { "kotlinName": "bound.menagerie.IFeedable", """ +
+            """"csharpName": "Test.Menagerie.IFeedable", "implementable": true } ] }""",
+        )
+      }
+      .absolutePath
+
+    /** Slice 4's review shapes, one interface per C#-implemented slot so each is named. */
+    val reviewSource: String =
+      """
+      package tier1.winrtreview
+
+      import bound.menagerie.IFeedable
+      import kotlinx.coroutines.flow.Flow
+      import kotlinx.coroutines.flow.emptyFlow
+      import windows.media.core.MediaSource
+
+      @JvmInline value class Reel(val source: MediaSource)
+      @JvmInline value class FeedBox(val feed: IFeedable)
+
+      interface ListScreen { fun show(sources: List<MediaSource>); fun ping(): Int }
+      interface BatchScreen { suspend fun next(): List<MediaSource>; fun ping(): Int }
+      interface ReelScreen { suspend fun nextReel(): Reel; fun ping(): Int }
+      interface StreamScreen { val stream: Flow<Reel>; fun ping(): Int }
+      interface BoxSlotScreen { fun box(box: FeedBox): FeedBox; fun ping(): Int }
+      interface FeedsScreen { fun feeds(feeds: List<IFeedable>); fun ping(): Int }
+      interface BoxScreen {
+        suspend fun nextBox(): FeedBox
+        suspend fun takeBox(box: FeedBox)
+        val boxes: Flow<FeedBox>
+        fun ping(): Int
+      }
+
+      class Theater {
+        fun list(screen: ListScreen): Int = screen.ping()
+        fun batch(screen: BatchScreen): Int = screen.ping()
+        fun reel(screen: ReelScreen): Int = screen.ping()
+        fun stream(screen: StreamScreen): Int = screen.ping()
+        fun boxSlot(screen: BoxSlotScreen): Int = screen.ping()
+        fun feeds(screen: FeedsScreen): Int = screen.ping()
+        fun box(screen: BoxScreen): Int = screen.ping()
+      }
+
+      class Batcher {
+        fun batch(look: (List<MediaSource>) -> Unit) {}
+        fun batches(): () -> List<MediaSource> = { emptyList() }
+        fun ping(): Int = 0
+      }
+
+      class Loader {
+        fun attempt(): Result<Reel> = error("none")
+        fun reels(): List<Reel> = emptyList()
+        fun stream(): Flow<Reel> = emptyFlow()
+        suspend fun open(): Reel = error("none")
+        suspend fun take(reel: Reel) {}
+        fun ping(): Int = 0
+      }
+
+      class BoxLoader {
+        suspend fun next(): FeedBox = error("none")
+        suspend fun take(box: FeedBox) {}
+        fun stream(): Flow<FeedBox> = emptyFlow()
+        fun ping(): Int = 0
+      }
+      """.trimIndent()
+
+    val review: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf("Bound.kt" to boundSource, "Fixture.kt" to reviewSource),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+          "nuget.boundTypesManifest" to boundManifest(),
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
 
     val matrix: Tier1Result by lazy {
       Tier1Harness.run(

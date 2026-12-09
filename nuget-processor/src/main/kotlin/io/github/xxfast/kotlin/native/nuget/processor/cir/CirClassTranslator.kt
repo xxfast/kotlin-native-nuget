@@ -4740,7 +4740,9 @@ internal fun translateInterface(
     tracker.trackPlan(plan)
     val method = CirInterfaceMethod(
       name = plan.publicSignature.name,
-      returnType = plan.publicSignature.result.forwardPublicCsharpType(),
+      // ADR-235: a viewed result is declared as its struct, as the implementing class returns it.
+      returnType = (plan.publicSignature.resultView?.declared ?: plan.publicSignature.result)
+        .forwardPublicCsharpType(),
       // ADR-164: the same widened parameters (nullable form, `Optional<T>`, defaults) the
       // implementing class renders, so `IFoo` and its implementer declare one signature.
       parameters = ForwardCirPlanProjection.interfaceParameters(plan),

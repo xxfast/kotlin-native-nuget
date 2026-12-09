@@ -1414,13 +1414,19 @@ internal fun warnRefusedLegacyRouteMembers(
       iface.getAllFunctions()
         .filter { method -> method.getVisibility() == Visibility.PUBLIC }
         .forEach { method ->
-          val refusal: BridgeType.Unsupported = classifier.legacyRefusedReturnShape(method)
-            ?.second?.takeIf { it.isBoundInterfacePosition || it.winrtRefusal != null }
+          fun BridgeType.Unsupported.named(): Boolean =
+            isBoundInterfacePosition || winrtRefusal != null
+          // A parameter first, as the class walk reads them (a `suspend fun take(box: FeedBox)`).
+          val input: BridgeType.Unsupported? = classifier
+            .legacyRefusedParameterShape(method.parameters)
+            ?.second?.refusal?.takeIf { method.isForwardLegacyAsyncRoute() && it.named() }
+          val refusal: BridgeType.Unsupported = input
+            ?: classifier.legacyRefusedReturnShape(method)?.second?.takeIf { it.named() }
             ?: return@forEach
+          val position: ForwardSkipPosition =
+            if (input != null) ForwardSkipPosition.INPUT else ForwardSkipPosition.RETURN
           val declaration = "$owner.${method.simpleName.asString()}"
-          refusedDependency(
-            method, declaration, refusal, ForwardSkipPosition.RETURN, ownerDeclaration,
-          )?.let(::add)
+          refusedDependency(method, declaration, refusal, position, ownerDeclaration)?.let(::add)
         }
       iface.getAllProperties()
         .filter { property -> property.getVisibility() == Visibility.PUBLIC }

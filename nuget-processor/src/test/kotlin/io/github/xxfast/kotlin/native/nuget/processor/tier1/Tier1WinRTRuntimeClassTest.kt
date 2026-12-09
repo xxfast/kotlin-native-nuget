@@ -1,5 +1,11 @@
 package io.github.xxfast.kotlin.native.nuget.processor.tier1
 
+import io.github.xxfast.kotlin.native.nuget.InteropMarkers
+import io.github.xxfast.kotlin.native.nuget.InteropRegion
+import io.github.xxfast.kotlin.native.nuget.gatedGroups
+import io.github.xxfast.kotlin.native.nuget.interopMarkers
+import io.github.xxfast.kotlin.native.nuget.rewriteMarkers
+import io.github.xxfast.kotlin.native.nuget.winrtGateSymbol
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -870,4 +876,33 @@ internal fun withoutWinRTRegions(cs: String): String {
     }
     keep
   }.joinToString("\n")
+}
+
+/** The gate symbol the single-producer staging row compiles against (Windows 10 build 19041). */
+internal val WINRT_GATE: String = winrtGateSymbol(19041)
+
+/**
+ * ADR-246 rule (a) through the real gate: [result]'s marked `Interop.cs` rewritten by the plugin's
+ * own `interopMarkers` / `gatedGroups` / `rewriteMarkers`, as the single-producer staging row
+ * ships it, then built on each branch. The Windows branch builds with [stubs] for both CsWinRT
+ * generations; the `net10.0` floor builds with [floor] only, no projection.
+ *
+ * @return each branch's name to its build, so a failure names the branch.
+ */
+internal fun gatedBranchBuilds(
+  result: Tier1Result,
+  stubs: String,
+  floor: String = "",
+): Map<String, Tier1CSharpBuild> {
+  val cs: String = result.generatedCSharp
+  val interop: String = result.generatedFiles.keys.single { it.endsWith("Interop.cs") }
+  val markers: InteropMarkers = interopMarkers(cs)
+  val groups: List<List<InteropRegion>> = gatedGroups(cs, markers, null)
+  val gated: String = rewriteMarkers(cs, markers, groups, WINRT_GATE)
+  val view: Tier1Result = result.copy(generatedFiles = result.generatedFiles + (interop to gated))
+  return mapOf(
+    "windows" to Tier1CSharpCompile.compile(view, stubs, WINRT_GATE),
+    "windows CsWinRT 3" to Tier1CSharpCompile.compile(view, stubs, "$WINRT_GATE;CSWINRT3_0"),
+    "net10.0" to Tier1CSharpCompile.compile(view, floor, ""),
+  )
 }

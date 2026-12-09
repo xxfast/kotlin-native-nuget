@@ -6763,7 +6763,9 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
   // skip instead (collections of bound interfaces are deferred).
   is BridgeType.BoundInterface -> positionSkipReason()
 
-  is BridgeType.ValueClass -> ForwardPlanSkipReason.VALUE_CLASS
+  // ADR-245: a value class over a bound interface skips for the interface's position.
+  is BridgeType.ValueClass ->
+    boundInterfaceComponents().firstOrNull()?.positionSkipReason() ?: ForwardPlanSkipReason.VALUE_CLASS
   is BridgeType.SpecializedProtocol -> when {
     // ADR-065: StateFlow shares the plain-Flow legacy route (both are named legacy exports in
     // exports/ClassExports.kt + cir/CirFlowRenderer.kt); it is a distinct SpecializedProtocol

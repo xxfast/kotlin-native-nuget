@@ -270,6 +270,8 @@ internal fun BridgeType.ValueClass.hasErasedCrossing(): Boolean = underlying.isE
     // underlying's wire, as every ordinary parameter does, and its unbox returns it the same way.
     (qualifiedName != "kotlin.Result" &&
       underlying.valueClassUnderlyingRole() == ForwardValueClassUnderlying.WIRE &&
+      // ADR-245: a bound interface underlying (`Reel`, `FeedBox`) has no box pair to mint.
+      underlying.boundInterfaceComponents().isEmpty() &&
       legacyWireShape(this) != null)
 
 private fun BridgeType.isErasedUnderlying(): Boolean =
@@ -307,6 +309,15 @@ internal fun ForwardBridgeTypeClassifier.legacyParameterShape(
   // ADR-245 decision 13: a COM parameter (or one in a collection) is a later slice's.
   classify(type).laterSliceWinRTRefusal()?.let { refusal ->
     return ForwardLegacyParameterShape.Refused(expanded.legacyDescription(), refusal)
+  }
+  // ADR-245: a value class over a bound C# interface (`FeedBox`) has no legacy lowering; its
+  // underlying's GCHandle is the plan route's. Refused as a bound position, so it is named.
+  val bare: BridgeType = classified.unwrapNullable()
+  if (bare is BridgeType.ValueClass && bare.boundInterfaceComponents().isNotEmpty()) {
+    return ForwardLegacyParameterShape.Refused(
+      expanded.legacyDescription(),
+      expanded.boundInterfacePositionRefusal(),
+    )
   }
 
   // ADR-232: an interface crosses as the handle `NugetMarshal.Wrap<I>` gives it, a C#
@@ -1242,9 +1253,9 @@ internal fun ForwardBridgeTypeClassifier.legacyReturnShape(
   if (classified is BridgeType.Interface) {
     return ForwardLegacyReturnShape.Interface(classified, expanded.isMarkedNullable)
   }
-  // ADR-245: a bound C# interface has no awaited-result wire until slice 5. Plain spelled it as a
-  // type nothing declares (CS0246), nullable or not.
-  if (classified is BridgeType.BoundInterface) {
+  // ADR-245: a bound C# interface, or a value class over one, has no awaited-result wire until
+  // slice 5. Plain spelled it as a type nothing declares (CS0246), nullable or not.
+  if (classified !is BridgeType.Collection && classified.boundInterfaceComponents().isNotEmpty()) {
     return ForwardLegacyReturnShape.Refused(
       expanded.legacyDescription(),
       expanded.boundInterfacePositionRefusal(),
@@ -1554,8 +1565,9 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
       legacyDependencyRefusal(classified),
     )
   }
-  // ADR-245: nor a Flow element; Plain spelled `global::Interop.IFeedable` (CS0234).
-  if (classified is BridgeType.BoundInterface) {
+  // ADR-245: nor a Flow element, bare or in a value class; Plain spelled `global::Interop.IFeedable`
+  // (CS0234).
+  if (classified !is BridgeType.Collection && classified.boundInterfaceComponents().isNotEmpty()) {
     return ForwardLegacyFlowElementShape.Refused(
       expanded.legacyDescription(),
       expanded.boundInterfacePositionRefusal(),
