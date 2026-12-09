@@ -11,50 +11,55 @@ namespace WinRTIntegrationTests;
 /// </summary>
 public class SpoilerTests
 {
+    /// <summary>Kotlin's own exception crossed, not a failure to adopt a null pointer.</summary>
+    private static void AssertDisposed(Exception thrown) =>
+        Assert.Contains("disposed", thrown.Message, StringComparison.OrdinalIgnoreCase);
+
     [Fact]
     public void TypedReturn_Throws()
     {
         using var spoiler = new Spoiler();
-        Assert.ThrowsAny<Exception>(() => spoiler.Now());
+        AssertDisposed(Assert.ThrowsAny<Exception>(() => spoiler.Now()));
     }
 
     [Fact]
     public void Result_Throws()
     {
         using var spoiler = new Spoiler();
-        Assert.ThrowsAny<Exception>(() => spoiler.Attempt());
+        AssertDisposed(Assert.ThrowsAny<Exception>(() => spoiler.Attempt()));
     }
 
     [Fact]
     public async Task SuspendResult_FaultsTheTask()
     {
         using var spoiler = new Spoiler();
-        await Assert.ThrowsAnyAsync<Exception>(() => spoiler.LaterAsync());
+        AssertDisposed(await Assert.ThrowsAnyAsync<Exception>(() => spoiler.LaterAsync()));
     }
 
     [Fact]
     public async Task FlowElement_FaultsTheEnumeration()
     {
         using var spoiler = new Spoiler();
-        await Assert.ThrowsAnyAsync<Exception>(async () =>
+        Exception thrown = await Assert.ThrowsAnyAsync<Exception>(async () =>
         {
             await foreach (MediaSource _ in spoiler.Stream())
             {
             }
         });
+        AssertDisposed(thrown);
     }
 
     [Fact]
     public void CollectionElement_Throws()
     {
         using var spoiler = new Spoiler();
-        Assert.ThrowsAny<Exception>(() => spoiler.Shelf());
+        AssertDisposed(Assert.ThrowsAny<Exception>(() => spoiler.Shelf()));
     }
 
     [Fact]
     public void Any_Throws()
     {
         using var spoiler = new Spoiler();
-        Assert.ThrowsAny<Exception>(() => spoiler.Anything());
+        AssertDisposed(Assert.ThrowsAny<Exception>(() => spoiler.Anything()));
     }
 }

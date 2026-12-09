@@ -108,19 +108,21 @@ public class SpoilerLeakTests
     {
         using var spoiler = new Spoiler();
         using var clip = new Clip(NewSource("mylo-beside-spoiled"));
+        // The first call mints the spoiler's coroutine scope handle, which it keeps.
+        await ClipBesideSpoiled(spoiler, clip, crossings: 1);
         await SettleHandlesAsync();
         long before = NugetMarshal.LiveHandles;
 
-        await ClipBesideSpoiled(spoiler, clip);
+        await ClipBesideSpoiled(spoiler, clip, Crossings);
         await SettleHandlesAsync();
 
         Assert.Equal(before, NugetMarshal.LiveHandles);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task ClipBesideSpoiled(Spoiler spoiler, Clip clip)
+    private static async Task ClipBesideSpoiled(Spoiler spoiler, Clip clip, int crossings)
     {
-        for (int i = 0; i < Crossings; i++)
+        for (int i = 0; i < crossings; i++)
         {
             bool called = false;
             await Assert.ThrowsAnyAsync<Exception>(() => spoiler.ClipBesideSpoiledAsync(
