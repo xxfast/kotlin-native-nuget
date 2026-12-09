@@ -329,6 +329,19 @@ public class ExportedExceptionTypeTests
     // process-global and idempotent, so any earlier test that crossed an install site masks a
     // missing one: these prove the C# half and the classifier, not that THIS mint site installs.
 
+    // Known limitation, pinned rather than intended: a collection read is a runtime-owned route too,
+    // but no export installs the module classifier for a collection, so the read is typed only once
+    // a mint site (here `Fetcher`) has run in the process. Before that it classifies with the stdlib
+    // rows alone and reaches C# untyped; `CollectionReadFailureTest` pins that half in the runtime.
+    [Fact]
+    public void KnownLimitation_AListRead_IsTypedOnlyOnceAMintSiteInstalledTheClassifier()
+    {
+        using var store = new TreatStore();
+        _ = store.Fetcher;
+        var e = Assert.Throws<StoreException.NotFound>(() => store.Shelf());
+        Assert.Equal("second-shelf", e.Key);
+    }
+
     [Fact]
     public async Task Oreo_UsesTheFetcherProperty_SuspendLambdaPropertyRoute_ThrowsNotFound()
     {
