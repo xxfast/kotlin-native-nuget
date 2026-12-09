@@ -857,7 +857,7 @@ internal data class CirWinRTValue(
   val unboxName: String get() = "Native_$unboxEntry"
 
   /** The region every line of this type sits in: Windows only, since the type is CsWinRT's. */
-  val regionKey: String get() = "helper:winrtEnum.$boxEntry"
+  val regionKey: String get() = "helper:winrtValue.$boxEntry"
 
   /**
    * A `Factories` or `KotlinTypes` body over `handle`, the box released: an enum's raw value cast,

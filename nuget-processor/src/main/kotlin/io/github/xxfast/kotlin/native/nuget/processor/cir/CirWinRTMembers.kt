@@ -40,19 +40,19 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
 }
 
 /**
- * ADR-245 decision 7: each of [enums]' erased rows (its `helper:winrtEnum.*` regions) only when a
- * member this file renders names the enum. The classifier records an enum as it classifies it, so
- * a member skipped for another of its types records one too, wherever the enum sits in it; its
- * rows would name a type the consumer's projection may lack, for a member the consumer never got.
- * So `Any` carries an enum only where a bound member names it. A skip remark names the skipped
- * member's types by their Kotlin names, never this `global::` spelling, so it never counts.
- * Decision 9: a struct's rows sit in the same regions and follow the same rule.
+ * ADR-245 decisions 7 and 9: each of [values]' erased rows (its `helper:winrtValue.*` regions)
+ * only when a member this file renders names the enum or struct. The classifier records a value
+ * as it classifies it, so a member skipped for another of its types records one too, wherever the
+ * value sits in it; its rows would name a type the consumer's projection may lack, for a member
+ * the consumer never got. So `Any` carries an enum or struct only where a bound member names it.
+ * A skip remark names the skipped member's types by their Kotlin names, never this `global::`
+ * spelling, so it never counts.
  */
-internal fun String.withoutUnboundWinRTValues(enums: List<CirWinRTValue>): String {
-  if (enums.isEmpty()) return this
-  val keys: Set<String> = enums.map { enum -> enum.regionKey }.toSet()
+internal fun String.withoutUnboundWinRTValues(values: List<CirWinRTValue>): String {
+  if (values.isEmpty()) return this
+  val keys: Set<String> = values.map { value -> value.regionKey }.toSet()
   val lines: List<String> = split('\n')
-  // The enum region each line sits in, or null outside every one. They hold no nested region.
+  // The value region each line sits in, or null outside every one. They hold no nested region.
   var inside: String? = null
   val owners: List<String?> = lines.map { line ->
     val text: String = line.trim()
@@ -65,9 +65,9 @@ internal fun String.withoutUnboundWinRTValues(enums: List<CirWinRTValue>): Strin
     owner
   }
   val named: List<String> = lines.filterIndexed { index, _ -> owners[index] == null }
-  val bound: Set<String> = enums
-    .filter { enum -> named.any { line -> enum.csharpType.mentionedIn(line) } }
-    .map { enum -> enum.regionKey }
+  val bound: Set<String> = values
+    .filter { value -> named.any { line -> value.csharpType.mentionedIn(line) } }
+    .map { value -> value.regionKey }
     .toSet()
   if (bound == keys) return this
   return lines.filterIndexed { index, _ -> owners[index].let { it == null || it in bound } }

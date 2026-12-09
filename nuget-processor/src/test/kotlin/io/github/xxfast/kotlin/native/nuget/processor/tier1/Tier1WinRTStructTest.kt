@@ -11,8 +11,9 @@ import kotlin.test.assertTrue
  * ADR-245 slice 8 (decision 9): a blittable `kotlin-winrt` struct (`class SizeInt32(val width: Int,
  * val height: Int)` with a `Metadata : NativeStructAdapter<SizeInt32>` companion) crosses as the
  * CsWinRT struct, its ABI bytes on the ADR-151 `ByteArray` wire: Kotlin writes and reads them with
- * `Metadata.write`/`read`, C# with `MemoryMarshal` after a length check. No struct has a name-table
- * row, so each is named from the `struct(<WinRT name>;...)` signature, and CsWinRT's
+ * `Metadata.write`/`read`, C# with `Unsafe.ReadUnaligned`/`WriteUnaligned` after a length check.
+ * Each is named from its `struct(<WinRT name>;...)` signature, never the name table (whose row
+ * can only mark it hidden from C#), and CsWinRT's
  * `Windows.Foundation.Numerics` structs are spelled as their `System.Numerics` twins. The erased
  * positions (`Any`, collections, `Flow`, `suspend`, lambdas) go through two generated exports per
  * struct and gated `Factories`/`Boxers`/`KotlinTypes` rows, as an enum's do.
@@ -425,7 +426,7 @@ class Tier1WinRTStructTest {
     const val STATS = "global::Windows.Networking.Sockets.BandwidthStatistics"
     const val PROGRESS = "global::Windows.Media.Import.PhotoImportProgress"
 
-    /** Every position an enum reaches, over a struct, a mapped struct and a `b1` struct. */
+    /** Every position a struct reaches, over a plain, a mapped and a `b1` struct. */
     val source: String =
       """
       package tier1.winrtstruct
