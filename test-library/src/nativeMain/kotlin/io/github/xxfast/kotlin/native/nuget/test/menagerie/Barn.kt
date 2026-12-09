@@ -189,6 +189,14 @@ class Granary {
   fun nameTags(): Map<IFeedable, String> =
     residents.withIndex().associate { (position, feedable) -> feedable to "$position" }
 
+  /** Billy in every stall but the second, which throws on read, so C# fails part-way through. */
+  fun brokenStalls(): List<IFeedable> = object : AbstractList<IFeedable>() {
+    override val size: Int get() = 3
+
+    override fun get(index: Int): IFeedable =
+      if (index == 1) error("Billy kicked the second stall down") else Billy()
+  }
+
   // Known limitation, pinned rather than intended: each crossing of a C# object is a fresh
   // reverse proxy with no `equals` or `hashCode` of its own, so Kotlin identity and equality tell
   // two crossings of one goat apart.

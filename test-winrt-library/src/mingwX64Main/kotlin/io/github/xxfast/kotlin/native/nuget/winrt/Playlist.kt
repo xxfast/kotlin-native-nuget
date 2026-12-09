@@ -96,8 +96,8 @@ class Playlist {
   fun hosts(links: List<Uri>): List<String> = links.map { it.host }
 
   /**
-   * A list whose second element throws on read, so C# fails part-way through it. Its read aborts
-   * the process today: `nuget_list_get` has no error slot (bug reported with ADR-245 slice 5).
+   * A list whose second element throws on read, so C# fails part-way through it and gets the
+   * error, not an aborted process.
    */
   fun brokenSources(): List<MediaSource> = object : AbstractList<MediaSource>() {
     override val size: Int get() = 3

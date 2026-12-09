@@ -265,6 +265,25 @@ public class GranaryLeakTests
         return Task.CompletedTask;
     }
 
+    // Release site: a list whose second read throws. The error reaches C# through the read's error
+    // slot (it used to abort the host), the error envelope is released, and so is the bridge the
+    // first read already minted.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task ListThatFailsPartWay_ReleasesWhatItRead() => AssertNoHandleLeak(BrokenStalls);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task BrokenStalls()
+    {
+        using var granary = new Granary();
+        for (int i = 0; i < 10; i++)
+        {
+            Exception thrown = Assert.ThrowsAny<Exception>(() => granary.BrokenStalls());
+            Assert.Contains("Billy kicked the second stall down", thrown.Message);
+        }
+        return Task.CompletedTask;
+    }
+
     // Release site: Billy's minted bridges at every erased result, a result after cancellation,
     // and a flow cancelled mid-emission.
     [Trait("Direction", "Reverse")]

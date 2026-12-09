@@ -234,9 +234,9 @@ public class PlaylistTests
         Assert.Equal(0, playlist.Size());
     }
 
-    // The list's Kotlin `get` throws at index 1. `nuget_list_get` has no error slot, so the throw
-    // aborts the test host instead of reaching C# (ADR-245 slice 5 report).
-    [Fact(Skip = "nuget_list_get has no error slot: a throwing Kotlin List.get aborts the process")]
+    // The list's Kotlin `get` throws at index 1: the read's error slot hands C# Kotlin's own
+    // exception, where it used to abort the test host.
+    [Fact]
     public void ListThatFailsPartWay_SurfacesKotlinsException()
     {
         using var playlist = new Playlist();
