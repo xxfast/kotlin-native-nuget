@@ -334,6 +334,49 @@ class Tier1WinRTStructTest {
   }
 
   /**
+   * An extension property binds on a struct receiver as an extension function does, a nullable
+   * receiver included, and a `Point` and a `Point?` property of one name both bind: they are two
+   * C# receivers, as `Int` and `Int?` are.
+   */
+  @Test
+  fun `an extension property binds on a struct receiver`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtstructprop
+
+          import windows.foundation.Point
+
+          val Point.horizontal: Float get() = x
+          val Point?.hasLocation: Boolean get() = this != null
+          val Point.label: String get() = "point"
+          val Point?.label: String get() = "maybe"
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    val skipped: List<String> = result.kspWarnings.filter { "[nuget:SKIPPED_" in it }
+    assertTrue(skipped.isEmpty(), "expected every property to bind; skipped=$skipped")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "extension($POINT receiver)",
+      "extension($POINT? receiver)",
+      "public float Horizontal",
+      "public bool HasLocation",
+    ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    assertTrue(Regex("""public string Label\b""").findAll(cs).count() == 2, "expected two `Label`s:\n$cs")
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
    * The base's async and collection shape matrix (`suspend`, `Flow` sources, nested and keyed
    * collections, `Result`, `Any`, `suspend` and collection lambdas, at a class, companion, object,
    * value class, interface, top level and extension) over a struct, mixed with a second one: every
