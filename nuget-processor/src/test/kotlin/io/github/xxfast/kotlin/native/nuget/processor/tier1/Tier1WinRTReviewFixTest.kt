@@ -150,7 +150,7 @@ class Tier1WinRTReviewFixTest {
     }
     assertTrue(
       "`Reel`, a value class over a WinRT runtime class" in bridge &&
-        "WinRT runtime class, which" !in bridge,
+        "emits a WinRT runtime class" !in bridge,
       "expected the refusal to name the value class:\n$bridge",
     )
   }

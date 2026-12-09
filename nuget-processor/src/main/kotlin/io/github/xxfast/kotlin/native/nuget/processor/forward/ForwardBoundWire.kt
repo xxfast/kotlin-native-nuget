@@ -67,17 +67,27 @@ internal val BoundWire.callbackSegment: String
 
 /**
  * The reason and hint a C# implementer bridge refuses a slot with when it awaits or emits a value
- * on this wire that it cannot carry erased (ADR-245 slice 5: only a GCHandle interface with no mint
- * bridge, see [isErasable]; every COM type is erasable, so its arm is never reached). Per wire, so
- * a WinRT runtime class is never called a C# interface.
+ * on this wire that it cannot carry erased (ADR-245 slice 5): a value class over one ([valueClass],
+ * which has no box pair yet, on either wire), or a GCHandle interface with no mint bridge (see
+ * [isErasable]). Per wire, so a WinRT runtime class is never called a C# interface.
  */
-internal fun BoundWire.asyncSlotRefusal(): Pair<String, String> = when (this) {
-  BoundWire.GcHandle ->
-    "awaits or emits a bound C# interface, which is not marshalled yet" to
-      "return the bound interface from a synchronous member instead"
-  is BoundWire.Com ->
-    "awaits or emits a WinRT runtime class, which is not carried at this position yet" to
-      "return the runtime class from a synchronous member instead"
+internal fun BoundWire.asyncSlotRefusal(valueClass: String? = null): Pair<String, String> {
+  val noun: String = when (this) {
+    BoundWire.GcHandle -> "bound C# interface"
+    is BoundWire.Com -> "WinRT runtime class"
+  }
+  if (valueClass != null) {
+    return "awaits or emits `$valueClass`, a value class over a $noun, which has no box pair " +
+      "at this position yet" to "expose the $noun itself from that member instead"
+  }
+  return when (this) {
+    BoundWire.GcHandle ->
+      "awaits or emits a bound C# interface, which is not marshalled yet" to
+        "return the bound interface from a synchronous member instead"
+    is BoundWire.Com ->
+      "awaits or emits a WinRT runtime class, which is not carried at this position yet" to
+        "return the runtime class from a synchronous member instead"
+  }
 }
 
 /**
