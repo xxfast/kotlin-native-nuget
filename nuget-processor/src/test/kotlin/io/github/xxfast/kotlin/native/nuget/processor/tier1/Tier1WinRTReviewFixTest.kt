@@ -113,6 +113,48 @@ class Tier1WinRTReviewFixTest {
     assertTrue(build.succeeded, "expected the C# to compile under the gate: ${build.log}")
   }
 
+  /**
+   * Review item 11: a C#-implemented interface whose `Flow` emits a value class over a runtime
+   * class. The member keeps its wire code, and the interface's refusal names the value class whose
+   * box pair is missing, not a bare runtime class.
+   */
+  @Test
+  fun `a refused bridge slot names the value class it cannot carry`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.watcher
+
+          import kotlinx.coroutines.flow.Flow
+          import windows.media.core.MediaSource
+
+          @JvmInline value class Reel(val source: MediaSource)
+          interface Watcher { fun watch(): Flow<Reel>; fun ping(): Int }
+          class Booth { fun seat(watcher: Watcher): Int = watcher.ping() }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE] Skipping Watcher.watch:" in warning
+      },
+      "expected the member to keep its wire code; kspWarnings=${result.kspWarnings}",
+    )
+    val bridge: String = result.kspWarnings.single { warning ->
+      "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE] Skipping tier1.watcher.Watcher:" in warning
+    }
+    assertTrue(
+      "`Reel`, a value class over a WinRT runtime class" in bridge &&
+        "WinRT runtime class, which" !in bridge,
+      "expected the refusal to name the value class:\n$bridge",
+    )
+  }
+
   private companion object {
     const val MEDIA_ARGS: String = "Windows.Media.PlaybackRateChangeRequestedEventArgs"
     const val PLAY_TO_ARGS: String = "Windows.Media.PlayTo.PlaybackRateChangeRequestedEventArgs"
