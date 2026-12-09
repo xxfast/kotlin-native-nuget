@@ -322,7 +322,7 @@ class Tier1WinRTInterfaceTest {
       "closer" to "WINRT_UNSUPPORTED_SHAPE",
       "stream" to "WINRT_UNNAMED_TYPE",
       "custom" to "WINRT_UNDECLARED_PROJECTION",
-      "statics" to "WINRT_ACTIVATION_INTERFACE",
+      "statics" to "WINRT_HIDDEN_FROM_CSHARP",
     ).forEach { (member, code) ->
       assertTrue(
         shelf.kspWarnings.any { warning ->

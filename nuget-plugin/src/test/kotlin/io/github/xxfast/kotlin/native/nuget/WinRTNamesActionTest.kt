@@ -51,11 +51,12 @@ class WinRTNamesActionTest {
   }
 
   /**
-   * An interface a runtime class's `StaticInterfaces` or `ActivationFactory` names is an activation
-   * interface, which a consumer's C# projection may not make public (`IAppInfoStatics` on 26100).
+   * A row the consumer's C# cannot name keeps its kind and gains a fourth field, the reason token
+   * (review of #632): an activation interface (`IAppInfoStatics` is internal on 26100) is
+   * `ACTIVATION`. A WinRT name no row carries marks nothing.
    */
   @Test
-  fun `an interface named as a class's activation interface is its own kind`(@TempDir dir: File) {
+  fun `a row hidden from C# keeps its kind and carries its reason`(@TempDir dir: File) {
     val klib = File(dir, "winrt.klib")
     val statics: WinRTNameRow = "windows.applicationmodel.IAppInfoStatics" to
       ("INTERFACE" to "Windows.ApplicationModel.IAppInfoStatics")
@@ -66,18 +67,17 @@ class WinRTNamesActionTest {
 
     val table: String = winrtNameTable(
       read = listOf(klib to statics, klib to buffer, klib to info),
-      activation = setOf(
-        "Windows.ApplicationModel.IAppInfoStatics",
-        // A name that is also a runtime class's stays that class's kind.
-        "Windows.ApplicationModel.AppInfo",
+      hidden = mapOf(
+        "Windows.ApplicationModel.IAppInfoStatics" to "ACTIVATION",
+        "Windows.ApplicationModel.INoSuchStatics" to "ACTIVATION",
       ),
     )
 
     assertEquals(
       "$WINRT_NAMES_HEADER\n" +
         "windows.applicationmodel.AppInfo\tRUNTIME_CLASS\tWindows.ApplicationModel.AppInfo\n" +
-        "windows.applicationmodel.IAppInfoStatics\tACTIVATION_INTERFACE\t" +
-        "Windows.ApplicationModel.IAppInfoStatics\n" +
+        "windows.applicationmodel.IAppInfoStatics\tINTERFACE\t" +
+        "Windows.ApplicationModel.IAppInfoStatics\tACTIVATION\n" +
         "windows.storage.streams.IBuffer\tINTERFACE\tWindows.Storage.Streams.IBuffer\n",
       table,
     )
