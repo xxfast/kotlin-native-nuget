@@ -4,6 +4,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeCla
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
+import java.io.File
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -258,50 +260,63 @@ class Tier1WinRTEnumTest {
   }
 
   /**
-   * C# builds the exception from that key as CsWinRT does for a C# caller (2.x
-   * `WinRT.ExceptionHelpers.GetExceptionForHR`, 3.0 `RestrictedErrorInfoExceptionMarshaller
-   * .ConvertToManaged`, with `Marshal.GetExceptionForHR` and the thread's error info ignored for a
-   * code 3.0 does not map), ahead of the rows, for the top error and each cause. All of it sits in
-   * `winrt` regions, so the floor, which never sees a WinRT failure, carries none of it.
+   * Review of #633 (item 4): only a failure code is keyed. A `WinRTRuntimeException` built with a
+   * success `HRESULT` (`HResult(0)` is legal) falls through to the rows, as any other exception.
    */
   @Test
-  fun `C# maps the HRESULT key through CsWinRT on the Windows branch only`() {
-    val cs: String = marked.generatedCSharp
-    listOf(
-      "WinRT.ExceptionHelpers.GetExceptionForHR(hr)",
-      "RestrictedErrorInfoExceptionMarshaller.ConvertToManaged(hr)",
-      "Marshal.GetExceptionForHR(hr, new IntPtr(-1))",
-      "\"winrt:hresult:\"",
-      "Data[\"KotlinType\"]",
-      "Data[\"KotlinStackTrace\"]",
-    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#") }
-    val build: String = cs.substring(cs.indexOf("internal static Exception BuildException("))
-    val causes: String = cs.substring(cs.indexOf("private static Exception? BuildCauses("))
-    val buildBody: String = build.substringBefore("\n        }\n")
-    assertTrue("MapHResult(" in buildBody, "expected BuildException to map")
-    val causesBody: String = causes.substringBefore("\n        }\n")
-    assertTrue("MapHResult(" in causesBody, "expected BuildCauses to map")
-    listOf(
-      "MapHResult(mappedType",
-      "MapHResult(causeMapped",
-      "Exception? MapHResult(",
-    ).forEach { line ->
-      val at: Int = cs.indexOf(line)
-      val open: Int = cs.lastIndexOf("#region knnuget", at)
-      assertTrue(
-        cs.substring(open, cs.indexOf('\n', open)).startsWith("#region knnuget winrt"),
-        "expected `$line` inside a winrt region",
-      )
-    }
-    assertTrue("MapHResult" !in floorText(cs), "expected no mapping on the floor")
+  fun `nugetMappedType keys only a failure HRESULT`() {
+    val kotlin: String = matrix.generated
+    val start: Int = kotlin.indexOf("fun nugetMappedType(")
+    val body: String = kotlin.substring(start, kotlin.indexOf("\n}\n", start))
+    assertTrue(") < 0 ->" in body, "expected the arm to test for a failure code:\n$body")
   }
 
   /**
-   * ADR-246 decision 2: the option `nuget.winrtSuperset` alone changes only markers, so the Linux
-   * producer of the same module renders no mapping, and neither does a module with no option.
+   * Review of #633 (items 3, 4, 7): C# builds the exception for the key Kotlin sent from its own
+   * table of the codes CsWinRT special-cases, with Kotlin's message, the Kotlin cause chain below
+   * it, and the `HRESULT` set. Never CsWinRT's lookup, which hands back whatever exception the
+   * thread's restricted error info holds when its code matches, an object that belongs to someone
+   * else. The table names no WinRT type, so it renders in every module outside every region: the
+   * floor maps a WinRT failure too, and both producers of a superset module render it alike.
    */
   @Test
-  fun `only the producer that sees the projection renders the mapping`() {
+  fun `C# maps the HRESULT key from its own table on every branch`() {
+    val cs: String = marked.generatedCSharp
+    listOf(
+      "\"winrt:hresult:\"",
+      "Data[\"KotlinType\"]",
+      "Data[\"KotlinStackTrace\"]",
+      "new ObjectDisposedException(message, inner)",
+      "new ArgumentOutOfRangeException(message, inner)",
+      "new COMException(message, inner)",
+      "HResult = hr",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#") }
+    listOf("WinRT.ExceptionHelpers", "RestrictedErrorInfoExceptionMarshaller", "GetExceptionForHR")
+      .forEach { absent -> assertTrue(absent !in cs, "expected no `$absent` in the C#") }
+    val build: String = cs.substring(cs.indexOf("internal static Exception BuildException("))
+      .substringBefore("\n        }\n")
+    assertTrue(
+      "MapHResult(mappedType, kotlinType, msg, stackTrace, inner)" in build,
+      "expected BuildException to map with the message and the causes:\n$build",
+    )
+    val causes: String = cs.substring(cs.indexOf("private static Exception? BuildCauses("))
+      .substringBefore("\n        }\n")
+    assertTrue(
+      "MapHResult(causeMapped, causeType, causeMsg, causeStack, inner)" in causes,
+      "expected BuildCauses to map with the message and the chain below:\n$causes",
+    )
+    val floor: String = floorText(cs)
+    listOf("Exception? MapHResult(", "MapHResult(mappedType", "MapHResult(causeMapped")
+      .forEach { line -> assertTrue(line in floor, "expected `$line` on the floor") }
+  }
+
+  /**
+   * ADR-246 decision 2: the option `nuget.winrtSuperset` alone changes only markers, so the
+   * mapping renders the same in the Linux producer of a superset module and in a module with no
+   * option at all; only the Kotlin arm that keys the failure needs `kotlin-winrt`.
+   */
+  @Test
+  fun `every producer renders the same mapping`() {
     val linux: Tier1Result = Tier1Harness.run(
       sources = mapOf(
         "Fixture.kt" to "package tier1.winrtfloor\n\nfun title(): String = \"Mylo\"\n",
@@ -309,7 +324,7 @@ class Tier1WinRTEnumTest {
       processorOptions = mapOf("nuget.winrtSuperset" to "true"),
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
-    assertTrue("MapHResult" !in linux.generatedCSharp, "expected no mapping on the Linux producer")
+    assertTrue("Exception? MapHResult(" in linux.generatedCSharp, "expected the Linux mapping")
     assertTrue("WinRTRuntimeException" !in linux.generated, "expected no HRESULT arm in Kotlin")
     val plain: Tier1Result = Tier1Harness.run(
       sources = mapOf(
@@ -317,7 +332,161 @@ class Tier1WinRTEnumTest {
       ),
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
-    assertTrue("MapHResult" !in plain.generatedCSharp, "expected no mapping without either option")
+    assertTrue("Exception? MapHResult(" in plain.generatedCSharp, "expected the plain mapping")
+  }
+
+  /**
+   * Review of #633 (item 1): a value class over a `kotlin-winrt` enum rides the enum's wire at
+   * every position the value-class route reaches, so C# unwraps the struct to the enum and casts
+   * that, never reading a property the CsWinRT enum does not have.
+   */
+  @Test
+  fun `a value class over an enum binds at every value-class position and compiles`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtenumtagged
+
+          import windows.security.cryptography.certificates.ChainValidationResult
+
+          @JvmInline
+          value class Tagged(val value: ChainValidationResult)
+
+          class Ledger(var tagged: Tagged) {
+            var maybe: Tagged? = null
+            fun raw(tagged: Tagged): Int = tagged.value.abiValue
+            fun make(raw: Int): Tagged = Tagged(ChainValidationResult(raw))
+            fun maybeRaw(tagged: Tagged?): Int = tagged?.value?.abiValue ?: -1
+            fun maybeMake(present: Boolean): Tagged? = if (present) tagged else null
+            fun all(): List<Tagged> = listOf(tagged)
+            fun count(items: List<Tagged>): Int = items.size
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val skipped: List<String> = result.kspWarnings.filter { warning ->
+      "[nuget:SKIPPED_" in warning && "tier1.winrtenumtagged." in warning
+    }
+    assertTrue(skipped.isEmpty(), "expected every member to bind: $skipped")
+    assertTrue(".AbiValue" !in code(result.generatedCSharp), "expected no `.AbiValue`")
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * Review of #633 (items 2 and 5): an enum's erased rows come with a member that binds and names
+   * it, never with classification alone. A member skipped for another of its types classified the
+   * enum on the way, wherever the enum sits in it, and must leave no `typeof` row behind: one the
+   * consumer's projection lacks would fail its build for a member it never got. And `Any` carries
+   * an enum only where a bound member names it: here none does, so `Boxed()` reaches C# as an
+   * opaque `KotlinObject`, and a C# enum passed to `Raw` reaches Kotlin as a managed object.
+   */
+  @Test
+  fun `an enum no bound member names gets no erased rows`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtenumunbound
+
+          import windows.media.core.MediaSourceState
+          import windows.security.cryptography.certificates.ChainValidationResult
+
+          class Desk {
+            fun title(): String = "Mylo"
+            fun boxed(): Any = ChainValidationResult.Revoked
+            fun raw(value: Any): Int = (value as ChainValidationResult).abiValue
+            fun first(verdict: ChainValidationResult, state: MediaSourceState): Int = 0
+            fun second(state: MediaSourceState, verdict: ChainValidationResult): Int = 0
+            fun returned(state: MediaSourceState): ChainValidationResult = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    listOf("first", "second", "returned").forEach { member ->
+      assertTrue(
+        result.kspWarnings.any { "[nuget:SKIPPED_WINRT_UNNAMED_TYPE]" in it && "Desk.$member" in it },
+        "expected Desk.$member skipped; kspWarnings=${result.kspWarnings}",
+      )
+    }
+    val cs: String = code(result.generatedCSharp)
+    assertTrue("public object Boxed()" in cs, "expected the Any members to bind:\n$cs")
+    assertTrue(VERDICT !in cs, "expected no row naming the enum:\n$cs")
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * Review of #633 (item 2), modelled: the CsWinRT 3.0 `10.0.26100` reference projects no
+   * `Windows.Devices.AllJoyn` (verified with the real reference by the review: CS0234), so an
+   * AllJoyn enum spelled on the 3.0 branch fails the consumer's build. Tier 1 restores no package,
+   * so the stub below stands in for that reference by dropping the namespace under `CSWINRT3_0`.
+   * The same gap exists for interfaces (#632); the mechanism that decides which types a consumer's
+   * projection has is slice 6's, and this row turns green once it is extended to enums.
+   */
+  @Ignore("Waits for the slice 6 projection-availability mechanism (#632) to be extended to enums")
+  @Test
+  fun `an enum the CsWinRT 3 projection lacks leaves the 3 branch compiling`() {
+    val alljoyn = "windows.devices.alljoyn.AllJoynAuthenticationMechanism"
+    val projection: File = Tier1DependencyLibrary.compile(
+      mapOf(
+        "AllJoyn.kt" to """
+          package windows.devices.alljoyn
+
+          import io.github.composefluent.winrt.runtime.WinRTInt32EnumValue
+          import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+          @JvmInline
+          @WindowsRuntimeType(guidSignature = "enum(Windows.Devices.AllJoyn.AllJoynAuthenticationMechanism;i4)")
+          value class AllJoynAuthenticationMechanism(override val abiValue: Int) : WinRTInt32EnumValue
+        """.trimIndent(),
+      ),
+      dependencies = listOf(winrtStubs),
+    )
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtenumalljoyn
+
+          import windows.devices.alljoyn.AllJoynAuthenticationMechanism
+
+          class Bus {
+            fun title(): String = "Mylo"
+            fun echo(value: AllJoynAuthenticationMechanism): AllJoynAuthenticationMechanism = value
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(
+          TABLE + Triple(alljoyn, "ENUM", "Windows.Devices.AllJoyn.AllJoynAuthenticationMechanism"),
+        ),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, projection, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    val stubs: String = CSWINRT_STUBS + """
+
+      #if !CSWINRT3_0
+      namespace Windows.Devices.AllJoyn { public enum AllJoynAuthenticationMechanism { None = 0 } }
+      #endif
+    """.trimIndent()
+    gatedBranchBuilds(result, stubs).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
   }
 
   private fun assertSkipped(code: String, member: String, declaration: String) {

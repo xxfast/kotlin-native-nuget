@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.count
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.fold
 import windows.media.streaming.adaptive.AdaptiveMediaSourceCreationStatus
 import windows.security.cryptography.certificates.ChainValidationResult
 import windows.storage.FileAttributes
@@ -76,6 +77,21 @@ class Checkup(var verdict: ChainValidationResult) {
 
   fun masks(): List<FileAttributes> = listOf(FileAttributes.ReadOnly or FileAttributes.Archive)
 
+  /** Flags with bit 31 set, boxed: a `u4` enum keeps its top bit through every erased position. */
+  fun highBoxed(): Any = HIGH
+
+  fun bitsOfBoxed(value: Any): Long = (value as FileAttributes).abiValue.toLong()
+
+  fun highMasks(): List<FileAttributes> = listOf(HIGH)
+
+  fun bitsOfAll(values: List<FileAttributes>): Long =
+    values.fold(0L) { bits, value -> bits or value.abiValue.toLong() }
+
+  fun highStream(): Flow<FileAttributes> = flow { emit(HIGH) }
+
+  suspend fun bitsOfStream(incoming: Flow<FileAttributes>): Long =
+    incoming.fold(0L) { bits, value -> bits or value.abiValue.toLong() }
+
   suspend fun later(): ChainValidationResult = ChainValidationResult.Revoked
 
   suspend fun judge(value: ChainValidationResult): Int = value.abiValue
@@ -117,3 +133,5 @@ class Checkup(var verdict: ChainValidationResult) {
     listener?.invoke(held.value)
   }
 }
+
+private val HIGH: FileAttributes = FileAttributes(0x80000000u or 1u)
