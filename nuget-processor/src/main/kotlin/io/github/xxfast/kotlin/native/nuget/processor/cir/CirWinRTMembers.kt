@@ -23,7 +23,9 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTHelper
 internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: String): String {
   val lines: List<String> = split('\n')
   val mentioned: Boolean = lines.any { line -> spellings.any { spelling -> spelling.mentionedIn(line) } }
-  if (!mentioned) return this
+  // The `Any` arms call `NugetWinRT` for every type the classifier reached, which a member that
+  // then skipped may be the only one to name: the helper comes with them all the same.
+  if (!mentioned && "NugetWinRT." !in this) return this
   // A generated type gated for naming a WinRT type (`Reel` over `MediaSource`, then `OuterReel`
   // over `Reel`) is one itself to every declaration that names it: gathered again with its
   // spelling, to a fixpoint, before anything is wrapped.

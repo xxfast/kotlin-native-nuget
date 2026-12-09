@@ -17,9 +17,10 @@ import kotlin.test.assertTrue
  * - Out, Kotlin hands one owned pointer through `ComWrappersSupport.createCCWForObject(x, IID)`,
  *   which unwraps a projected object and makes a CCW for a Kotlin implementation, so one spelling
  *   serves both (`x.nativeObject` does not compile for an interface).
- * - In, Kotlin reads through the projection's `MarshalInterface.of(TYPE_HANDLE, I::class)`, which
- *   answers Kotlin's own object on a round trip (a typed `wrap` answers a proxy, spiked), then
- *   releases the transferred pointer.
+ * - In, Kotlin asks `ComWrappersSupport.findObject(p, I::class)` for its own object on a round trip
+ *   (a typed `wrap` alone answers a proxy, spiked) and wraps a queried reference otherwise, then
+ *   releases the transferred pointer. Not `MarshalInterface.of(...).fromAbi`, whose fallback
+ *   also iterates the type registry kotlin-winrt 0.1.0 writes without a lock.
  * - C# adopts through the object path and a cast, `NugetWinRT.AdoptObject<I>`.
  */
 class Tier1WinRTInterfaceTest {
@@ -92,17 +93,20 @@ class Tier1WinRTInterfaceTest {
       "expected the out pointer from createCCWForObject(..., IID).use:\n$make",
     )
     assertTrue("nativeObject" !in make, "an interface value has no nativeObject:\n$make")
-    val sizeOf: String = export(shelf.generated, "_shelf_sizeof")
-    val read = "io.github.composefluent.winrt.runtime.MarshalInterface.of(" +
-      "windows.storage.streams.IBuffer.TYPE_HANDLE, windows.storage.streams.IBuffer::class)" +
-      ".fromAbi("
-    assertEquals(1, sizeOf.split(read).size - 1, "expected one marshaler read:\n$sizeOf")
+    val sizeOf: String = export(shelf.generated, "_shelf_sizeOf")
+    val find = "io.github.composefluent.winrt.runtime.ComWrappersSupport.findObject(" +
+      "io.github.composefluent.winrt.runtime.RawAddress("
+    assertEquals(1, sizeOf.split(find).size - 1, "expected one lookup of Kotlin's own object:\n$sizeOf")
+    val wrap = "windows.storage.streams.IBuffer.wrap(" +
+      "io.github.composefluent.winrt.runtime.acquireInterfaceReference("
+    assertEquals(1, sizeOf.split(wrap).size - 1, "expected one wrap of a queried reference:\n$sizeOf")
+    assertTrue("windows.storage.streams.IBuffer.IID" in sizeOf, "expected the query for IBuffer:\n$sizeOf")
     assertEquals(
       1,
       sizeOf.split("WinRTPlatformApi.releaseRaw(").size - 1,
       "expected one release of the received pointer:\n$sizeOf",
     )
-    assertTrue(".wrap(" !in sizeOf, "expected no typed wrap for an interface:\n$sizeOf")
+    assertTrue("MarshalInterface" !in sizeOf, "expected no interface marshaler read:\n$sizeOf")
     // A runtime class keeps its slice 4 spelling beside it.
     val playable: String = export(shelf.generated, "_shelf_playable")
     assertTrue(

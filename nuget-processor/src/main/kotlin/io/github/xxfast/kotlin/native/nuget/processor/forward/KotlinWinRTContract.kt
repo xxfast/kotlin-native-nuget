@@ -32,6 +32,33 @@ internal object KotlinWinRTContract {
   /** The `guidSignature` prefix of a runtime class, the one kind slice 4 crosses. */
   const val RUNTIME_CLASS_PREFIX: String = "rc("
 
+  /** The `guidSignature` prefix of an interface (its IID alone, no name; slice 6). */
+  const val INTERFACE_PREFIX: String = "{"
+
+  /** An interface companion's IID, the interface a CCW answers `QueryInterface` for. */
+  const val IID: String = "IID"
+
+  /**
+   * Kotlin: an owned pointer for [IID] of any value of an interface type, from a CCW for a Kotlin
+   * implementation or the object's own reference for a projected one (it unwraps those first);
+   * `close()` on the temporary releases only its own reference (ADR-245 decision 8, spiked).
+   */
+  const val CREATE_CCW: String = "$RUNTIME_PACKAGE.ComWrappersSupport.createCCWForObject"
+
+  /**
+   * Kotlin: Kotlin's own object behind a borrowed pointer, a CCW's original or a cached wrapper,
+   * or `null`. A typed `wrap` alone always answers a new proxy (spiked in slice 6). The projection's
+   * `MarshalInterface.of(...).fromAbi` does the same lookup, but its fallback also iterates the
+   * type registry, one more reader of maps kotlin-winrt 0.1.0 writes without a lock.
+   */
+  const val FIND_OBJECT: String = "$RUNTIME_PACKAGE.ComWrappersSupport.findObject"
+
+  /** Kotlin: an owned reference for an interface IID, queried off a borrowed inspectable one. */
+  const val ACQUIRE_INTERFACE: String = "$RUNTIME_PACKAGE.acquireInterfaceReference"
+
+  /** The companion members an interface needs to cross; `IClosable` has neither. */
+  val INTERFACE_MEMBERS: List<String> = listOf("TYPE_HANDLE", "IID", "wrap")
+
   /** The prefix every Windows SDK name carries; any other namespace needs a declared projection. */
   const val WINDOWS_NAMESPACE: String = "Windows."
 

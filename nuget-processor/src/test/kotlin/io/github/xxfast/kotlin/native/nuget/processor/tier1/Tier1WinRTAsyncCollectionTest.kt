@@ -88,7 +88,7 @@ class Tier1WinRTAsyncCollectionTest {
       "windows.storage.streams.IBuffer.TYPE_HANDLE",
       "windows.media.playback.IMediaPlaybackSource.TYPE_HANDLE",
       "ComWrappersSupport.createCCWForObject(",
-      "MarshalInterface.of(",
+      "ComWrappersSupport.findObject(",
     ).forEach { expected -> assertTrue(expected in kotlin, "expected `$expected`:\n$kotlin") }
   }
 

@@ -857,11 +857,14 @@ class Tier1WinRTRuntimeClassTest {
         val nativeObject: ComObjectReference
       }
 
-      open class IUnknownReference
+      open class IUnknownReference : ComObjectReference()
 
       open class IInspectableReference : IUnknownReference()
 
       fun acquireBorrowedInspectableReference(pointer: RawAddress): IInspectableReference? = null
+
+      fun acquireInterfaceReference(instance: ComObjectReference, iid: Guid): IUnknownReference =
+        IUnknownReference()
 
       object WinRTPlatformApi {
         fun releaseRaw(unknown: RawAddress): UInt = 0u
@@ -876,6 +879,8 @@ class Tier1WinRTRuntimeClassTest {
       object ComWrappersSupport {
         fun createRcwForOwnedComObject(pointer: RawAddress, tryUseCache: Boolean = true): Any? = null
 
+        fun <T : Any> findObject(pointer: RawAddress, expectedType: kotlin.reflect.KClass<T>): T? = null
+
         fun createCCWForObject(
           value: Any,
           interfaceId: Guid? = null,
@@ -883,17 +888,6 @@ class Tier1WinRTRuntimeClassTest {
         ): ComObjectReference = ComObjectReference()
       }
 
-      class Marshaler<T> {
-        fun fromAbi(value: Any?): T? = null
-      }
-
-      object MarshalInterface {
-        fun <T : Any> of(
-          typeHandle: WinRTTypeHandle,
-          expectedType: kotlin.reflect.KClass<T>,
-          projector: (Any?) -> T = { error("stub") },
-        ): Marshaler<T> = Marshaler()
-      }
       """
 
     /**

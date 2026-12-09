@@ -3,6 +3,10 @@ package io.github.xxfast.kotlin.native.nuget.processor.forward
 import com.google.devtools.ksp.symbol.KSType
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_INTERFACE
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.CREATE_CCW
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.FIND_OBJECT
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.IID
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.OWNED_POINTER
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RAW_ADDRESS
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RELEASE_RAW
@@ -76,8 +80,8 @@ internal fun BoundWire.asyncSlotRefusal(): Pair<String, String> = when (this) {
     "awaits or emits a bound C# interface, which is not marshalled yet" to
       "return the bound interface from a synchronous member instead"
   is BoundWire.Com ->
-    "awaits or emits a WinRT runtime class, which is not carried at this position yet" to
-      "return the runtime class from a synchronous member instead"
+    "awaits or emits a WinRT object, which is not carried at this position yet" to
+      "return the WinRT object from a synchronous member instead"
 }
 
 /**
@@ -103,6 +107,9 @@ private fun ComKind.adopt(): String = when (this) {
   ComKind.RUNTIME_CLASS -> "Adopt"
   // A mapped class's .NET type is not the projection's, so it adopts as an object and casts.
   ComKind.MAPPED_CLASS -> "AdoptObject"
+  // An interface's value is any object implementing it: a Kotlin CCW arrives as CsWinRT's
+  // `IInspectable`, castable to the interface, never as a `T` factory's object.
+  ComKind.INTERFACE -> "AdoptObject"
 }
 
 /**
@@ -324,7 +331,17 @@ internal fun BridgeType.BoundInterface.valueExpression(handle: String): String =
   BoundWire.GcHandle ->
     "${qualifiedName.substringBeforeLast('.')}." +
         "nuget${qualifiedName.substringAfterLast('.')}Value($handle)"
-  is BoundWire.Com -> "$qualifiedName.wrap($ACQUIRE_BORROWED($RAW_ADDRESS($handle.toLong()))!!)"
+  is BoundWire.Com -> when (wire.kind) {
+    ComKind.RUNTIME_CLASS, ComKind.MAPPED_CLASS ->
+      "$qualifiedName.wrap($ACQUIRE_BORROWED($RAW_ADDRESS($handle.toLong()))!!)"
+    // Kotlin's own object comes back as itself (a CCW's original, or a projected object already
+    // wrapped); anything else is the projection over its own queried reference. Both borrow, so
+    // the transferred reference is still owed.
+    ComKind.INTERFACE ->
+      "($FIND_OBJECT($RAW_ADDRESS($handle.toLong()), $qualifiedName::class) ?: " +
+        "$qualifiedName.wrap($ACQUIRE_INTERFACE(" +
+        "$ACQUIRE_BORROWED($RAW_ADDRESS($handle.toLong()))!!, $qualifiedName.$IID)))"
+  }
 }
 
 /**
@@ -398,7 +415,15 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
     // `getRefPointer()` is owned (`AddRef`'d), for the converting thread's context; C# adopts it
     // and releases it, so a borrowed `pointer` never crosses (ADR-245 decision 4). A live object's
     // reference is never the zero address, so the pointer is non-null like the GCHandle wire's.
-    is BoundWire.Com -> "($invocation).$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>()!!"
+    is BoundWire.Com -> when (wire.kind) {
+      ComKind.RUNTIME_CLASS, ComKind.MAPPED_CLASS ->
+        "($invocation).$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>()!!"
+      // An interface value may be a Kotlin implementation, which has no `nativeObject`: one CCW
+      // call serves both, unwrapping a projected object, and `use` closes only its temporary.
+      ComKind.INTERFACE ->
+        "$CREATE_CCW($invocation, $qualifiedName.$IID).use { nugetCcw -> " +
+          "nugetCcw.getRefPointer().value }.toCPointer<kotlinx.cinterop.CPointed>()!!"
+    }
   }
 
 /** Kotlin: [handleOutExpression] for a nullable [invocation], null handing out the null pointer. */
@@ -604,5 +629,8 @@ internal val BoundWire.matchedByTypeAtAny: Boolean
     is BoundWire.Com -> when (kind) {
       ComKind.RUNTIME_CLASS -> false
       ComKind.MAPPED_CLASS -> true
+      // A projected object implementing it is a CsWinRT object; a C# implementation is a C#
+      // object, boxed as one, as `Any` boxes any C# value (ADR-245 decision 5).
+      ComKind.INTERFACE -> false
     }
   }
