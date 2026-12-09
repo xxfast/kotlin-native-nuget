@@ -63,6 +63,35 @@ class Tier1WinRTAsyncCollectionTest {
     assertTrue(build.succeeded, "expected the floor view to compile: ${build.log}")
   }
 
+  /**
+   * ADR-245 slice 6: a WinRT interface (`IBuffer`, mixed with `IMediaPlaybackSource`) at every
+   * async, collection, `Result` and `Any` shape, on the runtime class's COM wire: each binds, its
+   * C# compiles for both CsWinRT generations and the floor, and the `Any`-in adoption registers
+   * the interface projection as it does a runtime class.
+   */
+  @Test
+  fun `every async and collection shape binds for a WinRT interface`() {
+    assertBinds(iface, "tier1.winrtifaceasync.")
+    val cs: String = plain(iface.generatedCSharp)
+    heads(BUFFER, PLAYBACK).forEach { head ->
+      assertTrue(head in cs, "expected `$head` in the C#:\n$cs")
+    }
+    assertTrue("NugetWinRT.Adopt<$BUFFER>(" !in cs, "expected no typed interface adoption:\n$cs")
+    listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(iface), CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+    val floor: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(iface), "")
+    assertTrue(floor.succeeded, "expected the floor view to compile: ${floor.log}")
+    val kotlin: String = iface.generated
+    listOf(
+      "windows.storage.streams.IBuffer.TYPE_HANDLE",
+      "windows.media.playback.IMediaPlaybackSource.TYPE_HANDLE",
+      "ComWrappersSupport.createCCWForObject(",
+      "MarshalInterface.of(",
+    ).forEach { expected -> assertTrue(expected in kotlin, "expected `$expected`:\n$kotlin") }
+  }
+
   /** Every member binds on the GCHandle wire too, and its C# compiles. */
   @Test
   fun `every async and collection shape binds on the GCHandle wire`() {
@@ -161,8 +190,11 @@ class Tier1WinRTAsyncCollectionTest {
    */
   @Test
   fun `awkward shapes bind or skip by name on both wires`() {
-    val runs: List<Pair<Tier1Result, String>> =
-      listOf(awkwardCom to "tier1.winrtodd.", awkwardBound to "tier1.boundodd.")
+    val runs: List<Pair<Tier1Result, String>> = listOf(
+      awkwardCom to "tier1.winrtodd.",
+      awkwardBound to "tier1.boundodd.",
+      awkwardIface to "tier1.winrtifaceodd.",
+    )
     runs.forEach { (run, pkg) ->
       assertTrue(run.kspErrors.isEmpty(), "expected no error in $pkg; kspErrors=${run.kspErrors}")
       assertTrue(run.compiledClean, "expected the Kotlin to compile: ${run.compileErrors}")
@@ -183,13 +215,15 @@ class Tier1WinRTAsyncCollectionTest {
         )
       }
     }
-    listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
-      val build: Tier1CSharpBuild =
-        Tier1CSharpCompile.compile(staged(awkwardCom), CSWINRT_STUBS, defines)
-      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    listOf(awkwardCom, awkwardIface).forEach { run ->
+      listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
+        val build: Tier1CSharpBuild =
+          Tier1CSharpCompile.compile(staged(run), CSWINRT_STUBS, defines)
+        assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+      }
+      val floor: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(run), "")
+      assertTrue(floor.succeeded, "expected the floor view to compile: ${floor.log}")
     }
-    val floor: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(awkwardCom), "")
-    assertTrue(floor.succeeded, "expected the floor view to compile: ${floor.log}")
     val bound: Tier1CSharpBuild = Tier1CSharpCompile.compile(awkwardBound, CONSUMER_FEEDABLE)
     assertTrue(bound.succeeded, "expected the C# to compile: ${bound.log}")
   }
@@ -355,6 +389,8 @@ class Tier1WinRTAsyncCollectionTest {
     }
 
     const val MEDIA: String = "global::Windows.Media.Core.MediaSource"
+    const val BUFFER: String = "global::Windows.Storage.Streams.IBuffer"
+    const val PLAYBACK: String = "global::Windows.Media.Playback.IMediaPlaybackSource"
     const val FEEDABLE: String = "global::Test.Menagerie.IFeedable"
     const val CONSUMER_FEEDABLE: String =
       "namespace Test.Menagerie { public interface IFeedable { string Describe(); } }"
@@ -489,6 +525,41 @@ class Tier1WinRTAsyncCollectionTest {
             "Uri",
             "import windows.media.core.MediaSource\nimport windows.foundation.Uri",
             "tier1.winrtasync",
+          ),
+        ),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
+
+    /** [shapes] over a WinRT interface, mixed with a second one (ADR-245 slice 6). */
+    val iface: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf(
+          "Fixture.kt" to shapes(
+            "IBuffer",
+            "IMediaPlaybackSource",
+            "import windows.storage.streams.IBuffer\n" +
+              "import windows.media.playback.IMediaPlaybackSource",
+            "tier1.winrtifaceasync",
+          ),
+        ),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
+
+    val awkwardIface: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf(
+          "Fixture.kt" to awkward(
+            "IBuffer", "import windows.storage.streams.IBuffer", "tier1.winrtifaceodd",
           ),
         ),
         processorOptions = mapOf(

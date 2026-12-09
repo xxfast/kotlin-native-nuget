@@ -513,6 +513,42 @@ class Tier1WinRTRuntimeClassTest {
     assertTrue(build.succeeded, "expected the C# to compile: ${build.log}")
   }
 
+  /**
+   * A runtime class the classifier reached only inside a member that skips (its parameter, beside
+   * a struct result) still arms `Any` with the WinRT probe and adoption, which call `NugetWinRT`:
+   * the helper comes with them, or a Windows consumer fails with `CS0103` (found in slice 6).
+   */
+  @Test
+  fun `a runtime class reached only by a skipped member still compiles`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtreached
+
+          import windows.foundation.Point
+          import windows.media.core.MediaSource
+
+          class Desk {
+            fun title(): String = "Mylo"
+            fun corner(source: MediaSource): Point = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "Desk.corner:" in warning
+      },
+      "expected corner to skip; kspWarnings=${result.kspWarnings}",
+    )
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
   @Test
   fun `a type-parameterised WinRT interface skips with WINRT_UNSUPPORTED_SHAPE`() {
     assertSkipped(
@@ -736,6 +772,19 @@ class Tier1WinRTRuntimeClassTest {
         "RUNTIME_CLASS",
         "Windows.Storage.Streams.InMemoryRandomAccessStream",
       ),
+      Triple("windows.storage.streams.IBuffer", "INTERFACE", "Windows.Storage.Streams.IBuffer"),
+      Triple(
+        "windows.media.playback.IMediaPlaybackSource",
+        "INTERFACE",
+        "Windows.Media.Playback.IMediaPlaybackSource",
+      ),
+      Triple("windows.foundation.IClosable", "INTERFACE", "Windows.Foundation.IClosable"),
+      Triple(
+        "microsoft.ui.xaml.data.ICustomProperty",
+        "INTERFACE",
+        "Microsoft.UI.Xaml.Data.ICustomProperty",
+      ),
+      // `windows.storage.streams.IInputStream` is annotated and missing here on purpose too.
       // `windows.media.core.MediaBinder` is annotated in the stubs and missing here on purpose.
       // `windows.foundation.Point` is missing as in the real table: structs have no TYPE_NAME.
     )
@@ -796,10 +845,13 @@ class Tier1WinRTRuntimeClassTest {
       @JvmInline
       value class RawComPtr(val value: Long)
 
-      open class ComObjectReference {
+      open class ComObjectReference : AutoCloseable {
         val pointer: RawComPtr get() = RawComPtr(0L)
         fun getRefPointer(): RawComPtr = RawComPtr(0L)
+        override fun close() {}
       }
+
+      class Guid(value: String)
 
       interface IWinRTObject {
         val nativeObject: ComObjectReference
@@ -823,6 +875,24 @@ class Tier1WinRTRuntimeClassTest {
 
       object ComWrappersSupport {
         fun createRcwForOwnedComObject(pointer: RawAddress, tryUseCache: Boolean = true): Any? = null
+
+        fun createCCWForObject(
+          value: Any,
+          interfaceId: Guid? = null,
+          declaredReferenceArrayElementType: kotlin.reflect.KClass<*>? = null,
+        ): ComObjectReference = ComObjectReference()
+      }
+
+      class Marshaler<T> {
+        fun fromAbi(value: Any?): T? = null
+      }
+
+      object MarshalInterface {
+        fun <T : Any> of(
+          typeHandle: WinRTTypeHandle,
+          expectedType: kotlin.reflect.KClass<T>,
+          projector: (Any?) -> T = { error("stub") },
+        ): Marshaler<T> = Marshaler()
       }
       """
 
@@ -834,7 +904,13 @@ class Tier1WinRTRuntimeClassTest {
       fun type(signature: String): String =
         if (annotated) "@WindowsRuntimeType(guidSignature = \"$signature\")" else ""
 
-      fun runtimeClass(pkg: String, name: String, winrt: String, iid: String): String =
+      fun runtimeClass(
+        pkg: String,
+        name: String,
+        winrt: String,
+        iid: String,
+        implements: String = "",
+      ): String =
         """
         package $pkg
 
@@ -844,7 +920,7 @@ class Tier1WinRTRuntimeClassTest {
         import io.github.composefluent.winrt.runtime.WindowsRuntimeType
 
         ${type("rc($winrt;{$iid})")}
-        class $name internal constructor() : WinRTObjectBase(), AutoCloseable {
+        class $name internal constructor() : WinRTObjectBase(), AutoCloseable$implements {
           val isOpen: Boolean get() = true
 
           override fun close() {}
@@ -859,10 +935,73 @@ class Tier1WinRTRuntimeClassTest {
         }
         """.trimIndent()
 
+      // A slice 6 interface as `kotlin-winrt` 0.1.0 projects one (`IBuffer` in the published
+      // sources): the IID signature, and a companion with `TYPE_NAME`, `IID`, `TYPE_HANDLE` and
+      // `wrap(IUnknownReference)`. [complete] false drops the last two, as `IClosable`'s does.
+      fun projectedInterface(
+        pkg: String,
+        name: String,
+        winrt: String,
+        iid: String,
+        members: String,
+        complete: Boolean = true,
+      ): String =
+        """
+        package $pkg
+
+        import io.github.composefluent.winrt.runtime.Guid
+        import io.github.composefluent.winrt.runtime.IUnknownReference
+        import io.github.composefluent.winrt.runtime.WinRTTypeHandle
+        import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+        ${type("{$iid}")}
+        interface $name {
+          $members
+
+          companion object Metadata {
+            const val TYPE_NAME: String = "$winrt"
+
+            val IID: Guid = Guid("$iid")
+            ${if (complete) "val TYPE_HANDLE: WinRTTypeHandle = WinRTTypeHandle()" else ""}
+            ${if (complete) "fun wrap(instance: IUnknownReference): $name = error(\"stub\")" else ""}
+          }
+        }
+        """.trimIndent()
+
       return mapOf(
         "MediaSource.kt" to runtimeClass(
           "windows.media.core", "MediaSource", "Windows.Media.Core.MediaSource",
           "2eb61048-655f-4c37-b813-b4e45dfa0abe",
+          implements = ", windows.media.playback.IMediaPlaybackSource",
+        ),
+        "IMediaPlaybackSource.kt" to projectedInterface(
+          "windows.media.playback", "IMediaPlaybackSource",
+          "Windows.Media.Playback.IMediaPlaybackSource", "ef9dc2bc-9317-4696-b051-2bad643177b5",
+          members = "",
+        ),
+        "IBuffer.kt" to projectedInterface(
+          "windows.storage.streams", "IBuffer", "Windows.Storage.Streams.IBuffer",
+          "905a0fe0-bc53-11df-8c49-001e4fc686da",
+          members = "val capacity: UInt\n          var length: UInt",
+        ),
+        // Missing from [TABLE] on purpose: an interface's signature carries no name.
+        "IInputStream.kt" to projectedInterface(
+          "windows.storage.streams", "IInputStream", "Windows.Storage.Streams.IInputStream",
+          "905a0fe2-bc53-11df-8c49-001e4fc686da",
+          members = "fun ping(): Int",
+        ),
+        // Outside the Windows SDK projection, as `Button` is.
+        "ICustomProperty.kt" to projectedInterface(
+          "microsoft.ui.xaml.data", "ICustomProperty", "Microsoft.UI.Xaml.Data.ICustomProperty",
+          "30da92c0-23e8-42a0-ae7c-734a0e5d2782",
+          members = "val name: String",
+        ),
+        // As published: no `TYPE_HANDLE`, no `wrap`, and CsWinRT maps it to `IDisposable`.
+        "IClosable.kt" to projectedInterface(
+          "windows.foundation", "IClosable", "Windows.Foundation.IClosable",
+          "30d5a829-7fa4-4026-83bb-d75bae4ea99e",
+          members = "fun close()",
+          complete = false,
         ),
         "MediaBinder.kt" to runtimeClass(
           "windows.media.core", "MediaBinder", "Windows.Media.Core.MediaBinder",
@@ -917,8 +1056,21 @@ class Tier1WinRTRuntimeClassTest {
      */
     val CSWINRT_STUBS: String =
       """
-      namespace Windows.Media.Core { public sealed class MediaSource { } }
-      namespace Windows.Storage.Streams { public sealed class InMemoryRandomAccessStream { } }
+      namespace Windows.Media.Playback { public interface IMediaPlaybackSource { } }
+      namespace Windows.Media.Core
+      {
+          public sealed class MediaSource : global::Windows.Media.Playback.IMediaPlaybackSource { }
+      }
+      namespace Windows.Storage.Streams
+      {
+          public sealed class InMemoryRandomAccessStream { }
+
+          public interface IBuffer
+          {
+              uint Capacity { get; }
+              uint Length { get; set; }
+          }
+      }
       namespace WinRT
       {
           public interface IWinRTObject { }

@@ -1,0 +1,311 @@
+package io.github.xxfast.kotlin.native.nuget.processor.tier1
+
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.CSWINRT_STUBS
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * ADR-245 slice 6 (decision 8): a non-generic `kotlin-winrt` interface (`IBuffer`,
+ * `IMediaPlaybackSource`) rides the runtime class's COM wire with `ComKind.INTERFACE`, named from
+ * the plugin's name table, at every sync position a runtime class reaches. The async, collection,
+ * `Result` and `Any` positions run through [Tier1WinRTAsyncCollectionTest]'s shared fixture.
+ *
+ * - Out, Kotlin hands one owned pointer through `ComWrappersSupport.createCCWForObject(x, IID)`,
+ *   which unwraps a projected object and makes a CCW for a Kotlin implementation, so one spelling
+ *   serves both (`x.nativeObject` does not compile for an interface).
+ * - In, Kotlin reads through the projection's `MarshalInterface.of(TYPE_HANDLE, I::class)`, which
+ *   answers Kotlin's own object on a round trip (a typed `wrap` answers a proxy, spiked), then
+ *   releases the transferred pointer.
+ * - C# adopts through the object path and a cast, `NugetWinRT.AdoptObject<I>`.
+ */
+class Tier1WinRTInterfaceTest {
+
+  @Test
+  fun `a WinRT interface crosses as its CsWinRT projected interface at every sync position`() {
+    assertTrue(shelf.kspErrors.isEmpty(), "expected no error; kspErrors=${shelf.kspErrors}")
+    val skipped: List<String> = shelf.kspWarnings.filter { warning ->
+      "[nuget:SKIPPED_" in warning && "tier1.winrtiface." in warning &&
+        listOf("closer", "stream", "custom").none { name -> ".$name:" in warning }
+    }
+    assertTrue(skipped.isEmpty(), "expected every other member to bind: $skipped")
+    val cs: String = code(shelf.generatedCSharp)
+    listOf(
+      "public Shelf($BUFFER buffer)",
+      "public $BUFFER Buffer",
+      "public $BUFFER Current",
+      "public $BUFFER? Spare",
+      "public $BUFFER Make(int capacity)",
+      "public int SizeOf($BUFFER candidate)",
+      "public $BUFFER Echo($BUFFER candidate)",
+      "public $BUFFER? SpareOrNull()",
+      "public bool Pair($BUFFER a, $BUFFER? b)",
+      "public void Inspect(Action<$BUFFER> look)",
+      "public bool Fetch(Func<$BUFFER> make)",
+      "public Func<$BUFFER> Supplier()",
+      "public Func<$BUFFER, bool> Checker()",
+      "public $PLAYBACK Playable($MEDIA source)",
+      "public bool IsMedia($PLAYBACK candidate)",
+      "public readonly record struct Page($BUFFER Buffer)",
+      "$BUFFER Held { get; }",
+      "int Read($BUFFER buffer);",
+      "$BUFFER? Next();",
+      "public Slot($BUFFER buffer, int index)",
+      "public static $BUFFER? Shared",
+      "public static $BUFFER DefaultBuffer",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    assertTrue(
+      Regex("""public static int Size\(this ${Regex.escape(BUFFER)} \w+\)""").containsMatchIn(cs),
+      "expected the interface receiver extension `Size`:\n$cs",
+    )
+  }
+
+  /** ADR-245 decisions 4 and 8: C# adopts through the object path and a cast, never typed. */
+  @Test
+  fun `C# adopts an interface through the object path`() {
+    val cs: String = code(shelf.generatedCSharp)
+    listOf(
+      "NugetWinRT.AdoptObject<$BUFFER>(",
+      "NugetWinRT.AdoptObjectNullable<$BUFFER>(",
+      "NugetWinRT.AdoptObject<$PLAYBACK>(",
+      "NugetWinRT.Give(",
+      "NugetWinRT.GiveNullable(",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    listOf("NugetWinRT.Adopt<$BUFFER>(", "NugetWinRT.AdoptNullable<$BUFFER>(").forEach { absent ->
+      assertTrue(absent !in cs, "expected no typed adoption `$absent`:\n$cs")
+    }
+  }
+
+  /**
+   * Out: one owned pointer from `createCCWForObject`, for a projected object and a Kotlin
+   * implementation alike. In: the interface marshaler, then one release of the transferred pointer.
+   */
+  @Test
+  fun `Kotlin hands out a CCW pointer and reads through the interface marshaler`() {
+    val make: String = export(shelf.generated, "_shelf_make")
+    assertTrue(
+      "io.github.composefluent.winrt.runtime.ComWrappersSupport.createCCWForObject(" in make &&
+        "windows.storage.streams.IBuffer.IID" in make && ".use {" in make,
+      "expected the out pointer from createCCWForObject(..., IID).use:\n$make",
+    )
+    assertTrue("nativeObject" !in make, "an interface value has no nativeObject:\n$make")
+    val sizeOf: String = export(shelf.generated, "_shelf_sizeof")
+    val read = "io.github.composefluent.winrt.runtime.MarshalInterface.of(" +
+      "windows.storage.streams.IBuffer.TYPE_HANDLE, windows.storage.streams.IBuffer::class)" +
+      ".fromAbi("
+    assertEquals(1, sizeOf.split(read).size - 1, "expected one marshaler read:\n$sizeOf")
+    assertEquals(
+      1,
+      sizeOf.split("WinRTPlatformApi.releaseRaw(").size - 1,
+      "expected one release of the received pointer:\n$sizeOf",
+    )
+    assertTrue(".wrap(" !in sizeOf, "expected no typed wrap for an interface:\n$sizeOf")
+    // A runtime class keeps its slice 4 spelling beside it.
+    val playable: String = export(shelf.generated, "_shelf_playable")
+    assertTrue(
+      "windows.media.core.MediaSource.wrap(" in playable &&
+        "windows.media.playback.IMediaPlaybackSource.IID" in playable,
+      "expected the MediaSource read typed and the result handed out as the interface:\n$playable",
+    )
+  }
+
+  @Test
+  fun `the generated Kotlin and C# compile for both CsWinRT generations and the gate`() {
+    assertTrue(shelf.compiledClean, "expected the Kotlin to compile: ${shelf.compileErrors}")
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(shelf, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+    val marked: Tier1Result = Tier1Harness.run(
+      sources = mapOf("Fixture.kt" to source),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    val floor: String = code(floorText(marked.generatedCSharp))
+    listOf("Windows.Storage.Streams", "Windows.Media.Playback", "NugetWinRT").forEach { token ->
+      assertTrue(token !in floor, "expected no `$token` on the floor:\n$floor")
+    }
+    assertTrue("public string Title" in floor, "expected the plain member on the floor:\n$floor")
+    gatedBranchBuilds(marked, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /** ADR-245 decision 12: a member naming a WinRT interface is experimental. */
+  @Test
+  fun `every member naming a WinRT interface is experimental`() {
+    val cs: String = shelf.generatedCSharp
+    listOf(
+      "public $BUFFER Make(int capacity)",
+      "public int SizeOf($BUFFER candidate)",
+      "public $PLAYBACK Playable($MEDIA source)",
+      "public readonly record struct Page($BUFFER Buffer)",
+    ).forEach { head ->
+      assertTrue(experimental(cs, head), "expected `$head` experimental:\n$cs")
+    }
+    assertTrue(!experimental(cs, "public string Title"), "expected Title unmarked")
+  }
+
+  /**
+   * An interface `kotlin-winrt` projects with no `TYPE_HANDLE` or `wrap` (`IClosable`, which
+   * CsWinRT also maps to `IDisposable`), one the name table lacks (an interface's signature has
+   * no name), and one outside the Windows SDK projection each skip by their own code.
+   */
+  @Test
+  fun `an interface the wire cannot name or adopt skips by its own code`() {
+    mapOf(
+      "closer" to "WINRT_UNSUPPORTED_SHAPE",
+      "stream" to "WINRT_UNNAMED_TYPE",
+      "custom" to "WINRT_UNDECLARED_PROJECTION",
+    ).forEach { (member, code) ->
+      assertTrue(
+        shelf.kspWarnings.any { warning ->
+          "[nuget:SKIPPED_$code]" in warning && "tier1.winrtiface.Shelf.$member:" in warning
+        },
+        "expected Shelf.$member to skip with $code; kspWarnings=${shelf.kspWarnings}",
+      )
+      val pascal: String = member.replaceFirstChar { it.uppercase() }
+      assertTrue(" $pascal(" !in code(shelf.generatedCSharp), "expected no `$pascal`")
+      assertTrue("_shelf_$member\"" !in shelf.generated, "expected no export for $member")
+    }
+  }
+
+  /**
+   * A module's own class implementing a WinRT interface is an ordinary Kotlin class at its own
+   * positions (its C# wrapper does not implement the projected interface, which keeps the
+   * shipped `SKIPPED_UNEXPORTED_SUPERTYPE`), and the same object crosses as the projected
+   * interface where the position is typed so.
+   */
+  @Test
+  fun `a module's own interface implementation crosses as the interface where typed so`() {
+    val cs: String = code(shelf.generatedCSharp)
+    listOf(
+      "public class Ledger",
+      "public global::Interop.Ledger Ledger()",
+      "public $BUFFER LedgerBuffer()",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    assertTrue(
+      shelf.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_UNEXPORTED_SUPERTYPE]" in warning && "Ledger : IBuffer" in warning
+      },
+      "expected Ledger's supertype skip unchanged; kspWarnings=${shelf.kspWarnings}",
+    )
+    assertTrue(
+      shelf.kspWarnings.none { warning -> "SKIPPED_WINRT" in warning && "Ledger" in warning },
+      "expected Ledger itself not to skip as a WinRT object; kspWarnings=${shelf.kspWarnings}",
+    )
+  }
+
+  /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
+  private fun code(cs: String): String =
+    cs.lineSequence().filterNot { it.trimStart().startsWith("///") }.joinToString("\n")
+
+  /** The generated Kotlin export whose `@CName` ends in [suffix], up to the next export. */
+  private fun export(kotlin: String, suffix: String): String {
+    val start: Int = kotlin.indexOf("$suffix\")")
+    assertTrue(start >= 0, "expected an export ending in `$suffix`:\n$kotlin")
+    val end: Int = kotlin.indexOf("@CName(", start + 1)
+    return kotlin.substring(start, if (end > 0) end else kotlin.length)
+  }
+
+  /** Whether the attribute block directly above the member at [head] marks it experimental. */
+  private fun experimental(cs: String, head: String): Boolean {
+    val start: Int = cs.indexOf(head)
+    assertTrue(start >= 0, "expected `$head` in the C#:\n$cs")
+    val above: List<String> = cs.substring(0, start).lines().dropLast(1).reversed()
+      .takeWhile { line -> line.trimStart().startsWith("[") }
+    return above.any { line ->
+      "[global::System.Diagnostics.CodeAnalysis.Experimental(\"KNNUGETWINRT001\"" in line
+    }
+  }
+
+  private companion object {
+    const val BUFFER: String = "global::Windows.Storage.Streams.IBuffer"
+    const val PLAYBACK: String = "global::Windows.Media.Playback.IMediaPlaybackSource"
+    const val MEDIA: String = "global::Windows.Media.Core.MediaSource"
+
+    val source: String =
+      """
+      package tier1.winrtiface
+
+      import microsoft.ui.xaml.data.ICustomProperty
+      import windows.foundation.IClosable
+      import windows.media.core.MediaSource
+      import windows.media.playback.IMediaPlaybackSource
+      import windows.storage.streams.IBuffer
+      import windows.storage.streams.IInputStream
+
+      /** A Kotlin implementation, private so it crosses only where a position names `IBuffer`. */
+      private class Stack(override val capacity: UInt) : IBuffer {
+        override var length: UInt = 0u
+      }
+
+      /** A public one, which is also an ordinary Kotlin class at its own positions. */
+      class Ledger : IBuffer {
+        override val capacity: UInt = 4u
+        override var length: UInt = 0u
+      }
+
+      class Shelf(val buffer: IBuffer) {
+        val title: String get() = "Oreo"
+        var current: IBuffer = buffer
+        var spare: IBuffer? = null
+        fun make(capacity: Int): IBuffer = Stack(capacity.toUInt())
+        fun sizeOf(candidate: IBuffer): Int = candidate.capacity.toInt()
+        fun echo(candidate: IBuffer): IBuffer = candidate
+        fun spareOrNull(): IBuffer? = spare
+        fun pair(a: IBuffer, b: IBuffer?): Boolean = a === b
+        fun inspect(look: (IBuffer) -> Unit) { look(buffer) }
+        fun fetch(make: () -> IBuffer): Boolean = make() === buffer
+        fun supplier(): () -> IBuffer = { buffer }
+        fun checker(): (IBuffer) -> Boolean = { it === buffer }
+        fun playable(source: MediaSource): IMediaPlaybackSource = source
+        fun isMedia(candidate: IMediaPlaybackSource): Boolean = candidate is MediaSource
+        fun ledger(): Ledger = Ledger()
+        fun ledgerBuffer(): IBuffer = Ledger()
+        fun closer(): IClosable = error("none")
+        fun stream(): IInputStream = error("none")
+        fun custom(): ICustomProperty = error("none")
+      }
+
+      fun IBuffer.size(): Int = capacity.toInt()
+
+      @JvmInline
+      value class Page(val buffer: IBuffer) {
+        fun size(): Int = buffer.capacity.toInt()
+      }
+
+      interface Reader {
+        val held: IBuffer
+        fun read(buffer: IBuffer): Int
+        fun next(): IBuffer?
+      }
+
+      class Desk {
+        fun use(reader: Reader): Int = reader.read(reader.held)
+      }
+
+      data class Slot(val buffer: IBuffer, val index: Int)
+
+      object Library {
+        var shared: IBuffer? = null
+      }
+
+      val defaultBuffer: IBuffer get() = error("none")
+      """.trimIndent()
+
+    val shelf: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf("Fixture.kt" to source),
+        processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+        libraries = listOf(winrtStubs),
+      )
+    }
+  }
+}
