@@ -657,7 +657,7 @@ class Tier1WinRTPositionMatrixTest {
     val floorDocs: String = floorText(review.generatedCSharp)
     assertTrue(
       Regex("""cref="global::Interop\.(Outer)?Reel"""").find(floorDocs) == null &&
-        "<c>Reel</c>" in floorDocs && "<c>OuterReel</c>" in floorDocs,
+        "<c>Reel</c>" in floorDocs && "<c>OuterReel</c>" in floorDocs && "<c>the shelf one</c>" in floorDocs,
       "expected the ungated docs to demote their gated crefs:\n$floorDocs",
     )
     listOf(".title:", ".length:").forEach { name ->
@@ -896,7 +896,7 @@ class Tier1WinRTPositionMatrixTest {
       /** Hands out a [Reel]; only [ping] reaches every producer. */
       interface Archive { fun current(): Reel; fun ping(): Int }
       abstract class ArchiveBase { abstract fun current(): Reel; fun ping(): Int = 0 }
-      /** Opens an [Archive] of [Reel]s, see [OuterReel]. */
+      /** Opens an [Archive] of [Reel]s, see [OuterReel] and [the shelf one][OuterReel]. */
       class Vault {
         fun open(archive: Archive): Int = archive.ping()
         fun base(archive: ArchiveBase): Int = archive.ping()
