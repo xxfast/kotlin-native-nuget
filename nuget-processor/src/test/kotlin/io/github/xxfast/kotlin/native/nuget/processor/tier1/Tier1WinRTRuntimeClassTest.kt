@@ -553,6 +553,50 @@ class Tier1WinRTRuntimeClassTest {
   }
 
   /**
+   * Review of #632: a type the pinned C# references do not make public (`ABSENT`) skips with the
+   * hidden code, its reason in the warning, after every other refusal: `Uri`, which CsWinRT maps
+   * to `System.Uri`, still binds, and `IClosable` keeps its own code.
+   */
+  @Test
+  fun `a type the pinned C# references lack skips with its reason, after every other refusal`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtabsent
+
+          import windows.foundation.IClosable
+          import windows.foundation.Uri
+          import windows.storage.provider.IStorageProviderUICommand
+
+          class Desk {
+            fun command(): IStorageProviderUICommand = error("none")
+            fun link(): Uri = error("none")
+            fun closer(): IClosable = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    fun skipped(member: String, code: String): String? = result.kspWarnings.firstOrNull { warning ->
+      "[nuget:SKIPPED_$code]" in warning && "tier1.winrtabsent.Desk.$member:" in warning
+    }
+    val command: String? = skipped("command", "WINRT_HIDDEN_FROM_CSHARP")
+    assertTrue(
+      command != null && "not public in the pinned C# Windows SDK references" in command,
+      "expected `command` skipped with the absent reason; kspWarnings=${result.kspWarnings}",
+    )
+    assertTrue(
+      skipped("closer", "WINRT_UNSUPPORTED_SHAPE") != null,
+      "expected `closer` to keep its code; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    assertTrue(" Link(" in cs, "expected the mapped `Uri` to still bind:\n$cs")
+    assertTrue(" Command(" !in cs, "expected no `Command`:\n$cs")
+  }
+
+  /**
    * A runtime class the classifier reached only inside a member that skips (its parameter, beside
    * a struct result) still arms `Any` with the WinRT probe and adoption, which call `NugetWinRT`:
    * the helper comes with them, or a Windows consumer fails with `CS0103` (found in slice 6).
@@ -828,6 +872,11 @@ class Tier1WinRTRuntimeClassTest {
         "INTERFACE",
         "Windows.ApplicationModel.IAppInfoStatics",
       ),
+      Triple(
+        "windows.storage.provider.IStorageProviderUICommand",
+        "INTERFACE",
+        "Windows.Storage.Provider.IStorageProviderUICommand",
+      ),
       // `windows.storage.streams.IInputStream` is annotated and missing here on purpose too.
       // `windows.media.core.MediaBinder` is annotated in the stubs and missing here on purpose.
       // `windows.foundation.Point` is missing as in the real table: structs have no TYPE_NAME.
@@ -835,9 +884,16 @@ class Tier1WinRTRuntimeClassTest {
 
     /**
      * Review of #632: the rows the consumer's C# cannot name, by Kotlin FQN, to the reason token
-     * the table's fourth field carries. `IAppInfoStatics` is internal in CsWinRT for 26100.
+     * the table's fourth field carries, as the real table marks them: `IAppInfoStatics` is internal
+     * in CsWinRT for 26100, and the pinned C# references make no `IStorageProviderUICommand`, no
+     * `Uri` (mapped to `System.Uri`) and no `IClosable` (mapped to `IDisposable`) public.
      */
-    val HIDDEN: Map<String, String> = mapOf("windows.applicationmodel.IAppInfoStatics" to "ACTIVATION")
+    val HIDDEN: Map<String, String> = mapOf(
+      "windows.applicationmodel.IAppInfoStatics" to "ACTIVATION",
+      "windows.storage.provider.IStorageProviderUICommand" to "ABSENT",
+      "windows.foundation.Uri" to "ABSENT",
+      "windows.foundation.IClosable" to "ABSENT",
+    )
 
     /** Writes [entries] in the `nuget.winrtNames` format the class KDoc describes, each row in
      *  [hidden] with its reason token. */
@@ -1071,6 +1127,13 @@ class Tier1WinRTRuntimeClassTest {
           "windows.applicationmodel", "IAppInfoStatics", "Windows.ApplicationModel.IAppInfoStatics",
           "cf7f59b3-6a03-4ad8-9cbd-bca6ab1d5d9c",
           members = "fun ping(): Int",
+        ),
+        // In the 19041 Kotlin projection, absent from the 19041 C# reference.
+        "IStorageProviderUICommand.kt" to projectedInterface(
+          "windows.storage.provider", "IStorageProviderUICommand",
+          "Windows.Storage.Provider.IStorageProviderUICommand",
+          "0c3e4d3b-7f8a-4c2e-9b61-5d7e3a1f2c84",
+          members = "val label: String",
         ),
         // As published: no `TYPE_HANDLE`, no `wrap`, and CsWinRT maps it to `IDisposable`.
         "IClosable.kt" to projectedInterface(
