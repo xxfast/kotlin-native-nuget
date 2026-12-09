@@ -215,6 +215,28 @@ class Tier1WinRTInterfaceTest {
   }
 
   /**
+   * Review of #632: a receiver with no argument after it is still taken inside the guard, after
+   * the parameters' prelude has nothing left to run; a value class over an interface is refused
+   * at a suspend parameter, so no bound take of it can go unreleased.
+   */
+  @Test
+  fun `a receiver alone is taken inside the guard`() {
+    val kotlin: String = shelf.generated
+    listOf("_ibuffer_drain_async", "_ibuffer_ticks_collect", "_ibuffer_ticks_flow").forEach { name ->
+      val exported: String = export(kotlin, name)
+      val guard: Int = exported.indexOf("try {")
+      val take: Int = exported.indexOf("val obj = (receiver).let { nugetTaken ->")
+      assertTrue(guard in 0 until take, "expected `$name`'s receiver take inside its try:\n$exported")
+    }
+    assertTrue(
+      shelf.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE] Skipping Shelf.bound:" in warning
+      },
+      "expected the value class parameter refused; kspWarnings=${shelf.kspWarnings}",
+    )
+  }
+
+  /**
    * #631 review 5 for interfaces: two WinRT interfaces sharing a simple name in different
    * namespaces each get their own async End thunk, as two runtime classes do, rather than one name
    * minted twice aborting generation.
@@ -415,12 +437,15 @@ class Tier1WinRTInterfaceTest {
         fun custom(): ICustomProperty = error("none")
         fun statics(): IAppInfoStatics = error("none")
         suspend fun both(first: IBuffer, second: IBuffer?): Int = 0
+        suspend fun bound(first: IBuffer, page: Page): Int = 0
       }
 
       fun IBuffer.size(): Int = capacity.toInt()
       suspend fun IBuffer.sum(other: IBuffer): Int = 0
       fun IBuffer.watch(other: IBuffer): kotlinx.coroutines.flow.Flow<Int> =
         kotlinx.coroutines.flow.emptyFlow()
+      suspend fun IBuffer.drain(): Int = 0
+      fun IBuffer.ticks(): kotlinx.coroutines.flow.Flow<Int> = kotlinx.coroutines.flow.emptyFlow()
 
       @JvmInline
       value class Page(val buffer: IBuffer) {
