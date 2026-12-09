@@ -141,6 +141,15 @@ internal val BoundWire.erasedUnboxTable: ErasedUnboxTable
   }
 
 /**
+ * Whether this wire's erased box and unbox exports report a throw through an error slot rather
+ * than letting it out of a `@CName` export, which aborts the host. An interface's box queries the
+ * object C# gave for the interface, which a C# object CsWinRT exposes without it fails
+ * (`E_NOINTERFACE`), and its unbox builds a CCW. One predicate, so a later wire joins by widening it.
+ */
+internal val BoundWire.erasedBoxReportsErrors: Boolean
+  get() = this is BoundWire.Com && kind == ComKind.INTERFACE
+
+/**
  * Whether C# spelling this wire only compiles where the Windows Runtime projection does: every
  * region that carries it is tagged `winrt` for the ADR-246 gate, and every member that names it
  * is `[Experimental]` (ADR-245 decision 12).

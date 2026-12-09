@@ -138,6 +138,30 @@ class Tier1WinRTInterfaceTest {
     )
   }
 
+  /**
+   * Review of #632: an interface's erased box queries what C# gave, which a C# object CsWinRT
+   * exposes without the interface fails. Its box and unbox report a throw through an error slot C#
+   * checks.
+   */
+  @Test
+  fun `an interface's erased box and unbox report a failed query through an error slot`() {
+    val kotlin: String = shelf.generated
+    listOf("IBuffer_box", "IBuffer_unbox").forEach { suffix ->
+      val exported: String = export(kotlin, suffix)
+      assertTrue(
+        "errorOut: COpaquePointer?" in exported && "buildError(e, ::nugetMappedType)" in exported,
+        "expected `$suffix` to write a throw to its error slot:\n$exported",
+      )
+    }
+    val cs: String = code(shelf.generatedCSharp)
+    listOf(
+      Regex("""IBuffer_box"\)]\s+private static extern IntPtr \w+\(IntPtr gcHandle, out IntPtr error\);"""),
+      Regex("""IBuffer_unbox"\)]\s+private static extern IntPtr \w+\(IntPtr handle, out IntPtr error\);"""),
+      Regex("""\[typeof\(${Regex.escape(BUFFER)}\)] = static value => NugetErrorNative\.Check\("""),
+      Regex("""AdoptObject<${Regex.escape(BUFFER)}>\(NugetErrorNative\.Check\(\w+\(handle, out IntPtr error\), error\)\)"""),
+    ).forEach { expected -> assertTrue(expected.containsMatchIn(cs), "expected `$expected`:\n$cs") }
+  }
+
   @Test
   fun `the generated Kotlin and C# compile for both CsWinRT generations and the gate`() {
     assertTrue(shelf.compiledClean, "expected the Kotlin to compile: ${shelf.compileErrors}")

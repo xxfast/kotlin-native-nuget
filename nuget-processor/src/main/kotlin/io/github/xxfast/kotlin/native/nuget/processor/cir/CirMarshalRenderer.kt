@@ -7,6 +7,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveCall
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembers
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembersKey
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpTakeCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.erasedBoxReportsErrors
 import io.github.xxfast.kotlin.native.nuget.processor.forward.erasedUnboxTable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isWinRT
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
@@ -238,13 +239,15 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // Kotlin handle, through the two generated exports per interface.
   // ADR-245: a COM box's regions are tagged `winrt`, since its type only compiles where the
   // projection does.
+  // Review of #632: a wire whose box can fail its interface query reports it through an error slot.
   helper.boundBoxes.forEachIndexed { index, bound ->
+    val slot: String = if (bound.wire.erasedBoxReportsErrors) ", out IntPtr error" else ""
     region("        ", boundKey(bound), winrt = bound.wire.isWinRT) {
       appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.boxEntry}\")]")
-      appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(IntPtr gcHandle);")
+      appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(IntPtr gcHandle$slot);")
       appendLine()
       appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.unboxEntry}\")]")
-      appendLine("        private static extern IntPtr ${boundUnboxName(helper, index, bound)}(IntPtr handle);")
+      appendLine("        private static extern IntPtr ${boundUnboxName(helper, index, bound)}(IntPtr handle$slot);")
       appendLine()
     }
   }
@@ -264,8 +267,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
     val given: String = bound.wire.csharpGiveCall("value", inMarshal = true)
+    val boxed: String = bound.checkedBoxCall("${boundBoxName(helper, index, bound)}($given")
     region("            ", boundKey(bound), winrt = bound.wire.isWinRT) {
-      appendLine("            [typeof(${bound.csharpType})] = static value => ${boundBoxName(helper, index, bound)}($given),")
+      appendLine("            [typeof(${bound.csharpType})] = static value => $boxed,")
     }
   }
   appendLine("        };")
@@ -293,7 +297,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       val adopted: String =
         bound.wire.csharpTakeCall(
           bound.csharpType,
-          "${boundUnboxName(helper, index, bound)}(handle)",
+          bound.checkedBoxCall("${boundUnboxName(helper, index, bound)}(handle"),
         )
       appendLine("            [typeof(${bound.csharpType})] = static handle => $adopted,")
     }
@@ -1083,6 +1087,14 @@ private fun boundBoxName(helper: CirMarshalHelper, index: Int, bound: CirBoundBo
 
 private fun boundUnboxName(helper: CirMarshalHelper, index: Int, bound: CirBoundBox): String =
   if (helper.stableBoundNames) "Native_${bound.unboxEntry}" else "Native_bound_unbox_$index"
+
+/**
+ * C#: [open], a box or unbox call missing only its closing parenthesis, closed as it is, or with
+ * the error slot [erasedBoxReportsErrors] adds and its `NugetErrorNative.Check`.
+ */
+private fun CirBoundBox.checkedBoxCall(open: String): String =
+  if (wire.erasedBoxReportsErrors) "NugetErrorNative.Check($open, out IntPtr error), error)"
+  else "$open)"
 
 private fun StringBuilder.appendCollectionFactoryGuard(
   native: String,

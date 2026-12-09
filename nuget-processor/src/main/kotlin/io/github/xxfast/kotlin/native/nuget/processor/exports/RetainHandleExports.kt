@@ -12,6 +12,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.retainHandleExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundBoxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundUnboxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.erasedBoxReportsErrors
 import io.github.xxfast.kotlin.native.nuget.processor.forward.handleOutExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinTakeExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.managedExceptionLowering
@@ -70,13 +71,13 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
 ) {
   bounds.forEach { bound ->
     val owner = ForwardExportOwnerTag(symbol = bound.qualifiedName, role = "bound interface box")
+    val checked: Boolean = bound.wire.erasedBoxReportsErrors
     val box: String = symbols.boundBoxExport(bound)
     addFunction(
       FunSpec.builder("export_$box")
         .addAnnotation(cNameAnnotation(box, owner))
         .addParameter("gcHandle", cOpaquePointer)
-        .returns(cOpaquePointer)
-        .addCode("return NugetHandles.retain(${bound.kotlinTakeExpression("gcHandle")})\n")
+        .addBoundBoxReturn(checked, "NugetHandles.retain(${bound.kotlinTakeExpression("gcHandle")})")
         .build(),
     )
     val unbox: String = symbols.boundUnboxExport(bound)
@@ -85,12 +86,25 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
       FunSpec.builder("export_$unbox")
         .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "bound interface unbox")))
         .addParameter("handle", cOpaquePointer)
-        .returns(cOpaquePointer)
-        .addCode("return ${bound.handleOutExpression(unboxed)}\n")
+        .addBoundBoxReturn(checked, bound.handleOutExpression(unboxed))
         .build(),
     )
   }
 }
+
+/**
+ * The bound box or unbox export's return of [expression]: unchecked as before, or, when [checked]
+ * ([erasedBoxReportsErrors]), a throw written to an `errorOut` slot with the null pointer back.
+ */
+private fun FunSpec.Builder.addBoundBoxReturn(checked: Boolean, expression: String): FunSpec.Builder =
+  if (!checked) {
+    returns(cOpaquePointer).addCode("return $expression\n")
+  } else {
+    addParameter("errorOut", cOpaquePointer.copy(nullable = true))
+      .returns(cOpaquePointer.copy(nullable = true))
+      .addGuardedReturn(expression, "null")
+      .addCode("\n")
+  }
 
 /**
  * ADR-239: the two exports a `Throwable` needs at an erased position (a lambda's type argument, a
