@@ -125,6 +125,12 @@ class Perch(var spot: Point) {
 
   fun lookup(frames: Map<SizeInt32, String>): String? = frames[SizeInt32(640, 480)]
 
+  /** A struct value beside a string key, so the value side mints the handle. */
+  fun indexArea(index: Map<String, SizeInt32>): Int = index.values.sumOf { it.width * it.height }
+
+  /** A struct key beside a nested collection value, which can throw after the key is minted. */
+  fun frameCount(frames: Map<SizeInt32, List<String>>): Int = frames.values.sumOf { it.size }
+
   fun maybes(): List<SizeInt32?> = listOf(SizeInt32(7, 8), null)
 
   fun countPresent(sizes: List<SizeInt32?>): Int = sizes.count { it != null }
