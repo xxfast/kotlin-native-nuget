@@ -264,6 +264,25 @@ public class InterfaceLeakTests
         }
     }
 
+    // The receiver is read ahead of the arguments, so a failed query on it releases them too.
+    [Fact]
+    public void FailedInterfaceQuery_OnASuspendReceiver_ReleasesTheArgument()
+    {
+        var pretender = new Pretender();
+        var tray = new Tray(40);
+        AssertBalanced(tray, () => FailReceiver(pretender, tray));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailReceiver(Pretender pretender, Tray tray)
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.Throws<KotlinException>(
+                () => pretender.CapacityWithAsync(tray).GetAwaiter().GetResult());
+        }
+    }
+
     // While Kotlin holds a C# implementation it adds its reference; releasing returns to the
     // baseline, and the C# object is collected once Kotlin let go and C# keeps nothing.
     [Fact]

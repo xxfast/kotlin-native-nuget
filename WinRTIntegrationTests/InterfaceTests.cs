@@ -183,6 +183,15 @@ public class InterfaceTests
         Assert.Equal(80, await pantry.CapacityOfBothAsync(new Tray(40), new Tray(40)));
     }
 
+    // The same with the interface as the receiver, which is read ahead of the arguments.
+    [Fact]
+    public async Task AnObjectWithoutTheInterface_AsASuspendReceiver_FailsAsAnException()
+    {
+        await Assert.ThrowsAsync<KotlinException>(
+            async () => await new Pretender().CapacityWithAsync(new Tray(40)));
+        Assert.Equal(80, await new Tray(40).CapacityWithAsync(new Tray(40)));
+    }
+
     [Fact]
     public void ANullInterfaceArgument_IsRefusedBeforeItCrosses()
     {

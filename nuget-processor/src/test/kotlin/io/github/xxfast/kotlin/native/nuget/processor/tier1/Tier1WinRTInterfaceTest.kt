@@ -186,6 +186,35 @@ class Tier1WinRTInterfaceTest {
   }
 
   /**
+   * Review of #632: an interface receiver on a legacy `suspend` or `Flow` extension is its own take
+   * ahead of the parameters' (ADR-240). A failed query on it releases every argument pointer too,
+   * and on a flow export it runs inside the guarded prelude, not ahead of the `try` where its throw
+   * left `@CName` and aborted the host.
+   */
+  @Test
+  fun `a throwing receiver take releases the suspend and flow arguments`() {
+    val kotlin: String = shelf.generated
+    val receiverTake = "val obj = (receiver).let { nugetTaken ->"
+    listOf("_ibuffer_sum_async", "_ibuffer_watch_collect", "_ibuffer_watch_flow").forEach { name ->
+      val exported: String = export(kotlin, name)
+      val guard: Int = exported.indexOf("try {")
+      val take: Int = exported.indexOf(receiverTake)
+      assertTrue(guard in 0 until take, "expected `$name`'s receiver take inside its try:\n$exported")
+    }
+    val takes: List<String> = kotlin.lines()
+      .filter { line -> line.trimStart().startsWith(receiverTake) }
+    assertEquals(3, takes.size, "expected the sum, collect and flow receiver takes:\n$kotlin")
+    takes.forEach { take ->
+      assertTrue(
+        "catch (nugetFailure: Throwable) { " +
+          "io.github.composefluent.winrt.runtime.WinRTPlatformApi.releaseRaw(" +
+          "io.github.composefluent.winrt.runtime.RawAddress(other.toLong()))" in take,
+        "expected the receiver take to release `other` on a throw:\n$take",
+      )
+    }
+  }
+
+  /**
    * #631 review 5 for interfaces: two WinRT interfaces sharing a simple name in different
    * namespaces each get their own async End thunk, as two runtime classes do, rather than one name
    * minted twice aborting generation.
@@ -233,7 +262,7 @@ class Tier1WinRTInterfaceTest {
         "nuget.winrtNames" to nameTable(TABLE),
         "nuget.winrtSuperset" to "true",
       ),
-      libraries = listOf(winrtStubs),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
     )
     val floor: String = code(floorText(marked.generatedCSharp))
     listOf("Windows.Storage.Streams", "Windows.Media.Playback", "NugetWinRT").forEach { token ->
@@ -389,6 +418,9 @@ class Tier1WinRTInterfaceTest {
       }
 
       fun IBuffer.size(): Int = capacity.toInt()
+      suspend fun IBuffer.sum(other: IBuffer): Int = 0
+      fun IBuffer.watch(other: IBuffer): kotlinx.coroutines.flow.Flow<Int> =
+        kotlinx.coroutines.flow.emptyFlow()
 
       @JvmInline
       value class Page(val buffer: IBuffer) {
@@ -418,7 +450,7 @@ class Tier1WinRTInterfaceTest {
       Tier1Harness.run(
         sources = mapOf("Fixture.kt" to source),
         processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
-        libraries = listOf(winrtStubs),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
       )
     }
   }

@@ -110,6 +110,12 @@ class Pantry(capacity: Int) {
 fun IBuffer.portion(): String = "a bowl for $capacity"
 
 /**
+ * An interface receiver read ahead of an owned interface argument on the legacy suspend route: a
+ * failed query on the receiver must not strand the argument's reference.
+ */
+suspend fun IBuffer.capacityWith(other: IBuffer): Int = capacity.toInt() + other.capacity.toInt()
+
+/**
  * The leak harness's view of interface values from Kotlin (`WinRTLeakTests`), the [Vet] of this
  * slice: it watches one Kotlin implementation through a weak reference, and holds one C#
  * implementation until told to let go.
