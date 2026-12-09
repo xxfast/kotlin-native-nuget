@@ -185,16 +185,21 @@ pantry.CapacityOf(tray);          // 40, read by Kotlin through the interface
 Assert.Same(tray, pantry.Echo(tray));
 ```
 
+The class has to expose the interface on its COM vtable. A parameterless `[WinRTExposedType]` does not; the `partial` class above does.
+
+If Kotlin is handed a C# object that does not implement the interface, the call throws a `KotlinException` in C# instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released. The exception is a `StateFlow` value read or a held `MutableStateFlow` or `MutableSharedFlow` acquire that takes an interface argument or receiver: a failed query there still aborts the host.
+
 Kotlin may keep a C# implementation it was given, so each crossing holds one COM reference, owned by the Kotlin wrapper, until Kotlin's garbage collector runs.
 
 At an `Any` position a Kotlin implementation arrives in C# as a Kotlin object, not as the interface, while a projected object arrives as its projected class.
 
 An exported Kotlin class that implements a WinRT interface stays an ordinary class whose C# wrapper does not implement the interface (`SKIPPED_UNEXPORTED_SUPERTYPE`). Expose the value typed as the interface instead.
 
-Three interface shapes skip:
+These interface shapes skip:
 
 | Kotlin | Diagnostic |
 |---|---|
+| a WinRT type your C# cannot name, such as `IAppInfoStatics`, a runtime class's statics interface that is internal in the 26100 C# projection | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
 | `IClosable` (`kotlin-winrt` projects it with no `TYPE_HANDLE` or `wrap`), and any generic WinRT interface | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | an interface the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
 | a non-`Windows.*` interface with no declared projection | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
@@ -217,6 +222,7 @@ Kotlin type.
 | a class of yours that subclasses a runtime class or implements `IWinRTObject`, and a `kotlin-winrt` declaration an `include(...)` or `admit(...)` reaches | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a WinRT interface, enum, struct or delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
+| a WinRT type of any kind that the consumer's C# cannot name (today only a runtime class's statics or factory interface) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
 | a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
 | a Kotlin interface C# implements, with a slot over a value class over a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
 
@@ -232,6 +238,7 @@ The warnings are listed in the [Forward overview](forward-overview.md#where-thes
 - A bound C# interface on the GCHandle wire has no equality across crossings: a C# object that crosses into Kotlin twice is two unequal Kotlin proxies, so `Set.contains` and `Map.get` on a crossed key miss. Compare by a domain key, as `Granary.isHoused` does by name. The COM wire, where a `kotlin-winrt` object matches, is not affected. See [the bridgeable subset](bridgeable-subset.md#bound-interface-identity).
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty
   interface on the `net10.0` floor.
+- Some SDK types exist in the Kotlin projection but not in a C# projection: `Windows.Devices.AllJoyn` types are absent from the CsWinRT 3 26100 reference, and `IStorageProviderUICommand` is absent from the 19041 C# projection. A member over such a type, whether a runtime class, an interface or an enum, does not skip. The package fails its C# compile check (`nugetCompileInterop`, `CS0234`). Do not export a member over one of these types.
 - A projection substituted by an included build under another name yields unnamed types, so every
   member using one skips with `SKIPPED_WINRT_UNNAMED_TYPE`.
 - Adding an ignorable certificate error to `HttpBaseProtocolFilter` from Kotlin fails with
