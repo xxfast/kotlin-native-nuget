@@ -63,8 +63,14 @@ class Tier1LegacyPreludeGuardTest {
         opened in 0 until lowered && lowered < caught,
         "expected the prelude inside the `try`, before its catch; got: $body",
       )
+      // The catch launches again, with the `try`'s own launch head, and rethrows inside it: a bare
+      // `throw` there would escape the `@CName` export as the prelude's throw used to.
+      val catchBody: String = body.substring(caught)
+      val relaunch: String = catchBody.lines()[1].trim()
+      val rethrow: Int = catchBody.indexOf("throw preludeFailure")
       assertTrue(
-        "throw preludeFailure" in body.substring(caught),
+        relaunch.isNotEmpty() && relaunch in body.substring(opened, caught) &&
+          catchBody.indexOf(relaunch) < rethrow,
         "expected the catch to rethrow inside a launch; got: $body",
       )
     }
