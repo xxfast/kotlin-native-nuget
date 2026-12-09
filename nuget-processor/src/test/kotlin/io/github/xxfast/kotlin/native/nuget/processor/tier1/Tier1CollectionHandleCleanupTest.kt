@@ -288,7 +288,7 @@ class Tier1CollectionHandleCleanupTest {
    */
   @Test
   fun `every collection read and count throws the Kotlin error`() {
-    val result = Tier1Harness.run(
+    val result: Tier1Result = Tier1Harness.run(
       """
       package tier1.collectionreaderror
 

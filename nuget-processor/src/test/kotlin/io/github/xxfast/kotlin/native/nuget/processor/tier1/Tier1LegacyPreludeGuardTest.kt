@@ -46,7 +46,7 @@ class Tier1LegacyPreludeGuardTest {
 
   @Test
   fun `a legacy prelude runs inside a try that reports its throw on the error arm`() {
-    val result = run()
+    val result: Tier1Result = run()
     val guarded: List<String> = listOf(
       "library_guard__total_async",
       "library_guard__board_tally_async",

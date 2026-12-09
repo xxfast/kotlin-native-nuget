@@ -1661,8 +1661,9 @@ internal class ForwardBridgeTypeClassifier(
     // ADR-215 lane C: a `T` element is read as an owned box (`CurrentBoxed()`).
     // ADR-245 slice 5: a bound element rides the same owned box, given by its `BoundBoxers` entry.
     val bound: BridgeType.BoundInterface? = element.unwrapNullable() as? BridgeType.BoundInterface
-    val readable: Boolean = element == BridgeType.String || element is BridgeType.Primitive ||
-      element.isAsyncBoxed() || bound?.isErasable() == true
+    val readsAsScalar: Boolean = element == BridgeType.String || element is BridgeType.Primitive
+    val readsAsBox: Boolean = element.isAsyncBoxed() || bound?.isErasable() == true
+    val readable: Boolean = readsAsScalar || readsAsBox
     if (bound != null && readable) boundInterfaces += bound
     if (!readable) return null
     return BridgeType.FlowSource(element, nullable).also { minted -> flowSources += minted }
