@@ -35,6 +35,15 @@ public class HResultTests
     }
 
     [Fact]
+    public void AWinRTCause_MapsByItsHResultUnderTheKotlinRow()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() => Faults.WrappedSize());
+
+        var cause = Assert.IsType<ObjectDisposedException>(thrown.InnerException);
+        Assert.Equal(RoEClosed, cause.HResult);
+    }
+
+    [Fact]
     public void AReferenceKotlinReleased_ThrowsObjectDisposedException()
     {
         Assert.Throws<ObjectDisposedException>(() => Faults.ReleasedSize());

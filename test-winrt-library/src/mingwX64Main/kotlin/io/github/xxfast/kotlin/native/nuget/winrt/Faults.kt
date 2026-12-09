@@ -21,6 +21,13 @@ object Faults {
     return stream.size.toLong()
   }
 
+  /** A WinRT failure as the cause of a Kotlin one: the cause maps by its HRESULT too. */
+  fun wrappedSize(): Long = try {
+    closedSize()
+  } catch (failure: RuntimeException) {
+    throw IllegalStateException("Oreo knocked the litter box over", failure)
+  }
+
   /** Kotlin drops its own reference, then reads: `kotlin-winrt` throws with no HRESULT at all. */
   fun releasedSize(): Long {
     val stream = InMemoryRandomAccessStream()

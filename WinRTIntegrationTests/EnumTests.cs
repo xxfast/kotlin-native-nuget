@@ -121,6 +121,7 @@ public class EnumTests
             checkup.History());
         Assert.Equal(2, checkup.Count([ChainValidationResult.Revoked, ChainValidationResult.Untrusted, ChainValidationResult.Revoked]));
         Assert.Equal([ChainValidationResult.Untrusted, null], checkup.Maybes());
+        Assert.Equal(1, checkup.CountPresent([ChainValidationResult.Revoked, null]));
         Assert.Contains(ChainValidationResult.Untrusted, checkup.Distinct());
         Assert.True(checkup.Contains(new HashSet<ChainValidationResult> { ChainValidationResult.Revoked }));
         Assert.Equal(ChainValidationResult.Revoked, checkup.ByName()["oreo"]);

@@ -396,6 +396,7 @@ class Tier1WinRTEnumTest {
         fun byName(): Map<String, ChainValidationResult> = mapOf("oreo" to verdict)
         fun tally(results: Map<ChainValidationResult, Int>): Int = results.size
         fun maybes(): List<ChainValidationResult?> = listOf(null, verdict)
+        fun countMaybes(results: List<ChainValidationResult?>): Int = results.count { it != null }
         fun masks(): List<FileAttributes> = listOf(attributes)
         suspend fun later(): ChainValidationResult = verdict
         suspend fun judge(result: ChainValidationResult): Boolean = result == verdict

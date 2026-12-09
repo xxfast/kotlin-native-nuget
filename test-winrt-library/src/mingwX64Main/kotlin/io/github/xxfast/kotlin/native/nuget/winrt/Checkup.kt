@@ -60,6 +60,8 @@ class Checkup(var verdict: ChainValidationResult) {
 
   fun maybes(): List<ChainValidationResult?> = listOf(ChainValidationResult.Untrusted, null)
 
+  fun countPresent(values: List<ChainValidationResult?>): Int = values.count { it != null }
+
   fun distinct(): Set<ChainValidationResult> = setOf(ChainValidationResult.Untrusted)
 
   fun contains(values: Set<ChainValidationResult>): Boolean = ChainValidationResult.Revoked in values
