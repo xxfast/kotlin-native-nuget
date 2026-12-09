@@ -241,6 +241,43 @@ class Tier1WinRTStructTest {
     }
   }
 
+  /**
+   * The base's async and collection shape matrix (`suspend`, `Flow` sources, nested and keyed
+   * collections, `Result`, `Any`, `suspend` and collection lambdas, at a class, companion, object,
+   * value class, interface, top level and extension) over a struct, mixed with a second one: every
+   * member binds, and the C# compiles for both CsWinRT generations and the floor.
+   */
+  @Test
+  fun `every async and collection shape binds for a struct`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to Tier1WinRTAsyncCollectionTest.shapes(
+          "SizeInt32",
+          "Point",
+          "import windows.graphics.SizeInt32\nimport windows.foundation.Point",
+          "tier1.winrtstructasync",
+        ),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    val skipped: List<String> = result.kspWarnings.filter { "[nuget:SKIPPED_" in it }
+    assertTrue(skipped.isEmpty(), "expected every member to bind; skipped=$skipped")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val staged: Tier1Result = Tier1WinRTAsyncCollectionTest.staged(result)
+    val gate: String = Tier1WinRTAsyncCollectionTest.GATE
+    listOf(gate, "$gate;CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+    val floor: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged, "")
+    assertTrue(floor.succeeded, "expected the floor view to compile: ${floor.log}")
+  }
+
   /** ADR-245 decision 13: each struct limit by its exact code; the rest of the class binds. */
   @Test
   fun `a struct with an HSTRING field skips with WINRT_NON_BLITTABLE_STRUCT`() {
