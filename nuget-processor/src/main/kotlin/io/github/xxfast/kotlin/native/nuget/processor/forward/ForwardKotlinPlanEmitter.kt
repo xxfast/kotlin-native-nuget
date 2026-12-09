@@ -75,13 +75,19 @@ internal fun FileSpec.Builder.addForwardKotlinPlanExport(
   val resultFailed: ForwardAbiParameter? =
     call.parameters.firstOrNull { parameter -> parameter.role == ForwardAbiRole.RESULT_FAILED_OUT }
   val dispatched: String = dispatchedInvocation(plan, receiver)
-  val invocation: String = when {
+  val unwrapped: String = when {
     resultFailed != null -> "$dispatched.also { nugetResult -> " +
         "if (${resultFailed.name} != null) ${resultFailed.name}" +
         ".reinterpret<kotlinx.cinterop.BooleanVar>().pointed.value = nugetResult.isFailure }" +
         ".getOrThrow()"
     plan.invocation.unwrapsKotlinResult -> "$dispatched.getOrThrow()"
     else -> dispatched
+  }
+  // ADR-245 decision 9: a `Result` payload's view applies to what `getOrThrow()` returned.
+  val invocation: String = if (plan.invocation.unwrapsKotlinResult) {
+    plan.publicSignature.resultView?.kotlinUnwrap(unwrapped) ?: unwrapped
+  } else {
+    unwrapped
   }
   // The thrown path never reaches the flag write above, and the C# twin reads the flag whenever the
   // error slot is set, so it must not depend on what an unwritten one-byte `out bool` holds: every
@@ -813,7 +819,7 @@ internal fun componentLowering(
     is BridgeType.ValueClass,
     BridgeType.ByteArray,
     is BridgeType.Collection,
-      -> "${type.qualifiedName}(${componentLowering(name, underlying, depth)})"
+      -> type.kotlinConstruct(componentLowering(name, underlying, depth))
 
     BridgeType.Unit,
     is BridgeType.Primitive,
@@ -893,7 +899,7 @@ internal fun componentLowering(
       } else {
         // ADR-235: the underlying's own nullable lowering, so a WIRE underlying converts first.
         "(${componentLowering(name, BridgeType.Nullable(underlying), depth)})?.let { " +
-            "${letParameter(depth)} -> ${inner.qualifiedName}(${letParameter(depth)}) }"
+            "${letParameter(depth)} -> ${inner.kotlinConstruct(letParameter(depth))} }"
       }
     }
 
@@ -1054,7 +1060,7 @@ private fun componentRaising(name: String, type: BridgeType, depth: Int = 0): St
   // ADR-235: a WIRE underlying is boxed as the bare underlying is, one level of unwrap down.
   if (valueClass.underlying.valueClassUnderlyingRole() == ForwardValueClassUnderlying.WIRE) {
     val underlying: BridgeType = valueClass.underlying
-    val unwrapped: String = "$name$dot${valueClass.underlyingPropertyName.kotlinIdentifier()}"
+    val unwrapped: String = valueClass.kotlinUnderlyingOf(name, type is BridgeType.Nullable)
     return componentRaising(
       unwrapped, if (type is BridgeType.Nullable) BridgeType.Nullable(underlying) else underlying,
       depth,
@@ -2039,6 +2045,8 @@ private fun invocationExpression(
   lowered: (ForwardPublicParameter) -> String,
 ): String {
   val call: String = declaredInvocationExpression(plan, receiver, arguments, extension, lowered)
+  // A `Result` is unwrapped first; its payload's view is applied after (see the export builder).
+  if (plan.invocation.unwrapsKotlinResult) return call
   return plan.publicSignature.resultView?.kotlinUnwrap(call) ?: call
 }
 

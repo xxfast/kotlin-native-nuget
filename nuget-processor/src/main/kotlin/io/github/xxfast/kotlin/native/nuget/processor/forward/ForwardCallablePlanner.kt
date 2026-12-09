@@ -313,6 +313,11 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  declared projection package. */
   WINRT_UNDECLARED_PROJECTION(droppedFromCSharp = true),
 
+  /** ADR-245 decision 9: a `kotlin-winrt` struct whose ABI bytes C# cannot read as its own CsWinRT
+   *  struct: an `HSTRING`, `IReference`, object or `Char` field, or a nested `DateTime`, which C#
+   *  widens to a `DateTimeOffset`. */
+  WINRT_NON_BLITTABLE_STRUCT(droppedFromCSharp = true),
+
   /** ADR-115: the member itself carries a `@RequiresOptIn` marker. Not a bridge limitation: the
    *  declaration is fully supported and is out of scope by the author's own signal, the same
    *  *kind* of skip as [EXCLUDED_DEPENDENCY_TYPE]. */
@@ -3452,7 +3457,10 @@ internal class ForwardCallablePlanner(
       // `ObjectHandle` already). An eligible sealed base then plans as an ordinary handle
       // receiver; an ineligible or out-of-scope one carries no `sealedHandle` and still skips.
       // ADR-226: and a nullable value class receiver over a nullable underlying is its box handle.
-      receiver = ForwardReceiver.Value(receiverType.sealedAsHandle().asValueClassBoxHandle()),
+      receiver = receiverType.winrtStructViewOrNull()
+        // ADR-245 decision 9: a WinRT struct receiver crosses as its bytes, as a parameter does.
+        ?.let { view -> ForwardReceiver.Value(view.planned, view = view) }
+        ?: ForwardReceiver.Value(receiverType.sealedAsHandle().asValueClassBoxHandle()),
       parameters = function.parameters.map { parameter ->
         parameter.bridgeName() to classifier.classifyParameter(parameter.type.resolve())
       },
@@ -4048,15 +4056,21 @@ internal class ForwardCallablePlanner(
     // re-emitted, so the member was dropped with no C# member and no diagnostic. Scope (d) applies
     // the same rewrite to the parameters above.
     // ADR-235: a WIRE value class result is planned as its underlying, like its parameters.
-    val resultView: ForwardValueClassView? = result.sealedAsHandle().valueClassViewOrNull()
-    val plannedResult: BridgeType = resultView?.planned ?: result.sealedAsHandle()
-    val unwrappedResult: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
+    val declaredView: ForwardValueClassView? = result.sealedAsHandle().valueClassViewOrNull()
+    val plannedResult: BridgeType = declaredView?.planned ?: result.sealedAsHandle()
+    val declaredPayload: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
+    // ADR-245 decision 9: a `Result` of a WinRT struct is planned as the struct's bytes, the view
+    // applied to the payload once `getOrThrow()` has unwrapped it.
+    val payloadView: ForwardValueClassView? = declaredPayload?.winrtStructViewOrNull()
+    val unwrappedResult: BridgeType? = payloadView?.planned ?: declaredPayload
     val effectiveResult: BridgeType =
       if (unwrappedResult != null && unwrappedResult.shapeOrNull() != null) {
         unwrappedResult
       } else {
         plannedResult
       }
+    val resultView: ForwardValueClassView? =
+      declaredView ?: payloadView?.takeIf { effectiveResult !== plannedResult }
     val unwrapsKotlinResult: Boolean = effectiveResult !== plannedResult
     // ADR-245 slice 5: a `Result` payload holding a bound type that cannot cross erased (one with
     // no mint bridge, or a value class over one, which has no box pair yet) names that type's own

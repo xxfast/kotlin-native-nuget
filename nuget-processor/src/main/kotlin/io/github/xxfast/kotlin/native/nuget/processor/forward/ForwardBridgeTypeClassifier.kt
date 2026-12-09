@@ -146,7 +146,7 @@ internal class ForwardBridgeTypeClassifier(
 
   /** ADR-245 decision 7: every `kotlin-winrt` enum classified, each with its box and unbox exports
    *  and its gated erased rows. */
-  internal val winrtEnums: MutableSet<BridgeType.ValueClass> = linkedSetOf()
+  internal val winrtValues: MutableSet<BridgeType.ValueClass> = linkedSetOf()
 
   /**
    * ADR-245 decision 1: every `kotlin-winrt` type whose name-table row disagrees with its own
@@ -792,7 +792,7 @@ internal class ForwardBridgeTypeClassifier(
     // value's whole shape is its components, so one gated component would leave a floor class
     // without its equality; the class stays a handle, its enum member gated alone.
     is BridgeType.ValueClass ->
-      !csharpEnum && typeArguments.isEmpty() && underlying.isDataValueComponent()
+      !isWinRTValue && typeArguments.isEmpty() && underlying.isDataValueComponent()
     is BridgeType.Nullable -> type.isDataValueComponent()
     is BridgeType.Collection -> when (kind) {
       CollectionKind.LIST, CollectionKind.SET, CollectionKind.MAP ->
@@ -835,11 +835,16 @@ internal class ForwardBridgeTypeClassifier(
     // Slice 7: an enum names itself in its signature, as a runtime class does.
     val projectedEnum: Boolean =
       signature?.startsWith(KotlinWinRTContract.ENUM_PREFIX) ?: (row?.kind == ENUM)
+    // Slice 8: a struct names itself in its signature too, and has no name-table row at all.
+    val projectedStruct: Boolean = signature?.startsWith(KotlinWinRTContract.STRUCT_PREFIX) == true
+    if (projectedStruct && declaration.typeParameters.isEmpty()) {
+      return winrtStruct(declaration, qualifiedName, requireNotNull(signature))
+    }
     val crossable: Boolean = runtimeClass || projectedInterface || projectedEnum
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
       return refuse(
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-        "only a non-generic WinRT runtime class, interface or enum crosses yet",
+        "only a non-generic WinRT runtime class, interface, enum or struct crosses yet",
       )
     }
     if (row == null) {
@@ -891,6 +896,66 @@ internal class ForwardBridgeTypeClassifier(
   }
 
   /**
+   * ADR-245 decision 9: a `kotlin-winrt` struct, a plain class whose `Metadata` companion is its
+   * `NativeStructAdapter`. Named from its `struct(<WinRT name>;...)` signature (no struct has a
+   * name-table row) and spelled as the CsWinRT struct, or its `System.Numerics` twin. It is a WIRE
+   * value class over `ByteArray` (ADR-235): its ABI bytes cross, written and read by `Metadata` in
+   * Kotlin and by `MemoryMarshal` in C#, so only a blittable one crosses.
+   */
+  private fun winrtStruct(
+    declaration: KSClassDeclaration,
+    qualifiedName: String,
+    signature: String,
+  ): BridgeType {
+    fun refuse(reason: ForwardPlanSkipReason, why: String): BridgeType =
+      BridgeType.Unsupported(rendered = qualifiedName, reason = why, boundRefusal = reason)
+
+    val name: String = signature.removePrefix(KotlinWinRTContract.STRUCT_PREFIX)
+      .substringBefore(';').substringBefore(')')
+    val projected: Boolean = name.startsWith(KotlinWinRTContract.WINDOWS_NAMESPACE) &&
+      KotlinWinRTContract.UNPROJECTED_NAMESPACES.none { prefix -> name.startsWith(prefix) }
+    if (!projected) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+        "`$name` is outside the Windows SDK projection",
+      )
+    }
+    // An API contract marker (`struct(Windows.Foundation.FoundationContract;)`) has no fields and
+    // no adapter: there is no value to carry.
+    val adapter: Boolean = declaration.declarations
+      .filterIsInstance<KSClassDeclaration>()
+      .filter { nested -> nested.isCompanionObject }
+      .any { companion ->
+        companion.getAllSuperTypes().any { supertype ->
+          supertype.declaration.qualifiedName?.asString() == KotlinWinRTContract.STRUCT_ADAPTER
+        }
+      }
+    if (!adapter) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        "kotlin-winrt projects `$name` with no Metadata adapter to read it through",
+      )
+    }
+    if (!isBlittableWinRTStruct(signature)) {
+      return BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = "the WinRT struct `$name` has a field C# does not read as its own bytes",
+        boundRefusal = ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT,
+      )
+    }
+    return BridgeType.ValueClass(
+      qualifiedName = qualifiedName,
+      underlying = BridgeType.ByteArray,
+      underlyingPropertyName = WINRT_STRUCT_BYTES,
+      csharpType = "global::${KotlinWinRTContract.MAPPED_STRUCTS[name] ?: name}",
+      winrtStruct = true,
+    ).also { struct ->
+      winrtSpellings += struct.csharpType
+      winrtValues += struct
+    }
+  }
+
+  /**
    * ADR-245 decision 7: a `kotlin-winrt` enum, `value class E(override val abiValue: Int)` (or
    * `UInt` for a `u4` flags enum), is ADR-014's value class over that underlying, spelled as the
    * CsWinRT enum [name] in C#. Any raw value crosses: the public constructor takes one, and a C#
@@ -917,7 +982,7 @@ internal class ForwardBridgeTypeClassifier(
       csharpEnum = true,
     ).also { enum ->
       winrtSpellings += enum.csharpType
-      winrtEnums += enum
+      winrtValues += enum
     }
   }
 

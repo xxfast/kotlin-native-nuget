@@ -807,14 +807,16 @@ internal object ForwardCirPlanProjection {
     // (`int?`, `Mood?`, ...) type and minted flag; the value slot carries only the inner type.
     val publicReceiver: ForwardPublicParameter = plan.publicSignature.receiver
       ?: ForwardPublicParameter(receiver.name, receiver.transfer.type)
-    val receiverType: String = publicReceiver.type.csharpType()
+    // ADR-245 decision 9: a struct receiver is spelled as the struct and unwrapped to its bytes.
+    val receiverDeclared: BridgeType = publicReceiver.view?.declared ?: publicReceiver.type
+    val receiverType: String = receiverDeclared.csharpType()
     val receiverParam = CirParameter(
       publicReceiverName.csharpParameterName(),
       receiverType,
       receiver.wireType.csharpType(),
       // ADR-034: `int?` is `Nullable<int>`, a distinct C# signature from `int`, so the ADR-095
       // `Int` / `Int?` receiver twin must not be normalized into a collision.
-      isReferenceType = publicReceiver.type.isCSharpReferenceType(),
+      isReferenceType = receiverDeclared.isCSharpReferenceType(),
       // A non-null `String` receiver is read through its null guard by the generic renderer too.
       nativeArgumentExpression = if (publicReceiver.type == BridgeType.String) {
         nonNullStringOrThrow(publicReceiverName.csharpParameterName())
@@ -837,6 +839,7 @@ internal object ForwardCirPlanProjection {
     // same `receiver._handle`, value-class unwrap, and `receiver?._handle ?? IntPtr.Zero`.
     val receiverInput = ForwardPublicParameter(
       publicReceiverName, publicReceiver.type, hasValueSlot = publicReceiver.hasValueSlot,
+      view = publicReceiver.view,
     )
     val result: CirResultProjection = plan.resultProjection(
       nativeName = nativeName,

@@ -146,7 +146,10 @@ private fun componentReadExpression(
   // ADR-235: a WIRE value class element is read as its bare underlying, then wrapped.
   val wire: BridgeType.ValueClass? = (component as? BridgeType.ValueClass)?.wireOrNull()
   if (wire != null) {
-    return "new ${csharpType(wire)}(${componentReadExpression(handle, wire.underlying, csharpType, depth)})"
+    val read: String = componentReadExpression(handle, wire.underlying, csharpType, depth)
+    // ADR-245 decision 9: a CsWinRT struct is read from its bytes, never constructed.
+    if (wire.winrtStruct) return "NugetWinRT.FromBytes<${csharpType(wire)}>($read)"
+    return "new ${csharpType(wire)}($read)"
   }
   // ADR-099: a nested component's box IS the inner collection's own handle, so the read recurses
   // through the `ReadList`/`ReadSet`/`ReadMap` helpers. They are helpers rather than inlined loops

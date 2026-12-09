@@ -1,7 +1,17 @@
 package io.github.xxfast.kotlin.native.nuget.processor.exports
 
+import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
+import com.squareup.kotlinpoet.KModifier
+import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
+import com.squareup.kotlinpoet.TypeVariableName
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
+import io.github.xxfast.kotlin.native.nuget.processor.forward.WINRT_STRUCT_BYTES_OF
+import io.github.xxfast.kotlin.native.nuget.processor.forward.WINRT_STRUCT_OF
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinConstruct
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinStructAdapter
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinStructType
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import io.github.xxfast.kotlin.native.nuget.processor.ForwardSymbolTable
@@ -13,8 +23,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundBoxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.PrimitiveKind
-import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumBoxExport
-import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumUnboxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtValueBoxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtValueUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.handleOutExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinTakeExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.managedExceptionLowering
@@ -162,20 +172,97 @@ internal fun FileSpec.Builder.addWinRTAnyExports(
 }
 
 /**
+ * ADR-245 decision 9: the two Kotlin helpers every struct edge calls, the adapter's `read` and
+ * `write` over a pinned `ByteArray` of `layout.sizeBytes`. Bytes of any other length are a C#
+ * struct of another size, refused before one is read.
+ */
+private fun FileSpec.Builder.addWinRTStructHelpers() {
+  listOf("usePinned", "addressOf", "toLong").forEach { member ->
+    addImport("kotlinx.cinterop", member)
+  }
+  val t = TypeVariableName("T")
+  val adapter = ClassName.bestGuess(KotlinWinRTContract.STRUCT_ADAPTER).parameterizedBy(t)
+  val address: String = KotlinWinRTContract.RAW_ADDRESS
+  addFunction(
+    FunSpec.builder(WINRT_STRUCT_OF)
+      .addModifiers(KModifier.PRIVATE)
+      .addTypeVariable(t)
+      .addParameter("adapter", adapter)
+      .addParameter("bytes", ByteArray::class)
+      .returns(t)
+      .addCode(
+        """
+        |check(bytes.size.toLong() == adapter.layout.sizeBytes) {
+        |  "A WinRT struct of ${'$'}{adapter.layout.sizeBytes} bytes arrived as ${'$'}{bytes.size}"
+        |}
+        |return bytes.usePinned { pinned -> adapter.read($address(pinned.addressOf(0).toLong())) }
+        |""".trimMargin(),
+      )
+      .build(),
+  )
+  addFunction(
+    FunSpec.builder(WINRT_STRUCT_BYTES_OF)
+      .addModifiers(KModifier.PRIVATE)
+      .addTypeVariable(t)
+      .addParameter("adapter", adapter)
+      .addParameter("value", t)
+      .returns(ByteArray::class)
+      .addCode(
+        """
+        |val bytes = ByteArray(adapter.layout.sizeBytes.toInt())
+        |bytes.usePinned { pinned -> adapter.write(value, $address(pinned.addressOf(0).toLong())) }
+        |return bytes
+        |""".trimMargin(),
+      )
+      .build(),
+  )
+}
+
+/**
  * ADR-245 decision 7: the two exports a `kotlin-winrt` enum needs at an erased position (a
  * collection's `Any`, a `Flow`, a `Result`, a lambda). The box takes the raw value and keeps the
  * enum itself behind a Kotlin handle; the unbox reads a Kotlin handle (borrowed: the C# caller
  * disposes it) and hands back the raw value C# casts to its enum.
  */
-internal fun FileSpec.Builder.addWinRTEnumBoxExports(
-  enums: Collection<BridgeType.ValueClass>,
+internal fun FileSpec.Builder.addWinRTValueBoxExports(
+  values: Collection<BridgeType.ValueClass>,
   symbols: ForwardSymbolTable,
 ) {
+  val (structs: List<BridgeType.ValueClass>, enums: List<BridgeType.ValueClass>) =
+    values.partition { value -> value.winrtStruct }
+  if (structs.isNotEmpty()) addWinRTStructHelpers()
+  structs.forEach { struct ->
+    val owner = ForwardExportOwnerTag(symbol = struct.qualifiedName, role = "winrt struct box")
+    val box: String = symbols.winrtValueBoxExport(struct)
+    addFunction(
+      FunSpec.builder("export_$box")
+        .addAnnotation(cNameAnnotation(box, owner))
+        .addParameter("bytes", cOpaquePointer)
+        .returns(cOpaquePointer)
+        .addCode(
+          "return NugetHandles.retain(" +
+            "${struct.kotlinConstruct("bytes.asStableRef<kotlin.ByteArray>().get()")})\n",
+        )
+        .build(),
+    )
+    val unbox: String = symbols.winrtValueUnboxExport(struct)
+    addFunction(
+      FunSpec.builder("export_$unbox")
+        .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "winrt struct unbox")))
+        .addParameter("handle", cOpaquePointer)
+        .returns(cOpaquePointer)
+        .addCode(
+          "val struct = handle.asStableRef<Any>().get() as ${struct.kotlinStructType()}\n" +
+            "return NugetHandles.retain($WINRT_STRUCT_BYTES_OF(${struct.kotlinStructAdapter()}, struct))\n",
+        )
+        .build(),
+    )
+  }
   enums.forEach { enum ->
     val unsigned: Boolean = enum.underlying == BridgeType.Primitive(PrimitiveKind.UINT)
     val raw = if (unsigned) UInt::class else Int::class
     val owner = ForwardExportOwnerTag(symbol = enum.qualifiedName, role = "winrt enum box")
-    val box: String = symbols.winrtEnumBoxExport(enum)
+    val box: String = symbols.winrtValueBoxExport(enum)
     addFunction(
       FunSpec.builder("export_$box")
         .addAnnotation(cNameAnnotation(box, owner))
@@ -184,7 +271,7 @@ internal fun FileSpec.Builder.addWinRTEnumBoxExports(
         .addCode("return NugetHandles.retain(${enum.qualifiedName}(value))\n")
         .build(),
     )
-    val unbox: String = symbols.winrtEnumUnboxExport(enum)
+    val unbox: String = symbols.winrtValueUnboxExport(enum)
     addFunction(
       FunSpec.builder("export_$unbox")
         .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "winrt enum unbox")))

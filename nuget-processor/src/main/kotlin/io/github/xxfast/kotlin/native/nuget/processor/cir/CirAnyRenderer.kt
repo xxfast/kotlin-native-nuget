@@ -56,7 +56,7 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
       }
     }
   // ADR-245 decision 7: a boxed `kotlin-winrt` enum reports its Kotlin class, read as the C# enum.
-  helper.winrtEnums.forEach { enum ->
+  helper.winrtValues.forEach { enum ->
     region("            ", enum.regionKey, winrt = true) {
       appendLine("            [\"${enum.kotlinName}\"] = static handle => ${enum.read},")
     }

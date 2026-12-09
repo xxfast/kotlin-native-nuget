@@ -446,6 +446,8 @@ class ForwardSkippedCallableWarningTest {
         ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
         ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+        // Decision 9: a struct whose bytes C# does not read as its own.
+        ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT,
       ),
       dropped,
     )

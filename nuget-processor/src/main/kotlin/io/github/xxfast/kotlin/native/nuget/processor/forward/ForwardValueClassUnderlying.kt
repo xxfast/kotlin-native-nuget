@@ -151,6 +151,8 @@ internal fun BridgeType.ValueClass.ownTypeParameterUnderlying(): BridgeType.Type
 internal fun BridgeType.ValueClass.underlyingCs(struct: String, parameter: String?): String {
   // ADR-245 decision 7: a CsWinRT enum is its own wire value, cast to its underlying.
   if (csharpEnum) return "(${underlying.forwardPublicCsharpType()})$struct"
+  // ADR-245 decision 9: a CsWinRT struct is its ABI bytes; its `default` is a real value.
+  if (winrtStruct) return "NugetWinRT.ToBytes($struct)"
   val property: String = underlyingPropertyName.replaceFirstChar { it.uppercase() }
   if (!hasNullDefault()) return "$struct.$property"
   val structName: String = qualifiedName.substringAfterLast('.')
@@ -173,12 +175,57 @@ internal fun BridgeType.ValueClass.csharpUnderlyingAccess(
   nullable: Boolean = false,
 ): String = if (csharpEnum) {
   "(${underlying.forwardPublicCsharpType()}${if (nullable) "?" else ""})$access"
+} else if (winrtStruct) {
+  if (nullable) "($access is { } nugetStruct ? NugetWinRT.ToBytes(nugetStruct) : null)"
+  else "NugetWinRT.ToBytes($access)"
 } else {
   "$access${if (nullable) "?" else ""}.${underlyingPropertyName.replaceFirstChar { it.uppercase() }}"
 }
 
-internal fun BridgeType.ValueClass.csharpConstruct(raw: String): String =
-  if (csharpEnum) "($csharpType)($raw)" else "new $csharpType($raw)"
+internal fun BridgeType.ValueClass.csharpConstruct(raw: String): String = when {
+  csharpEnum -> "($csharpType)($raw)"
+  // ADR-245 decision 9: a CsWinRT struct is read from its ABI bytes, never constructed: a mapped
+  // struct's fields are not its WinRT ones (`Point` has `_x`), its bytes are.
+  winrtStruct -> "NugetWinRT.FromBytes<$csharpType>($raw)"
+  else -> "new $csharpType($raw)"
+}
+
+/**
+ * ADR-245 decision 9: the sentinel [BridgeType.ValueClass.underlyingPropertyName] of a struct,
+ * which has no underlying property. Never spelled: every edge reads [BridgeType.ValueClass.winrtStruct]
+ * first, and a site that does not would spell a member no struct has, which does not compile.
+ */
+internal const val WINRT_STRUCT_BYTES: String = "nugetWinRTStructBytes"
+
+/** Kotlin: a struct's ABI bytes, `nugetWinRTBytesOf(adapter, value)` (generated once). */
+internal const val WINRT_STRUCT_BYTES_OF: String = "nugetWinRTBytesOf"
+
+/** Kotlin: a struct read from its ABI bytes, `nugetWinRTStructOf(adapter, bytes)` (generated once). */
+internal const val WINRT_STRUCT_OF: String = "nugetWinRTStructOf"
+
+/** Kotlin: the struct's `Metadata` adapter, a keyword segment of its FQN backticked (`import`). */
+internal fun BridgeType.ValueClass.kotlinStructAdapter(): String = "${kotlinStructType()}.Metadata"
+
+/** Kotlin: the struct's type, a keyword segment of its FQN backticked. */
+internal fun BridgeType.ValueClass.kotlinStructType(): String =
+  qualifiedName.split('.').joinToString(".") { segment -> segment.kotlinIdentifier() }
+
+/**
+ * Kotlin: the underlying of the value class [value] (a `?.` read when [nullable]), or a struct's
+ * ABI bytes, which it has no property for.
+ */
+internal fun BridgeType.ValueClass.kotlinUnderlyingOf(value: String, nullable: Boolean = false): String {
+  if (!winrtStruct) {
+    return "$value${if (nullable) "?." else "."}${underlyingPropertyName.kotlinIdentifier()}"
+  }
+  if (!nullable) return "$WINRT_STRUCT_BYTES_OF(${kotlinStructAdapter()}, $value)"
+  return "$value?.let { nugetStruct -> $WINRT_STRUCT_BYTES_OF(${kotlinStructAdapter()}, nugetStruct) }"
+}
+
+/** Kotlin: this value class over its underlying [inner], running `init`, or a struct's read. */
+internal fun BridgeType.ValueClass.kotlinConstruct(inner: String): String =
+  if (winrtStruct) "$WINRT_STRUCT_OF(${kotlinStructAdapter()}, $inner)"
+  else "$qualifiedName($inner)"
 
 /**
  * ADR-225: the C# local a value-class struct member copies `this` into, its receiver. A
@@ -213,15 +260,15 @@ internal data class ForwardValueClassView(val declared: BridgeType) {
 
   fun kotlinWrap(lowered: String): String {
     fun wrap(value: String): String =
-      chain.foldRight(value) { valueClass, inner -> "${valueClass.qualifiedName}($inner)" }
+      chain.foldRight(value) { valueClass, inner -> valueClass.kotlinConstruct(inner) }
     return if (isNullable) "($lowered)?.let { nugetUnderlying -> ${wrap("nugetUnderlying")} }"
     else wrap(lowered)
   }
 
   fun kotlinUnwrap(call: String): String {
-    val access: String = if (isNullable) "?." else "."
-    return "($call)" + chain.joinToString("") { valueClass ->
-      access + valueClass.underlyingPropertyName.kotlinIdentifier()
+    // ADR-245 decision 9: a struct has no underlying property; its bytes are written for it.
+    return chain.fold("($call)") { outer, valueClass ->
+      valueClass.kotlinUnderlyingOf(outer, isNullable)
     }
   }
 
@@ -231,6 +278,15 @@ internal data class ForwardValueClassView(val declared: BridgeType) {
    * the String and handle underlyings do; a nullable struct's own null stays null.
    */
   fun csharpUnwrap(value: String, parameter: String? = value): String {
+    // ADR-245 decision 9: a struct is the innermost link and a C# struct, so `default` is a real
+    // value; the outer links' properties lead to it, and its bytes are what crosses.
+    if (chain.last().winrtStruct) {
+      val outer: String = chain.dropLast(1).joinToString("") { valueClass ->
+        "." + valueClass.underlyingPropertyName.replaceFirstChar { it.uppercase() }
+      }
+      if (!isNullable) return "NugetWinRT.ToBytes($value$outer)"
+      return "($value.HasValue ? NugetWinRT.ToBytes($value.Value$outer) : null)"
+    }
     val properties: String = chain.joinToString(".") { valueClass ->
       valueClass.underlyingPropertyName.replaceFirstChar { it.uppercase() }
     }
@@ -266,6 +322,13 @@ internal fun BridgeType.valueClassViewOrNull(): ForwardValueClassView? {
   }
   return ForwardValueClassView(this)
 }
+
+/**
+ * ADR-245 decision 9: the view of a position whose innermost value class is a WinRT struct, the one
+ * WIRE view an extension receiver and a `Result` payload take (a user WIRE value class does not).
+ */
+internal fun BridgeType.winrtStructViewOrNull(): ForwardValueClassView? =
+  valueClassViewOrNull()?.takeIf { view -> view.chain.last().winrtStruct }
 
 /** ADR-235: this value class when its underlying is a WIRE one, so it rides that wire as a view. */
 internal fun BridgeType.ValueClass.wireOrNull(): BridgeType.ValueClass? =

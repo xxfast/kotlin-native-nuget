@@ -111,11 +111,17 @@ internal fun ForwardSymbolTable.winrtAdoptAnyExport(): String = "${librarySegmen
 
 /**
  * ADR-245 decision 7: the export that boxes a raw value as a `kotlin-winrt` enum for an erased
- * position (`Wrap<T>`'s `Boxers` row), so Kotlin reads the enum itself, never an `Int`.
+ * position (`Wrap<T>`'s `Boxers` row), so Kotlin reads the enum itself, never an `Int`. A struct
+ * (decision 9) is boxed from its ABI bytes the same way.
  */
-internal fun ForwardSymbolTable.winrtEnumBoxExport(type: BridgeType.ValueClass): String =
-  "${librarySegment}__winrt_enum_${type.qualifiedName.replace('.', '_')}_box"
+internal fun ForwardSymbolTable.winrtValueBoxExport(type: BridgeType.ValueClass): String =
+  "${winrtValueExportStem(type)}_box"
 
-/** ADR-245 decision 7: the reverse of [winrtEnumBoxExport], a boxed enum's raw value. */
-internal fun ForwardSymbolTable.winrtEnumUnboxExport(type: BridgeType.ValueClass): String =
-  "${librarySegment}__winrt_enum_${type.qualifiedName.replace('.', '_')}_unbox"
+/** ADR-245 decision 7: the reverse of [winrtValueBoxExport], a boxed enum's raw value. */
+internal fun ForwardSymbolTable.winrtValueUnboxExport(type: BridgeType.ValueClass): String =
+  "${winrtValueExportStem(type)}_unbox"
+
+private fun ForwardSymbolTable.winrtValueExportStem(type: BridgeType.ValueClass): String {
+  val kind: String = if (type.winrtStruct) "struct" else "enum"
+  return "${librarySegment}__winrt_${kind}_${type.qualifiedName.replace('.', '_')}"
+}

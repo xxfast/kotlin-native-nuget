@@ -40,7 +40,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.withWinRTMembers
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTAnyExports
-import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTEnumBoxExports
+import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTValueBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addRetainHandleExport
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetMappedTypeFunction
@@ -4145,7 +4145,7 @@ internal class NugetProcessor(
     // ADR-245 decision 5: a WinRT object at an `Any` position, once any WinRT type was reached.
     builder.addWinRTAnyExports(forwardClassifier.winrtTypes, context.symbols)
     // ADR-245 decision 7: a `kotlin-winrt` enum at an erased position, once any was reached.
-    builder.addWinRTEnumBoxExports(forwardClassifier.winrtEnums, context.symbols)
+    builder.addWinRTValueBoxExports(forwardClassifier.winrtValues, context.symbols)
     if (forwardClassifier.boxesThrowable || exportedExceptions.isNotEmpty()) {
       builder.addThrowableBoxExports(context.symbols)
     }

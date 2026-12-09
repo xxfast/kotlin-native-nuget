@@ -38,6 +38,47 @@ internal object KotlinWinRTContract {
   /** The `guidSignature` prefix of an enum, `enum(<WinRT name>;i4)` or `;u4` (slice 7). */
   const val ENUM_PREFIX: String = "enum("
 
+  /** The `guidSignature` prefix of a struct, `struct(<WinRT name>;<field>;...)` (slice 8). */
+  const val STRUCT_PREFIX: String = "struct("
+
+  /**
+   * The interface a struct's `Metadata` companion implements: `layout.sizeBytes`, `read` and
+   * `write` over a [RAW_ADDRESS]. An API contract marker (`struct(...Contract;)`) has none.
+   */
+  const val STRUCT_ADAPTER: String = "$RUNTIME_PACKAGE.NativeStructAdapter"
+
+  /**
+   * ADR-245 decision 9: the struct field codes whose bytes are a CsWinRT struct field's own, each
+   * spiked on both CsWinRT generations. `b1` is one byte on both sides (`BandwidthStatistics`,
+   * `CorePhysicalKeyStatus`). `c2` (kotlin-winrt aligns it to 1, C# to 2) and `g16` were never
+   * spiked and no Windows SDK struct has one, so they stay out.
+   */
+  val BLITTABLE_FIELDS: Set<String> =
+    setOf("i1", "u1", "i2", "u2", "i4", "u4", "i8", "u8", "f4", "f8", "b1")
+
+  /**
+   * The nested structs whose C# spelling has other bytes, refused by name before their fields:
+   * CsWinRT widens `DateTime` to a 16-byte `DateTimeOffset` (`ProfileUsage` measured 16 in Kotlin,
+   * 24 in C#), maps `HResult` to an `Exception`, and `EventRegistrationToken` was never spiked.
+   * `TimeSpan` is a `long` of 100 ns ticks on all three sides and crosses (`MediaTimeRange`).
+   */
+  val NON_BLITTABLE_STRUCTS: Set<String> = setOf(
+    "Windows.Foundation.DateTime",
+    "Windows.Foundation.HResult",
+    "Windows.Foundation.EventRegistrationToken",
+  )
+
+  /**
+   * ADR-245 decision 6 for structs: the WinRT structs CsWinRT spells as a .NET struct of the same
+   * layout, by WinRT name. Found by compiling `Unsafe.SizeOf<global::<WinRT name>>()` for all 91
+   * value structs of the 10.0.19041.0 projection on CsWinRT 2.x and 3.0: these seven were `CS0234`,
+   * and their `System.Numerics` twins measured the same size. `Point`, `Size` and `Rect` keep
+   * their `Windows.Foundation` names in both generations.
+   */
+  val MAPPED_STRUCTS: Map<String, String> = listOf(
+    "Matrix3x2", "Matrix4x4", "Plane", "Quaternion", "Vector2", "Vector3", "Vector4",
+  ).associate { name -> "Windows.Foundation.Numerics.$name" to "System.Numerics.$name" }
+
   /** The interfaces every `kotlin-winrt` enum implements: `i4` enums, and `u4` flags enums. */
   val ENUM_VALUES: Set<String> =
     setOf("$RUNTIME_PACKAGE.WinRTInt32EnumValue", "$RUNTIME_PACKAGE.WinRTUInt32EnumValue")
@@ -125,6 +166,68 @@ internal object KotlinWinRTContract {
 
   /** The schema line `nugetExtractWinRTNames` writes first (`NugetWinRTNameTableTest` pins it). */
   const val NAME_TABLE_HEADER: String = "# knnuget-winrt-names 1"
+}
+
+/**
+ * ADR-245 decision 9: whether every field of the struct [signature] (`struct(<name>;<field>;...)`)
+ * is one of [KotlinWinRTContract.BLITTABLE_FIELDS], an `enum(...)`, or a nested struct that passes
+ * the same test and is not one of [KotlinWinRTContract.NON_BLITTABLE_STRUCTS]. A nested struct is
+ * judged by name first, so `DateTime`'s one `i8` never admits it. Anything else (`string`, a
+ * `pinterface(...)`, an IID, an empty contract marker or malformed text) is not blittable.
+ */
+internal fun isBlittableWinRTStruct(signature: String): Boolean {
+  var at = 0
+
+  // Past a group's `(`: to just after its matching `)`.
+  fun skipGroup() {
+    var depth = 1
+    while (at < signature.length && depth > 0) {
+      if (signature[at] == '(') depth++
+      if (signature[at] == ')') depth--
+      at++
+    }
+  }
+
+  fun struct(): Boolean {
+    at += KotlinWinRTContract.STRUCT_PREFIX.length
+    val nameEnd: Int = signature.indexOfAny(charArrayOf(';', ')'), at)
+    if (nameEnd < 0) return false
+    var blittable: Boolean = signature.substring(at, nameEnd) !in KotlinWinRTContract.NON_BLITTABLE_STRUCTS
+    at = nameEnd
+    var fields = 0
+    while (at < signature.length && signature[at] == ';') {
+      at++
+      fields++
+      val field: Boolean = when {
+        signature.startsWith(KotlinWinRTContract.STRUCT_PREFIX, at) -> struct()
+        signature.startsWith(KotlinWinRTContract.ENUM_PREFIX, at) -> {
+          at += KotlinWinRTContract.ENUM_PREFIX.length
+          skipGroup()
+          true
+        }
+        else -> {
+          val end: Int = signature.indexOfAny(charArrayOf(';', ')', '('), at)
+            .let { found -> if (found < 0) signature.length else found }
+          val code: String = signature.substring(at, end)
+          at = end
+          if (at < signature.length && signature[at] == '(') {
+            at++
+            skipGroup()
+            false
+          } else {
+            code in KotlinWinRTContract.BLITTABLE_FIELDS
+          }
+        }
+      }
+      if (!field) blittable = false
+    }
+    if (at >= signature.length || signature[at] != ')') return false
+    at++
+    return blittable && fields > 0
+  }
+
+  return signature.startsWith(KotlinWinRTContract.STRUCT_PREFIX) && struct() &&
+    at == signature.length
 }
 
 /** ADR-245 decision 1: one row of the plugin's name table. */
