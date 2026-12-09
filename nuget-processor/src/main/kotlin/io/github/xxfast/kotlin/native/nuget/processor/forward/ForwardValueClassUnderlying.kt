@@ -175,9 +175,6 @@ internal fun BridgeType.ValueClass.csharpUnderlyingAccess(
   nullable: Boolean = false,
 ): String = if (csharpEnum) {
   "(${underlying.forwardPublicCsharpType()}${if (nullable) "?" else ""})$access"
-} else if (winrtStruct) {
-  if (nullable) "($access is { } nugetStruct ? NugetWinRT.ToBytes(nugetStruct) : null)"
-  else "NugetWinRT.ToBytes($access)"
 } else {
   "$access${if (nullable) "?" else ""}.${underlyingPropertyName.replaceFirstChar { it.uppercase() }}"
 }
@@ -203,10 +200,13 @@ internal const val WINRT_STRUCT_BYTES_OF: String = "nugetWinRTBytesOf"
 /** Kotlin: a struct read from its ABI bytes, `nugetWinRTStructOf(adapter, bytes)` (generated once). */
 internal const val WINRT_STRUCT_OF: String = "nugetWinRTStructOf"
 
-/** Kotlin: the struct's `Metadata` adapter, a keyword segment of its FQN backticked (`import`). */
+/** Kotlin: the struct's `Metadata` adapter. */
 internal fun BridgeType.ValueClass.kotlinStructAdapter(): String = "${kotlinStructType()}.Metadata"
 
-/** Kotlin: the struct's type, a keyword segment of its FQN backticked. */
+/**
+ * Kotlin: the struct's type, a hard-keyword segment of its FQN backticked. `import` (in
+ * `windows.media.import`) is a soft keyword, so it stays bare and compiles.
+ */
 internal fun BridgeType.ValueClass.kotlinStructType(): String =
   qualifiedName.split('.').joinToString(".") { segment -> segment.kotlinIdentifier() }
 
@@ -214,7 +214,7 @@ internal fun BridgeType.ValueClass.kotlinStructType(): String =
  * Kotlin: the underlying of the value class [value] (a `?.` read when [nullable]), or a struct's
  * ABI bytes, which it has no property for.
  */
-internal fun BridgeType.ValueClass.kotlinUnderlyingOf(value: String, nullable: Boolean = false): String {
+internal fun BridgeType.ValueClass.kotlinUnderlyingOf(value: String, nullable: Boolean): String {
   if (!winrtStruct) {
     return "$value${if (nullable) "?." else "."}${underlyingPropertyName.kotlinIdentifier()}"
   }
