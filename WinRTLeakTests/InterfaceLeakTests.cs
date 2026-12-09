@@ -243,6 +243,27 @@ public class InterfaceLeakTests
         }
     }
 
+    // Review of #632, B: the legacy suspend route reads its owned arguments one after another. A
+    // failed query on the first must still release the second argument's reference.
+    [Fact]
+    public void FailedInterfaceQuery_FirstOfTwoSuspendArguments_ReleasesTheSecond()
+    {
+        using var pantry = new Pantry(32);
+        var pretender = new Pretender();
+        var tray = new Tray(40);
+        AssertBalanced(tray, () => FailFirstOfTwo(pantry, pretender, tray));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailFirstOfTwo(Pantry pantry, Pretender pretender, Tray tray)
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.Throws<KotlinException>(
+                () => pantry.CapacityOfBothAsync(pretender, tray).GetAwaiter().GetResult());
+        }
+    }
+
     // While Kotlin holds a C# implementation it adds its reference; releasing returns to the
     // baseline, and the C# object is collected once Kotlin let go and C# keeps nothing.
     [Fact]

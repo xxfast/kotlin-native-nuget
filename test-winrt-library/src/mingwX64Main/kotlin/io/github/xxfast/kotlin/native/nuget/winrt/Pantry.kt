@@ -75,6 +75,13 @@ class Pantry(capacity: Int) {
 
   suspend fun bowlLater(): IBuffer = bowl
 
+  /**
+   * Two owned interface arguments on the legacy suspend route: a failed query on the first must
+   * not strand the second's reference.
+   */
+  suspend fun capacityOfBoth(first: IBuffer, second: IBuffer): Int =
+    first.capacity.toInt() + second.capacity.toInt()
+
   /** `Any` out: a Kotlin implementation is no WinRT object, so C# gets a Kotlin object. */
   fun asAny(): Any = bowl
 

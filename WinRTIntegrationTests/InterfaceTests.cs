@@ -171,6 +171,18 @@ public class InterfaceTests
         Assert.Equal(40, pantry.CapacityOf(new Tray(40)));
     }
 
+    // Review of #632, B: the legacy suspend route reads its owned arguments one after another, so a
+    // failed query on the first still has to reach C# as an exception.
+    [Fact]
+    public async Task AnObjectWithoutTheInterface_FirstOfTwoSuspendArguments_FailsAsAnException()
+    {
+        using var pantry = new Pantry(32);
+
+        await Assert.ThrowsAsync<KotlinException>(
+            async () => await pantry.CapacityOfBothAsync(new Pretender(), new Tray(40)));
+        Assert.Equal(80, await pantry.CapacityOfBothAsync(new Tray(40), new Tray(40)));
+    }
+
     [Fact]
     public void ANullInterfaceArgument_IsRefusedBeforeItCrosses()
     {
