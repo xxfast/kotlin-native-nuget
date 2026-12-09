@@ -2617,9 +2617,19 @@ internal fun loweredCallbackExpression(
     type.result.isBoxedCallbackResult() -> "COpaquePointer?"
     else -> wireKotlinType(type.result)
   }
+  // ADR-245 decision 4: each runtime-class payload is an owned (`AddRef`'d) pointer, and taking
+  // one can throw (a closed object). Beside another payload, every pointer is taken first into a
+  // local, and a failure releases the ones already taken before `invoke` would have handed them
+  // over.
+  val owned: Map<Int, String> = type.parameters.withIndex()
+    .filter { (_, component) -> (component as? BridgeType.BoundInterface)?.wire is BoundWire.Com }
+    .associate { (index, _) -> index to "${name}Owned$index" }
+    .takeIf { it.isNotEmpty() && type.parameters.size > 1 }
+    .orEmpty()
   val arguments: String = (
       type.parameters.mapIndexed { index, component ->
         val argument: String = parameterNames[index]
+        owned[index]?.let { local -> return@mapIndexed local }
         // ADR-239: a bound C# interface goes out as the reverse pipeline's fresh GCHandle.
         if (component is BridgeType.BoundInterface) {
           return@mapIndexed component.handleOutExpression(argument)
@@ -2679,6 +2689,21 @@ internal fun loweredCallbackExpression(
     appendLine(
       "  val ${name}Fn = $ptrSlot.reinterpret<CFunction<($signature) -> $resultWire>>()"
     )
+    if (owned.isNotEmpty()) {
+      owned.values.forEach { local -> appendLine("  var $local: COpaquePointer? = null") }
+      appendLine("  try {")
+      owned.forEach { (index, local) ->
+        val component: BridgeType.BoundInterface = type.parameters[index] as BridgeType.BoundInterface
+        appendLine("    $local = ${component.handleOutExpression(parameterNames[index])}")
+      }
+      appendLine("  } catch (nugetFailure: Throwable) {")
+      owned.forEach { (index, local) ->
+        val component: BridgeType.BoundInterface = type.parameters[index] as BridgeType.BoundInterface
+        appendLine("    ${requireNotNull(component.kotlinReleaseReceived(local, nullable = true))}")
+      }
+      appendLine("    throw nugetFailure")
+      appendLine("  }")
+    }
     // ADR-161: the ADR-160 plan route's per-call callback goes through the same error channel as
     // the three legacy routes. The `!!` stays outside `nugetCallbackCall` so the managed exception
     // is read and thrown before a null result can become an NPE (ADR-104's check-before-deref

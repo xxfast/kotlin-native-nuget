@@ -315,6 +315,41 @@ class Tier1WinRTPositionMatrixTest {
       .any { line -> "Experimental(\"KNNUGETWINRT001\"" in line }
 
   /**
+   * The Kotlin half of the same delegate: taking an owned pointer (`getRefPointer()`) can throw (a
+   * closed or context-mismatched object), so beside another payload every pointer is taken into a
+   * local first and a failure releases the ones taken before `invoke` hands them over. A lone
+   * runtime-class payload keeps its inline read; nothing beside it can strand it.
+   */
+  @Test
+  fun `a multi-payload callback takes every owned pointer before it invokes`() {
+    val kotlin: String = matrix.generatedFiles.filterKeys { it.endsWith(".kt") }.values
+      .joinToString("\n").lines().joinToString("\n") { line -> line.trim() }
+    val release = "io.github.composefluent.winrt.runtime.WinRTPlatformApi.releaseRaw(" +
+      "io.github.composefluent.winrt.runtime.RawAddress(nugetReceived.toLong()))"
+    val taken: String = listOf(
+      "  var lookOwned0: COpaquePointer? = null",
+      "  var lookOwned1: COpaquePointer? = null",
+      "  try {",
+      "    lookOwned0 = (lookArg0).nativeObject.getRefPointer().value" +
+        ".toCPointer<kotlinx.cinterop.CPointed>()!!",
+      "    lookOwned1 = (lookArg1).nativeObject.getRefPointer().value" +
+        ".toCPointer<kotlinx.cinterop.CPointed>()!!",
+      "  } catch (nugetFailure: Throwable) {",
+      "    lookOwned0?.let { nugetReceived -> $release }",
+      "    lookOwned1?.let { nugetReceived -> $release }",
+      "    throw nugetFailure",
+      "  }",
+    ).joinToString("\n") { line -> line.trim() }
+    assertTrue(taken in kotlin, "expected both pointers taken first in `pair`:\n$kotlin")
+    assertTrue(
+      "lookFn.invoke(lookOwned0, lookOwned1, lookUserData, nugetErr)" in kotlin,
+      "expected `invoke` to pass the taken pointers:\n$kotlin",
+    )
+    // `mixed` has one runtime-class payload beside a string and a scalar: taken first too.
+    assertTrue("lookFn.invoke(NugetHandles.retain(lookArg0 as Any), lookOwned1, lookArg2" in kotlin)
+  }
+
+  /**
    * ADR-245 decision 4 in a callback delegate: Kotlin hands over one owned pointer per runtime
    * class payload, and a read can throw (a value class whose `init` C# re-runs). So each pointer
    * slot is zeroed before its read (`NugetWinRT.Claim`), and the `finally` frees the slots no read
