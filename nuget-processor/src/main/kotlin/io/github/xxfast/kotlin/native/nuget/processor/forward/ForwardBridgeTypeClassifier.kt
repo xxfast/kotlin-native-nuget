@@ -834,7 +834,7 @@ internal class ForwardBridgeTypeClassifier(
         ?: (row?.kind == RUNTIME_CLASS)
     // Slice 6: an interface's signature is its IID alone, so only the table names it.
     val projectedInterface: Boolean = signature?.startsWith(KotlinWinRTContract.INTERFACE_PREFIX)
-      ?: (row?.kind == INTERFACE || row?.kind == ACTIVATION_INTERFACE)
+      ?: (row?.kind == INTERFACE)
     // Slice 7: an enum names itself in its signature, as a runtime class does.
     val projectedEnum: Boolean =
       signature?.startsWith(KotlinWinRTContract.ENUM_PREFIX) ?: (row?.kind == ENUM)
@@ -853,13 +853,10 @@ internal class ForwardBridgeTypeClassifier(
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
-    // Review of #632: the table's kind, not the signature, says a runtime class activates through
-    // it; CsWinRT makes some such interfaces internal (`IAppInfoStatics` for 26100, CsWinRT 3).
-    if (row.kind == ACTIVATION_INTERFACE) {
-      return refuse(
-        ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE,
-        "`${row.name}` is a runtime class's activation interface",
-      )
+    // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
+    // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3). The table marks it, not the kind.
+    row.hiddenFromCSharp()?.let { why ->
+      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
     }
     val prefix: String? = when {
       runtimeClass -> KotlinWinRTContract.RUNTIME_CLASS_PREFIX
@@ -2587,9 +2584,6 @@ private const val INTERFACE: String = "INTERFACE"
 
 /** ADR-245 decision 1: the name table's kind for an enum (slice 7). */
 private const val ENUM: String = "ENUM"
-
-/** The name table's kind for an interface a runtime class activates through (review of #632). */
-private const val ACTIVATION_INTERFACE: String = "ACTIVATION_INTERFACE"
 
 /**
  * ADR-245 slice 6: whether this `kotlin-winrt` interface's companion declares every member the

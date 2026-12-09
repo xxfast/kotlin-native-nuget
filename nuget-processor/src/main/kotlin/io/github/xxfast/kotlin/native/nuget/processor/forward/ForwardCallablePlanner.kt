@@ -324,6 +324,11 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  CsWinRT makes such an interface internal in some SDK builds and generations, so a member
    *  naming it breaks the consumer's build where it does. */
   WINRT_ACTIVATION_INTERFACE(droppedFromCSharp = true),
+  /** Review of #632: a `kotlin-winrt` type the name table marks hidden from C#, whatever its kind
+   *  (`KotlinWinRTContract.HIDDEN_REASONS`): the consumer's C# projection cannot name it, so a
+   *  member naming it would break the consumer's build. Today an activation interface, one a
+   *  runtime class's `StaticInterfaces` or `ActivationFactory` names (`IAppInfoStatics`). */
+  WINRT_HIDDEN_FROM_CSHARP(droppedFromCSharp = true),
 
   /** ADR-115: the member itself carries a `@RequiresOptIn` marker. Not a bridge limitation: the
    *  declaration is fully supported and is out of scope by the author's own signal, the same

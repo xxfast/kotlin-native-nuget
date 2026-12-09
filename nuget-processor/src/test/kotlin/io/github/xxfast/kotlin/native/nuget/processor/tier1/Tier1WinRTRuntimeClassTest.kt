@@ -514,6 +514,45 @@ class Tier1WinRTRuntimeClassTest {
   }
 
   /**
+   * Review of #632: the name table's fourth field marks a row the consumer's C# cannot name,
+   * whatever its kind. A runtime class marked so skips with the same code an activation
+   * interface does, so an enum, struct or delegate row can carry the mark too.
+   */
+  @Test
+  fun `a runtime class the table marks hidden from C# skips with WINRT_HIDDEN_FROM_CSHARP`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrthidden
+
+          import windows.foundation.Uri
+          import windows.media.core.MediaSource
+
+          class Hall {
+            fun link(): Uri = error("none")
+            fun source(): MediaSource = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE, HIDDEN + ("windows.foundation.Uri" to "ACTIVATION")),
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_HIDDEN_FROM_CSHARP]" in warning &&
+          "tier1.winrthidden.Hall.link:" in warning && "`windows.foundation.Uri`" in warning
+      },
+      "expected `link` skipped as hidden from C#; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    assertTrue(" Link(" !in cs, "expected no `Link`:\n$cs")
+    assertTrue(" Source(" in cs, "expected the unmarked runtime class to cross:\n$cs")
+  }
+
+  /**
    * A runtime class the classifier reached only inside a member that skips (its parameter, beside
    * an API contract marker result) still arms `Any` with the WinRT probe and adoption, which call
    * `NugetWinRT`: the helper comes with them, or a Windows consumer fails with `CS0103` (found in
@@ -794,7 +833,7 @@ class Tier1WinRTRuntimeClassTest {
       ),
       Triple(
         "windows.applicationmodel.IAppInfoStatics",
-        "ACTIVATION_INTERFACE",
+        "INTERFACE",
         "Windows.ApplicationModel.IAppInfoStatics",
       ),
       // `windows.storage.streams.IInputStream` is annotated and missing here on purpose too.
@@ -802,12 +841,24 @@ class Tier1WinRTRuntimeClassTest {
       // `windows.foundation.Point` is missing as in the real table: structs have no TYPE_NAME.
     )
 
-    /** Writes [entries] in the `nuget.winrtNames` format the class KDoc describes. */
-    fun nameTable(entries: List<Triple<String, String, String>>): String {
+    /**
+     * Review of #632: the rows the consumer's C# cannot name, by Kotlin FQN, to the reason token
+     * the table's fourth field carries. `IAppInfoStatics` is internal in CsWinRT for 26100.
+     */
+    val HIDDEN: Map<String, String> = mapOf("windows.applicationmodel.IAppInfoStatics" to "ACTIVATION")
+
+    /** Writes [entries] in the `nuget.winrtNames` format the class KDoc describes, each row in
+     *  [hidden] with its reason token. */
+    fun nameTable(
+      entries: List<Triple<String, String, String>>,
+      hidden: Map<String, String> = HIDDEN,
+    ): String {
       val file: File = Files.createTempFile("nuget-winrt-names-", ".tsv").toFile()
       file.deleteOnExit()
       val lines: List<String> = entries.sortedBy { it.first }
-        .map { (kotlin, kind, winrt) -> "$kotlin\t$kind\t$winrt" }
+        .map { (kotlin, kind, winrt) ->
+          "$kotlin\t$kind\t$winrt" + (hidden[kotlin]?.let { token -> "\t$token" } ?: "")
+        }
       file.writeText((listOf("# knnuget-winrt-names 1") + lines).joinToString("\n") + "\n")
       return file.absolutePath
     }

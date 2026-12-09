@@ -179,6 +179,17 @@ internal object KotlinWinRTContract {
 
   /** The schema line `nugetExtractWinRTNames` writes first (`NugetWinRTNameTableTest` pins it). */
   const val NAME_TABLE_HEADER: String = "# knnuget-winrt-names 1"
+
+  /**
+   * Review of #632: every reason token a name table row's fourth field may carry, each marking a
+   * type the consumer's C# projection cannot name, whatever its kind, to what it means. Add a
+   * token here and teach the plugin's `WinRTNamesAction` its source; the classifier's one gate
+   * ([WinRTName.hiddenFromCSharp]) refuses every marked row with `WINRT_HIDDEN_FROM_CSHARP`.
+   */
+  val HIDDEN_REASONS: Map<String, String> = mapOf(
+    "ACTIVATION" to "a runtime class's statics or factory interface, which CsWinRT may make " +
+      "internal (`IAppInfoStatics` for 26100 and in CsWinRT 3)",
+  )
 }
 
 /**
@@ -243,12 +254,23 @@ internal fun isBlittableWinRTStruct(signature: String): Boolean {
     at == signature.length
 }
 
-/** ADR-245 decision 1: one row of the plugin's name table. */
-internal data class WinRTName(val kind: String, val name: String)
+/**
+ * ADR-245 decision 1: one row of the plugin's name table. [hidden] is the row's reason token
+ * (review of #632), a key of [KotlinWinRTContract.HIDDEN_REASONS], or null for a type the
+ * consumer's C# can name.
+ */
+internal data class WinRTName(val kind: String, val name: String, val hidden: String? = null)
+
+/**
+ * Review of #632: why the consumer's C# projection cannot name this row's type, or null when it
+ * can. The one check for every kind: a runtime class, interface, enum, struct or delegate row.
+ */
+internal fun WinRTName.hiddenFromCSharp(): String? =
+  hidden?.let { token -> "`$name` is ${KotlinWinRTContract.HIDDEN_REASONS.getValue(token)}" }
 
 /**
  * Reads the `nuget.winrtNames` table: the header line, then `<Kotlin FQN>\t<KIND>\t<WinRT name>`
- * per line. A malformed row fails the build naming the line: a silently short table would turn
+ * per line, and a fourth `\t<reason>` on a row hidden from C# (review of #632). A malformed row fails the build naming the line: a silently short table would turn
  * every missing type into `WINRT_UNNAMED_TYPE`.
  */
 internal fun parseWinRTNames(text: String): Map<String, WinRTName> {
@@ -263,9 +285,12 @@ internal fun parseWinRTNames(text: String): Map<String, WinRTName> {
     .associate { line ->
       val fields: List<String> = line.split('\t')
       // Each field one name: blank, or carrying a space, it would spell nothing C# declares.
-      val wellFormed: Boolean = fields.size == 3 &&
+      // A fourth field is a reason token this processor knows: an unknown one would cross a type
+      // the consumer's C# may not name.
+      val wellFormed: Boolean = (fields.size == 3 ||
+        (fields.size == 4 && fields[3] in KotlinWinRTContract.HIDDEN_REASONS)) &&
         fields.none { field -> field.isBlank() || field.any(Char::isWhitespace) }
       require(wellFormed) { "[nuget] Malformed kotlin-winrt name table row: `$line`" }
-      fields[0] to WinRTName(kind = fields[1], name = fields[2])
+      fields[0] to WinRTName(kind = fields[1], name = fields[2], hidden = fields.getOrNull(3))
     }
 }

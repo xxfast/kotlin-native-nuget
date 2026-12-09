@@ -152,7 +152,10 @@ class NugetWinRTNameTableTest {
     val entries: List<List<String>> = lines.drop(1)
       .filter { line -> line.isNotBlank() && !line.startsWith("#") }
       .map { line -> line.split('\t') }
-    assertTrue(entries.all { it.size == 3 }, "expected three tab-separated fields per entry")
+    assertTrue(
+      entries.all { it.size == 3 || (it.size == 4 && it[3] == "ACTIVATION") },
+      "expected three tab-separated fields per entry, and a hidden row's reason as a fourth",
+    )
     assertEquals(entries.sortedBy { it[0] }, entries, "expected entries sorted by Kotlin FQN")
 
     val byName: Map<String, List<String>> = entries.associateBy { it[0] }
@@ -180,13 +183,15 @@ class NugetWinRTNameTableTest {
       // `FACTORY_INTERFACE`; a composable class's default interface stays an ordinary one.
       listOf(
         "windows.applicationmodel.IAppInfoStatics",
-        "ACTIVATION_INTERFACE",
+        "INTERFACE",
         "Windows.ApplicationModel.IAppInfoStatics",
+        "ACTIVATION",
       ),
       listOf(
         "windows.networking.vpn.IVpnRouteFactory",
-        "ACTIVATION_INTERFACE",
+        "INTERFACE",
         "Windows.Networking.Vpn.IVpnRouteFactory",
+        "ACTIVATION",
       ),
       listOf("windows.ui.composition.IVisual", "INTERFACE", "Windows.UI.Composition.IVisual"),
       listOf(
@@ -206,15 +211,19 @@ class NugetWinRTNameTableTest {
     val kinds: Map<String, Int> = entries.groupingBy { it[1] }.eachCount()
     assertEquals(
       mapOf(
-        "INTERFACE" to 3873,
-        "ACTIVATION_INTERFACE" to 1201,
+        "INTERFACE" to 5074,
         "RUNTIME_CLASS" to 2927,
         "ENUM" to 1278,
         "DELEGATE" to 57,
       ),
       kinds,
-      "expected every annotated type with a TYPE_NAME, and only those (review of #632: the 5074 " +
-        "interfaces split into ordinary and activation ones)",
+      "expected every annotated type with a TYPE_NAME, and only those",
+    )
+    // Review of #632: every interface a runtime class activates through is marked hidden from C#.
+    assertEquals(
+      1201,
+      entries.count { it.size == 4 },
+      "expected the activation interfaces marked, and nothing else",
     )
   }
 
