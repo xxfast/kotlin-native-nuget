@@ -271,16 +271,34 @@ public class GranaryLeakTests
     // wrapper's finalizer would release it during the settle and hide a read that never did.
     [Trait("Direction", "Reverse")]
     [Fact]
-    public Task ListThatFailsPartWay_ReleasesWhatItRead() => AssertNoHandleLeak(BrokenStalls);
+    public Task ListThatFailsPartWay_ReleasesWhatItRead() =>
+        AssertNoHandleLeak(() => FailPartWay(granary => granary.BrokenStables()));
+
+    // Release site: the same through `ReadList`, `ReadSet` and `ReadMap` (a property read), which
+    // release what they read in their own catch, apart from `ReadOwnedList`'s.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task ListPropertyThatFailsPartWay_ReleasesWhatItRead() =>
+        AssertNoHandleLeak(() => FailPartWay(granary => granary.BrokenStableRow));
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task SetThatFailsPartWay_ReleasesWhatItRead() =>
+        AssertNoHandleLeak(() => FailPartWay(granary => granary.BrokenStableSet));
+
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task MapThatFailsPartWay_ReleasesWhatItRead() =>
+        AssertNoHandleLeak(() => FailPartWay(granary => granary.BrokenStableMap));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Task BrokenStalls()
+    private static Task FailPartWay(Func<Granary, object> read)
     {
         using var granary = new Granary();
         long before = NugetMarshal.LiveHandles;
         for (int i = 0; i < 10; i++)
         {
-            Exception thrown = Assert.ThrowsAny<Exception>(() => granary.BrokenStables());
+            Exception thrown = Assert.ThrowsAny<Exception>(() => read(granary));
             Assert.Contains("Billy kicked the second stall down", thrown.Message);
         }
         Assert.Equal(before, NugetMarshal.LiveHandles);
