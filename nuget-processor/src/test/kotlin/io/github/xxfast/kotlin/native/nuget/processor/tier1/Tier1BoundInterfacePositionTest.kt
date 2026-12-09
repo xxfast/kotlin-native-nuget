@@ -378,6 +378,43 @@ class Tier1BoundInterfacePositionTest {
     assertCompiles(result)
   }
 
+  /**
+   * A legacy `suspend` or Flow prelude takes a bound argument ahead of every other lowering but a
+   * suspend lambda's: a throw from an earlier lowering would strand the reference C# gave (the
+   * guarded prelude reports the throw and never reaches a later take).
+   */
+  @Test
+  fun `a legacy prelude takes a bound argument before the other lowerings`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundorder
+
+          import bound.menagerie.IFeedable
+          import kotlinx.coroutines.flow.Flow
+          import kotlinx.coroutines.flow.flowOf
+
+          class Pen {
+            suspend fun mix(names: List<String>, feedable: IFeedable): Int = names.size
+            fun parade(names: List<String>, feedable: IFeedable): Flow<String> = flowOf()
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+      libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    listOf("_pen_mix_async\")", "_pen_parade_collect\")").forEach { export ->
+      val start: Int = result.generated.indexOf(export)
+      assertTrue(start >= 0, "expected `$export`:\n${result.generated}")
+      val body: String = result.generated.substring(start).substringBefore("@CName(")
+      val bound: Int = body.indexOf("val feedableArg = ")
+      val names: Int = body.indexOf("val namesArg = ")
+      assertTrue(bound in 0 until names, "expected the bound take first:\n$body")
+    }
+    assertTrue(result.compileErrors.isEmpty(), "got: ${result.compileErrors}")
+  }
+
   /** The text of the C# member that starts at [head], up to its closing brace at member depth. */
   private fun member(cs: String, head: String): String {
     val start: Int = cs.indexOf(head)

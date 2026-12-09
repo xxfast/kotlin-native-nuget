@@ -2228,7 +2228,15 @@ internal fun ForwardLegacyNames.legacyInvocation(
 internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String = buildString {
   // ADR-210: the suspend lambda lowerings lead, because each builds the holder that takes
   // ownership of a C# key: no other lowering may be able to throw before Kotlin owns every key.
-  val ordered: List<Int> = parameters.indices.sortedBy { index -> asyncSlots[index] == null }
+  // ADR-245 slice 5: the bound takes come next, for the same reason: each drops or adopts the
+  // reference C# gave, which a throw from an earlier lowering would otherwise strand.
+  val ordered: List<Int> = parameters.indices.sortedBy { index ->
+    when {
+      asyncSlots[index] != null -> 0
+      shapes[index].takesBound() -> 1
+      else -> 2
+    }
+  }
   ordered.forEach { index ->
     val parameter: String = parameters[index]
     shapes[index]
@@ -2245,6 +2253,10 @@ internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String 
   }
   appendLine("val $mask = ${terms.joinToString(" or ")}")
 }
+
+/** Whether this parameter's prelude takes a bound argument C# gave ([legacyWireLowering]). */
+private fun ForwardLegacyParameterShape.takesBound(): Boolean =
+  this is ForwardLegacyParameterShape.Wire && planned.unwrapNullable() is BridgeType.BoundInterface
 
 /**
  * ADR-210 / ADR-231: the legacy route's [ForwardAsyncKind] for an asynchronous parameter's type. A
