@@ -155,6 +155,63 @@ class Tier1WinRTReviewFixTest {
     )
   }
 
+  /**
+   * Review item 1: an erased COM read takes its pointer lazily, in the unbox export, and a closed
+   * reference throws there. Both COM unbox exports carry an error slot on both halves, so the throw
+   * reaches C# as an exception instead of escaping `@CName`. The GCHandle wire's read cannot
+   * throw and keeps its one-parameter shape.
+   */
+  @Test
+  fun `a COM unbox reports a throw through an error slot on both halves`() {
+    val com: Tier1Result = Tier1WinRTAsyncCollectionTest.com
+    listOf("_bound_windows_media_core_MediaSource_unbox", "_winrt_try_unbox").forEach { export ->
+      val kotlin: String = kotlinExport(com.generated, export)
+      listOf("errorOut: COpaquePointer?", "catch (e: Throwable)", "buildError(e").forEach { part ->
+        assertTrue(part in kotlin, "expected `$part` in the Kotlin export:\n$kotlin")
+      }
+    }
+    val cs: String = com.generatedCSharp
+    val entries: List<String> =
+      listOf("_bound_windows_media_core_MediaSource_unbox\")]", "_winrt_try_unbox\")]")
+    entries.forEach { entry ->
+      val lines: List<String> = cs.lines()
+      val at: Int = lines.indexOfFirst { line -> entry in line }
+      assertTrue(
+        at >= 0 && lines[at + 1].trimEnd().endsWith("(IntPtr handle, out IntPtr error);"),
+        "expected the `$entry` import to carry an error slot:\n$cs",
+      )
+    }
+    val readAny: String = cs.substring(cs.indexOf("internal static object? ReadAny("))
+    val miss: String = readAny.substring(0, readAny.indexOf("Native_box_kind(handle)"))
+    val thrown: Int = miss.indexOf("throw NugetErrorNative.BuildException(")
+    assertTrue(
+      thrown in 0 until miss.indexOf("AdoptObject<object>("),
+      "expected `ReadAny` to throw the unbox error before it reads a hit:\n$miss",
+    )
+    assertTrue(
+      "Native_dispose(handle);" in miss.substring(miss.indexOf("Native_winrt_try_unbox"), thrown),
+      "expected `ReadAny` to release the box before it throws:\n$miss",
+    )
+    val bound: String = Tier1WinRTAsyncCollectionTest.bound.generatedCSharp
+    assertTrue(
+      bound.lines().any { line -> "_unbox(IntPtr handle);" in line },
+      "expected the GCHandle unbox to keep its shape:\n$bound",
+    )
+    listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(com), CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  /** The `@CName` function whose C name ends with [suffix], up to the next annotation. */
+  private fun kotlinExport(kotlin: String, suffix: String): String {
+    val start: Int = kotlin.indexOf("$suffix\")")
+    assertTrue(start >= 0, "expected an export ending `$suffix`:\n$kotlin")
+    val next: Int = kotlin.indexOf("@CName(", start)
+    val end: Int = if (next < 0) kotlin.length else next
+    return kotlin.substring(start, end)
+  }
+
   private companion object {
     const val MEDIA_ARGS: String = "Windows.Media.PlaybackRateChangeRequestedEventArgs"
     const val PLAY_TO_ARGS: String = "Windows.Media.PlayTo.PlaybackRateChangeRequestedEventArgs"
