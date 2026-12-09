@@ -474,6 +474,7 @@ internal val BOUND_SKIP_REASONS: Set<ForwardPlanSkipReason> = setOf(
   ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
   ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+  ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE,
 )
 
 /** The refusal of this bound value at [rendered]'s position, named by [positionSkipReason]. */

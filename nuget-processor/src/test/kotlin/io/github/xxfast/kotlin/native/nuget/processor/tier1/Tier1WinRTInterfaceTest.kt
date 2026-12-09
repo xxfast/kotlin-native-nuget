@@ -30,7 +30,7 @@ class Tier1WinRTInterfaceTest {
     assertTrue(shelf.kspErrors.isEmpty(), "expected no error; kspErrors=${shelf.kspErrors}")
     val skipped: List<String> = shelf.kspWarnings.filter { warning ->
       "[nuget:SKIPPED_" in warning && "tier1.winrtiface." in warning &&
-        listOf("closer", "stream", "custom").none { name -> ".$name:" in warning }
+        listOf("closer", "stream", "custom", "statics").none { name -> ".$name:" in warning }
     }
     assertTrue(skipped.isEmpty(), "expected every other member to bind: $skipped")
     val cs: String = code(shelf.generatedCSharp)

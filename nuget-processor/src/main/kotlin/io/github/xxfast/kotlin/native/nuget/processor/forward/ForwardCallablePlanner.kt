@@ -313,6 +313,12 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  declared projection package. */
   WINRT_UNDECLARED_PROJECTION(droppedFromCSharp = true),
 
+  /** Review of #632: a `kotlin-winrt` interface a runtime class activates through (its
+   *  `StaticInterfaces` or `ActivationFactory` names it, as `AppInfo` names `IAppInfoStatics`).
+   *  CsWinRT makes such an interface internal in some SDK builds and generations, so a member
+   *  naming it breaks the consumer's build where it does. */
+  WINRT_ACTIVATION_INTERFACE(droppedFromCSharp = true),
+
   /** ADR-115: the member itself carries a `@RequiresOptIn` marker. Not a bridge limitation: the
    *  declaration is fully supported and is out of scope by the author's own signal, the same
    *  *kind* of skip as [EXCLUDED_DEPENDENCY_TYPE]. */
