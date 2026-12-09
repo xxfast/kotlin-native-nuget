@@ -3681,15 +3681,19 @@ internal class ForwardCallablePlanner(
       "Forward planner default flags do not line up with the declared parameters"
     }
     val roles: MutableList<ForwardDefaultRole> = declared.mapIndexed { index, (_, type) ->
+      // ADR-235: a WIRE value class (a WinRT struct, one over a `ByteArray`) is planned as its
+      // underlying once widened, so its default routes the way that underlying's does. Asked of
+      // the declared value class, the nullable probe refused it and the parameter was dropped.
+      val wire: BridgeType = type.valueClassViewOrNull()?.planned ?: type
       when {
         !defaults.flags[index] -> ForwardDefaultRole.REQUIRED
         index in defaults.marked -> ForwardDefaultRole.UNROUTABLE
         type.optInMarkerDetail() != null -> ForwardDefaultRole.REQUIRED
         type is BridgeType.Nullable ->
-          if (type.inputSkipReason() == null) ForwardDefaultRole.OPTIONAL
+          if (wire.inputSkipReason() == null) ForwardDefaultRole.OPTIONAL
           else ForwardDefaultRole.UNROUTABLE
 
-        BridgeType.Nullable(type).inputSkipReason() == null -> ForwardDefaultRole.NULLABLE
+        BridgeType.Nullable(wire).inputSkipReason() == null -> ForwardDefaultRole.NULLABLE
         presence && type is BridgeType.Callback && type.inputSkipReason() == null ->
           ForwardDefaultRole.PRESENCE
 

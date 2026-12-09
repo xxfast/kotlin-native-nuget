@@ -325,7 +325,8 @@ class Tier1WinRTStructTest {
     listOf(
       Regex("""public [^\n]*\bCopy\([^)\n]*$POINT\?? at\b"""),
       Regex("""public string Place\([^)\n]*$POINT\?? at\b"""),
-      Regex("""public bool MaybePlace\([^)\n]*$POINT\?? at\b"""),
+      // A nullable parameter's default is any value, so it rides `KotlinOptional<Point?>`.
+      Regex("""public bool MaybePlace\([^)\n]*KotlinOptional<$POINT\?> at\b"""),
       Regex("""public int Stamp\([^)\n]*Print\?? print\b"""),
     ).forEach { head -> assertTrue(head.containsMatchIn(cs), "expected `$head` in the C#:\n$cs") }
     gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->

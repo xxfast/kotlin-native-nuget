@@ -197,7 +197,7 @@ internal object ForwardCirPlanProjection {
   private fun ForwardCallablePlan.wireBoxBody(nativeName: String): String {
     val parameters: List<ForwardPublicParameter> = publicSignature.parameters
     val prelude: List<ForwardCirHandleStep> =
-      parameters.mapNotNull { parameter -> parameter.optionalPrelude() } +
+      parameters.flatMap { parameter -> parameter.optionalPrelude() } +
         parameters.unwrapped().zip(parameters).mapNotNull { (parameter, declared) ->
           dataValuePrelude(parameter)
             ?: bytesPrelude(parameter)
@@ -628,7 +628,7 @@ internal object ForwardCirPlanProjection {
   private fun ForwardCallablePlan.constructorPrelude(
     inputs: List<ForwardPublicParameter>,
   ): List<ForwardCirHandleStep> =
-    inputs.mapNotNull { parameter -> parameter.optionalPrelude() } +
+    inputs.flatMap { parameter -> parameter.optionalPrelude() } +
       inputs.unwrapped().zip(inputs).mapNotNull { (parameter, declared) ->
         dataValuePrelude(parameter)
           ?: bytesPrelude(parameter)
@@ -1108,17 +1108,19 @@ internal object ForwardCirPlanProjection {
   private fun ForwardPublicParameter.optionalValue(): ForwardPublicParameter =
     copy(name = optionalLocal, default = null)
 
-  private fun ForwardPublicParameter.optionalPrelude(): ForwardCirHandleStep? {
-    val view: ForwardValueClassView? = view
-    if (view != null) {
-      // A `default(V)` receiver is refused without a `nameof`: the caller passed no such parameter.
-      val named: String? = csharpName.takeIf { it != VALUE_CLASS_SELF }
-      val local = "var ${viewValue().csharpName} = ${view.csharpUnwrap(csharpName, named)};"
-      return ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
-    }
-    if (!isOptional) return null
-    val local = "var ${optionalValue().csharpName} = $csharpName.Value;"
-    return ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
+  private fun ForwardPublicParameter.optionalPrelude(): List<ForwardCirHandleStep> {
+    fun step(local: String) = ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
+    val optional: ForwardCirHandleStep? =
+      step("var ${optionalValue().csharpName} = $csharpName.Value;").takeIf { isOptional }
+    val view: ForwardValueClassView = view ?: return listOfNotNull(optional)
+    // A `default(V)` receiver is refused without a `nameof`: the caller passed no such parameter.
+    val named: String? = csharpName.takeIf { it != VALUE_CLASS_SELF }
+    // An `Optional<V?>` unwraps the value it carries, read into its local first.
+    val source: String = if (isOptional) optionalValue().csharpName else csharpName
+    return listOfNotNull(
+      optional,
+      step("var ${viewValue().csharpName} = ${view.csharpUnwrap(source, named)};"),
+    )
   }
 
   /** ADR-164: [parameters] as the preludes and cleanups see them, each `Optional<T>` unwrapped. */
@@ -1812,7 +1814,7 @@ internal object ForwardCirPlanProjection {
     val exit = CirBodyExit(tryNames, publicSignature.resultView)
     val prelude: List<ForwardCirHandleStep> =
       parameters.mapNotNull { parameter -> callbackNullGuard(parameter) } +
-          parameters.mapNotNull { parameter -> parameter.optionalPrelude() } +
+          parameters.flatMap { parameter -> parameter.optionalPrelude() } +
           parameters.unwrapped().zip(parameters).mapNotNull { (parameter, declared) ->
             dataValuePrelude(parameter)
               ?: bytesPrelude(parameter)
