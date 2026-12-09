@@ -194,7 +194,7 @@ class Tier1WinRTReviewFixTest {
     )
     val bound: String = Tier1WinRTAsyncCollectionTest.bound.generatedCSharp
     assertTrue(
-      bound.lines().any { line -> "_unbox(IntPtr handle);" in line },
+      Regex("""_unbox(_\d+)?\(IntPtr handle\);""").containsMatchIn(bound),
       "expected the GCHandle unbox to keep its shape:\n$bound",
     )
     listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->

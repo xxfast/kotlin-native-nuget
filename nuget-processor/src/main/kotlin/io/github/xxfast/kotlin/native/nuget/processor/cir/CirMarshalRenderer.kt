@@ -6,9 +6,13 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpErasedTakeCa
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveCall
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembers
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembersKey
+import io.github.xxfast.kotlin.native.nuget.processor.forward.CSHARP_UNBOXED
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpTakeCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpUnboxCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpUnboxParameters
 import io.github.xxfast.kotlin.native.nuget.processor.forward.erasedUnboxTable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isWinRT
+import io.github.xxfast.kotlin.native.nuget.processor.forward.unboxReportsFailure
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
 
 internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
@@ -244,7 +248,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(IntPtr gcHandle);")
       appendLine()
       appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.unboxEntry}\")]")
-      appendLine("        private static extern IntPtr ${boundUnboxName(helper, index, bound)}(IntPtr handle);")
+      val unboxImport: String = boundUnboxName(helper, index, bound)
+      val unboxParameters: String = bound.wire.csharpUnboxParameters()
+      appendLine("        private static extern IntPtr $unboxImport($unboxParameters);")
       appendLine()
     }
   }
@@ -293,12 +299,16 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       val adopted: String =
         bound.wire.csharpTakeCall(
           bound.csharpType,
-          "${boundUnboxName(helper, index, bound)}(handle)",
+          bound.wire.csharpUnboxCall(boundUnboxName(helper, index, bound)),
         )
       appendLine("            [typeof(${bound.csharpType})] = static handle => $adopted,")
     }
     appendLine("        };")
     appendLine()
+    // #631 review 1: a COM unbox reports a closed reference through its error slot.
+    if (comBoxes.any { (_, bound) -> bound.wire.unboxReportsFailure }) {
+      CSHARP_UNBOXED.forEach(::appendLine)
+    }
   }
   // ADR-239: the closed collections an erased position carries, keyed by their static type. Indexer
   // initialisers, so two Kotlin spellings with one C# type (`List<String>` and `List<String?>`)

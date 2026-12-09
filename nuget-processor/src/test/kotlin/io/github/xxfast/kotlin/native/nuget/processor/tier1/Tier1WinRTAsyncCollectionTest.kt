@@ -87,7 +87,7 @@ class Tier1WinRTAsyncCollectionTest {
     assertTrue("_winrt_try_unbox\")" in kotlin, "expected the probe export:\n$kotlin")
     assertTrue("IWinRTObject" in kotlin, "expected the probe to test IWinRTObject:\n$kotlin")
     val readAny: String = section(com.generatedCSharp, "internal static object? ReadAny(")
-    val probe: Int = readAny.indexOf("Native_winrt_try_unbox(handle)")
+    val probe: Int = readAny.indexOf("Native_winrt_try_unbox(handle,")
     val kind: Int = readAny.indexOf("Native_box_kind(handle)")
     assertTrue(probe in 0 until kind, "expected the probe before the box-kind switch:\n$readAny")
     val region: Int = readAny.lastIndexOf("#region knnuget winrt", probe)

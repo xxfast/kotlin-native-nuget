@@ -19,6 +19,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableEnvelopeE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableFromTextExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTAdoptAny
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTTryUnbox
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinPointerOrFail
+import io.github.xxfast.kotlin.native.nuget.processor.forward.unboxReportsFailure
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtTryUnboxExport
 
@@ -81,14 +83,19 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
     )
     val unbox: String = symbols.boundUnboxExport(bound)
     val unboxed: String = "(handle.asStableRef<Any>().get() as ${bound.qualifiedName})"
-    addFunction(
-      FunSpec.builder("export_$unbox")
-        .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "bound interface unbox")))
-        .addParameter("handle", cOpaquePointer)
-        .returns(cOpaquePointer)
-        .addCode("return ${bound.handleOutExpression(unboxed)}\n")
-        .build(),
-    )
+    val out: String = bound.handleOutExpression(unboxed)
+    val function: FunSpec.Builder = FunSpec.builder("export_$unbox")
+      .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "bound interface unbox")))
+      .addParameter("handle", cOpaquePointer)
+    // #631 review 1: a COM read throws for a closed reference, so it reports through a slot.
+    if (bound.wire.unboxReportsFailure) {
+      function.addParameter("errorOut", cOpaquePointer.copy(nullable = true))
+        .returns(cOpaquePointer.copy(nullable = true))
+        .addCode(kotlinPointerOrFail(out))
+    } else {
+      function.returns(cOpaquePointer).addCode("return $out\n")
+    }
+    addFunction(function.build())
   }
 }
 
@@ -143,8 +150,10 @@ internal fun FileSpec.Builder.addWinRTAnyExports(
     FunSpec.builder("export_$tryUnbox")
       .addAnnotation(cNameAnnotation(tryUnbox, owner))
       .addParameter("handle", cOpaquePointer)
+      .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addCode("return ${kotlinWinRTTryUnbox("handle")}\n")
+      // #631 review 1: taking the pointer throws for a closed reference.
+      .addCode(kotlinPointerOrFail(kotlinWinRTTryUnbox("handle")))
       .build(),
   )
   val adopt: String = symbols.winrtAdoptAnyExport()

@@ -411,6 +411,52 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
     is BoundWire.Com -> "($invocation).$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>()!!"
   }
 
+/**
+ * #631 review 1: whether this wire's erased read (the unbox export) can throw, and so reports
+ * through an error slot. Taking a COM pointer throws for a reference Kotlin already closed, and
+ * an unbox runs lazily, outside any route's `try`; a GCHandle read cannot throw and keeps its
+ * one-parameter shape.
+ */
+internal val BoundWire.unboxReportsFailure: Boolean
+  get() = when (this) {
+    BoundWire.GcHandle -> false
+    is BoundWire.Com -> true
+  }
+
+/**
+ * Kotlin: the body of an export handing out [pointer], a throw written to its `errorOut` slot as
+ * the ADR-107 envelope instead of escaping `@CName`. The slot is written on success too, so C#
+ * never reads a stale value (#631 review 1).
+ */
+internal fun kotlinPointerOrFail(pointer: String): String = listOf(
+  "return try {",
+  "  ($pointer).also { errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value = null }",
+  "} catch (e: Throwable) {",
+  "  errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value =",
+  "    NugetHandles.retain(buildError(e, ::nugetMappedType))",
+  "  null",
+  "}",
+).joinToString("\n", postfix = "\n")
+
+/** C#: the unbox import's parameter list, an error slot where [unboxReportsFailure]. */
+internal fun BoundWire.csharpUnboxParameters(): String =
+  if (unboxReportsFailure) "IntPtr handle, out IntPtr error" else "IntPtr handle"
+
+/**
+ * C#: [import] called on `handle`, its error slot (where [unboxReportsFailure]) checked by
+ * `NugetMarshal.Unboxed`, which throws Kotlin's exception before any pointer is adopted.
+ */
+internal fun BoundWire.csharpUnboxCall(import: String): String =
+  if (unboxReportsFailure) "Unboxed($import(handle, out IntPtr error), error)"
+  else "$import(handle)"
+
+/** C#: `NugetMarshal.Unboxed`, the check [csharpUnboxCall] makes. */
+internal val CSHARP_UNBOXED: List<String> = listOf(
+  "        private static IntPtr Unboxed(IntPtr pointer, IntPtr error) =>",
+  "            error == IntPtr.Zero ? pointer : throw NugetErrorNative.BuildException(error);",
+  "",
+)
+
 /** Kotlin: [handleOutExpression] for a nullable [invocation], null handing out the null pointer. */
 internal fun BridgeType.BoundInterface.nullableHandleOutExpression(invocation: String): String =
   "$invocation?.let { ${handleOutExpression("it")} }"
@@ -567,10 +613,17 @@ internal fun kotlinWinRTAdoptAny(
 
 /**
  * C#: ADR-245 decision 5 (out), `ReadAny`'s first arm: a Kotlin box over a WinRT object releases
- * the box and adopts the owned pointer [tryUnbox] hands out, as the object's own C# type.
+ * the box and adopts the owned pointer [tryUnbox] hands out, as the object's own C# type. A null
+ * pointer still means "not a WinRT object", so a throw (a closed reference, #631 review 1) is read
+ * from the error slot, and releases the box before it is rethrown.
  */
 internal fun csharpWinRTReadAnyArm(tryUnbox: String, dispose: String): List<String> = listOf(
-  "            IntPtr winrt = $tryUnbox(handle);",
+  "            IntPtr winrt = $tryUnbox(handle, out IntPtr winrtError);",
+  "            if (winrtError != IntPtr.Zero)",
+  "            {",
+  "                $dispose(handle);",
+  "                throw NugetErrorNative.BuildException(winrtError);",
+  "            }",
   "            if (winrt != IntPtr.Zero)",
   "            {",
   "                $dispose(handle);",
