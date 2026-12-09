@@ -96,11 +96,22 @@ class Tier1WinRTInterfaceTest {
     val sizeOf: String = export(shelf.generated, "_shelf_sizeOf")
     val find = "io.github.composefluent.winrt.runtime.ComWrappersSupport.findObject(" +
       "io.github.composefluent.winrt.runtime.RawAddress("
-    assertEquals(1, sizeOf.split(find).size - 1, "expected one lookup of Kotlin's own object:\n$sizeOf")
+    assertEquals(
+      1,
+      sizeOf.split(find).size - 1,
+      "expected one lookup of Kotlin's own object:\n$sizeOf",
+    )
     val wrap = "windows.storage.streams.IBuffer.wrap(" +
       "io.github.composefluent.winrt.runtime.acquireInterfaceReference("
-    assertEquals(1, sizeOf.split(wrap).size - 1, "expected one wrap of a queried reference:\n$sizeOf")
-    assertTrue("windows.storage.streams.IBuffer.IID" in sizeOf, "expected the query for IBuffer:\n$sizeOf")
+    assertEquals(
+      1,
+      sizeOf.split(wrap).size - 1,
+      "expected one wrap of a queried reference:\n$sizeOf",
+    )
+    assertTrue(
+      "windows.storage.streams.IBuffer.IID" in sizeOf,
+      "expected the query for IBuffer:\n$sizeOf",
+    )
     // The query is off a borrowed reference: an owned inspectable one would hold the C# object
     // until Kotlin's collector ran, one more reference per crossing (counted in WinRTLeakTests).
     val borrowed = "io.github.composefluent.winrt.runtime.IUnknownReference(" +

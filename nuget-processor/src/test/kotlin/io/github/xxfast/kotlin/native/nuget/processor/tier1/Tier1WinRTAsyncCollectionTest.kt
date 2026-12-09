@@ -78,7 +78,8 @@ class Tier1WinRTAsyncCollectionTest {
     }
     assertTrue("NugetWinRT.Adopt<$BUFFER>(" !in cs, "expected no typed interface adoption:\n$cs")
     listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
-      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(iface), CSWINRT_STUBS, defines)
+      val build: Tier1CSharpBuild =
+        Tier1CSharpCompile.compile(staged(iface), CSWINRT_STUBS, defines)
       assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
     }
     val floor: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(iface), "")

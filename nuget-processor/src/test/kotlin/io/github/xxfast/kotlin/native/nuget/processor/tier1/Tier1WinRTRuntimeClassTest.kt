@@ -886,7 +886,10 @@ class Tier1WinRTRuntimeClassTest {
       object ComWrappersSupport {
         fun createRcwForOwnedComObject(pointer: RawAddress, tryUseCache: Boolean = true): Any? = null
 
-        fun <T : Any> findObject(pointer: RawAddress, expectedType: kotlin.reflect.KClass<T>): T? = null
+        fun <T : Any> findObject(
+          pointer: RawAddress,
+          expectedType: kotlin.reflect.KClass<T>,
+        ): T? = null
 
         fun createCCWForObject(
           value: Any,
@@ -964,7 +967,10 @@ class Tier1WinRTRuntimeClassTest {
 
             val IID: Guid = Guid("$iid")
             ${if (complete) "val TYPE_HANDLE: WinRTTypeHandle = WinRTTypeHandle()" else ""}
-            ${if (complete) "fun wrap(instance: IUnknownReference): $name = error(\"stub\")" else ""}
+            ${
+              if (complete) "fun wrap(instance: IUnknownReference): $name = error(\"stub\")"
+              else ""
+            }
           }
         }
         """.trimIndent()

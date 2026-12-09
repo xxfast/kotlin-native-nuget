@@ -833,8 +833,10 @@ internal class ForwardBridgeTypeClassifier(
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
-    val signed: String? = signature?.takeIf { runtimeClass }
-      ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)?.substringBefore(';')
+    val signed: String? = signature
+      ?.takeIf { runtimeClass }
+      ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
+      ?.substringBefore(';')
     if (signed != null && signed != row.name) {
       winrtNameMismatches[qualifiedName] = row.name to signed
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table disagrees with it")
@@ -2459,9 +2461,11 @@ private const val INTERFACE: String = "INTERFACE"
  * wire reads it through ([KotlinWinRTContract.INTERFACE_MEMBERS]); `IClosable`'s does not.
  */
 private fun KSClassDeclaration.hasInterfaceProjection(): Boolean {
-  val companion: KSClassDeclaration = declarations.filterIsInstance<KSClassDeclaration>()
+  val companion: KSClassDeclaration = declarations
+    .filterIsInstance<KSClassDeclaration>()
     .firstOrNull { nested -> nested.isCompanionObject } ?: return false
-  val members: Set<String> = companion.declarations.map { member -> member.simpleName.asString() }
+  val members: Set<String> = companion.declarations
+    .map { member -> member.simpleName.asString() }
     .toSet()
   return KotlinWinRTContract.INTERFACE_MEMBERS.all { member -> member in members }
 }

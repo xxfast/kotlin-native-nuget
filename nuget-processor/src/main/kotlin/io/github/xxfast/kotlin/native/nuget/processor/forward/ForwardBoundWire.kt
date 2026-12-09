@@ -4,14 +4,14 @@ import com.google.devtools.ksp.symbol.KSType
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_INTERFACE
-import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.TO_COM_PTR
-import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.UNKNOWN_REFERENCE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.CREATE_CCW
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.FIND_OBJECT
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.IID
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.OWNED_POINTER
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RAW_ADDRESS
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RELEASE_RAW
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.TO_COM_PTR
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.UNKNOWN_REFERENCE
 
 /*
  * The one place a bound C# interface's wire is spelled (ADR-088, ADR-136, ADR-245). Every C#
