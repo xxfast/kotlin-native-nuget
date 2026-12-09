@@ -192,6 +192,55 @@ class Tier1WinRTStructTest {
     }
   }
 
+  /**
+   * The enum rule (review of #633) for a struct: its erased rows come with a member that binds and
+   * names it, never with classification alone. Every member naming `SizeInt32` skips for an
+   * unnamed enum beside it, so no `SizeInt32` row is left; `Point`, which a bound member names,
+   * keeps its rows.
+   */
+  @Test
+  fun `a struct no bound member names gets no erased rows`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtstructunbound
+
+          import windows.foundation.Point
+          import windows.graphics.SizeInt32
+          import windows.media.core.MediaSourceState
+
+          class Desk {
+            fun title(): String = "Mylo"
+            fun spot(): Point = Point(1f, 2f)
+            fun boxed(): Any = SizeInt32(1, 2)
+            fun first(size: SizeInt32, state: MediaSourceState): Int = 0
+            fun returned(state: MediaSourceState): SizeInt32 = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    listOf("first", "returned").forEach { member ->
+      assertTrue(
+        result.kspWarnings.any { "[nuget:SKIPPED_WINRT_UNNAMED_TYPE]" in it && "Desk.$member" in it },
+        "expected Desk.$member skipped; kspWarnings=${result.kspWarnings}",
+      )
+    }
+    val cs: String = code(result.generatedCSharp)
+    assertTrue("public object Boxed()" in cs, "expected the Any member to bind:\n$cs")
+    assertTrue(SIZE !in cs, "expected no row naming the struct:\n$cs")
+    val kept = "[typeof($POINT)] = static handle =>"
+    assertTrue(kept in cs, "expected the bound struct's `$kept` row:\n$cs")
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
   /** ADR-245 decision 13: each struct limit by its exact code; the rest of the class binds. */
   @Test
   fun `a struct with an HSTRING field skips with WINRT_NON_BLITTABLE_STRUCT`() {
