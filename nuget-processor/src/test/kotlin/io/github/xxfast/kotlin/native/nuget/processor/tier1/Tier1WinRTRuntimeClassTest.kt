@@ -914,6 +914,18 @@ class Tier1WinRTRuntimeClassTest {
         hResult: HResult? = null,
       ) : WinRTRuntimeException(message, hResult)
 
+      class NativeStructLayout(val sizeBytes: Long)
+
+      interface NativeStructAdapter<T> {
+        val layout: NativeStructLayout
+
+        fun read(source: RawAddress): T
+
+        fun write(value: T, destination: RawAddress)
+
+        fun disposeAbi(source: RawAddress) {}
+      }
+
       """
 
     /**
@@ -1048,13 +1060,74 @@ class Tier1WinRTRuntimeClassTest {
           ${type("{5917eb53-50b4-4a0d-b309-65862b3f1dbc}")}
           interface IObservableVector<T0> : MutableList<T0>
         """.trimIndent(),
-        "Point.kt" to """
+        // Slice 8: structs as `kotlin-winrt` 0.1.0 projects them, named only in the signature.
+        "Point.kt" to struct(
+          "windows.foundation", "Point", "struct(Windows.Foundation.Point;f4;f4)",
+          "x" to "Float", "y" to "Float", annotated = annotated,
+        ),
+        "SizeInt32.kt" to struct(
+          "windows.graphics", "SizeInt32", "struct(Windows.Graphics.SizeInt32;i4;i4)",
+          "width" to "Int", "height" to "Int", annotated = annotated,
+        ),
+        "MediaTimeRange.kt" to struct(
+          "windows.media", "MediaTimeRange",
+          "struct(Windows.Media.MediaTimeRange;struct(Windows.Foundation.TimeSpan;i8);" +
+            "struct(Windows.Foundation.TimeSpan;i8))",
+          "start" to "kotlin.time.Duration", "end" to "kotlin.time.Duration", annotated = annotated,
+        ),
+        // CsWinRT maps it to `System.Numerics.Vector3`.
+        "Vector3.kt" to struct(
+          "windows.foundation.numerics", "Vector3",
+          "struct(Windows.Foundation.Numerics.Vector3;f4;f4;f4)",
+          "x" to "Float", "y" to "Float", "z" to "Float", annotated = annotated,
+        ),
+        // `b1` fields, spiked byte-identical on both CsWinRT generations.
+        "BandwidthStatistics.kt" to struct(
+          "windows.networking.sockets", "BandwidthStatistics",
+          "struct(Windows.Networking.Sockets.BandwidthStatistics;u8;u8;u8;u8;b1;b1)",
+          "outbound" to "ULong", "inbound" to "ULong", "outboundInstability" to "ULong",
+          "inboundInstability" to "ULong", "outboundPeaked" to "Boolean",
+          "inboundPeaked" to "Boolean", annotated = annotated,
+        ),
+        // A package segment that is a Kotlin keyword, as the published `windows.media.import`.
+        "PhotoImportProgress.kt" to struct(
+          "windows.media.`import`", "PhotoImportProgress",
+          "struct(Windows.Media.Import.PhotoImportProgress;u4;u4;u8;u8;f8)",
+          "itemsImported" to "UInt", "totalItemsToImport" to "UInt", "bytesImported" to "ULong",
+          "totalBytesToImport" to "ULong", "importProgress" to "Double", annotated = annotated,
+        ),
+        // Non-blittable: an `HSTRING` field, a nested `DateTime` C# widens to a `DateTimeOffset`,
+        // and an `IReference<UInt64>` field.
+        "SortEntry.kt" to struct(
+          "windows.storage.search", "SortEntry", "struct(Windows.Storage.Search.SortEntry;string;b1)",
+          "propertyName" to "String", "ascendingOrder" to "Boolean", annotated = annotated,
+        ),
+        "ProfileUsage.kt" to struct(
+          "windows.networking.networkoperators", "ProfileUsage",
+          "struct(Windows.Networking.NetworkOperators.ProfileUsage;u4;" +
+            "struct(Windows.Foundation.DateTime;i8))",
+          "usageInMegabytes" to "UInt", "lastSyncTime" to "Long", annotated = annotated,
+        ),
+        "HttpProgress.kt" to struct(
+          "windows.web.http", "HttpProgress",
+          "struct(Windows.Web.Http.HttpProgress;u8;" +
+            "pinterface({61c17706-2d65-11e0-9ae8-d48564015472};u8))",
+          "bytesSent" to "ULong", "totalBytesToSend" to "ULong?", annotated = annotated,
+        ),
+        // Outside the Windows SDK projection, as `Button` is.
+        "Thickness.kt" to struct(
+          "microsoft.ui.xaml", "Thickness", "struct(Microsoft.UI.Xaml.Thickness;f8;f8;f8;f8)",
+          "left" to "Double", "top" to "Double", "right" to "Double", "bottom" to "Double",
+          annotated = annotated,
+        ),
+        // An API contract marker: an empty signature and no `Metadata` adapter, as published.
+        "FoundationContract.kt" to """
           package windows.foundation
 
           import io.github.composefluent.winrt.runtime.WindowsRuntimeType
 
-          ${type("struct(Windows.Foundation.Point;f4;f4)")}
-          class Point(val x: Float, val y: Float)
+          ${type("struct(Windows.Foundation.FoundationContract;)")}
+          class FoundationContract
         """.trimIndent(),
         "ChainValidationResult.kt" to int32Enum(
           "windows.security.cryptography.certificates", "ChainValidationResult",
@@ -1093,6 +1166,55 @@ class Tier1WinRTRuntimeClassTest {
           "Visible" to 0, "Collapsed" to 1, annotated = annotated,
         ),
       )
+    }
+
+    /**
+     * A struct as `kotlin-winrt` 0.1.0 projects `SizeInt32`: a plain class whose fields are its
+     * constructor's, value equality, and a `Metadata` companion that reads and writes the ABI bytes.
+     */
+    private fun struct(
+      pkg: String,
+      name: String,
+      signature: String,
+      vararg fields: Pair<String, String>,
+      annotated: Boolean = true,
+    ): String {
+      fun zero(type: String): String = when (type) {
+        "Int", "Long" -> "0"
+        "UInt", "ULong" -> "0u"
+        "Float" -> "0f"
+        "Double" -> "0.0"
+        "Boolean" -> "false"
+        "String" -> "\"\""
+        "kotlin.time.Duration" -> "kotlin.time.Duration.ZERO"
+        else -> "null"
+      }
+      val parameters: String = fields.joinToString(", ") { (field, type) -> "val $field: $type" }
+      val equal: String = fields.joinToString(" && ") { (field, _) -> "$field == other.$field" }
+      return """
+        package $pkg
+
+        import io.github.composefluent.winrt.runtime.NativeStructAdapter
+        import io.github.composefluent.winrt.runtime.NativeStructLayout
+        import io.github.composefluent.winrt.runtime.RawAddress
+        import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+        ${if (annotated) "@WindowsRuntimeType(guidSignature = \"$signature\")" else ""}
+        class $name($parameters) {
+          override fun equals(other: Any?): Boolean = other is $name && $equal
+
+          override fun hashCode(): Int = ${fields.first().first}.hashCode()
+
+          companion object Metadata : NativeStructAdapter<$name> {
+            override val layout: NativeStructLayout = NativeStructLayout(8)
+
+            override fun read(source: RawAddress): $name =
+              $name(${fields.joinToString(", ") { (_, type) -> zero(type) }})
+
+            override fun write(value: $name, destination: RawAddress) {}
+          }
+        }
+      """.trimIndent()
     }
 
     /** An `i4` enum as `kotlin-winrt` 0.1.0 projects `ChainValidationResult`, its entries included. */
@@ -1151,6 +1273,35 @@ class Tier1WinRTRuntimeClassTest {
       {
           [System.Flags]
           public enum FileAttributes : uint { Normal = 0, ReadOnly = 1, Archive = 32 }
+      }
+      namespace Windows.Foundation { public struct Point { public float _x; public float _y; } }
+      namespace Windows.Graphics { public struct SizeInt32 { public int Width; public int Height; } }
+      namespace Windows.Media
+      {
+          public struct MediaTimeRange { public System.TimeSpan Start; public System.TimeSpan End; }
+      }
+      namespace Windows.Media.Import
+      {
+          public struct PhotoImportProgress
+          {
+              public uint ItemsImported;
+              public uint TotalItemsToImport;
+              public ulong BytesImported;
+              public ulong TotalBytesToImport;
+              public double ImportProgress;
+          }
+      }
+      namespace Windows.Networking.Sockets
+      {
+          public struct BandwidthStatistics
+          {
+              public ulong OutboundBitsPerSecond;
+              public ulong InboundBitsPerSecond;
+              public ulong OutboundBitsPerSecondInstability;
+              public ulong InboundBitsPerSecondInstability;
+              public bool OutboundBandwidthPeaked;
+              public bool InboundBandwidthPeaked;
+          }
       }
       namespace WinRT
       {

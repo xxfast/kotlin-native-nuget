@@ -1,0 +1,388 @@
+package io.github.xxfast.kotlin.native.nuget.processor.tier1
+
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.CSWINRT_STUBS
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * ADR-245 slice 8 (decision 9): a blittable `kotlin-winrt` struct (`class SizeInt32(val width: Int,
+ * val height: Int)` with a `Metadata : NativeStructAdapter<SizeInt32>` companion) crosses as the
+ * CsWinRT struct, its ABI bytes on the ADR-151 `ByteArray` wire: Kotlin writes and reads them with
+ * `Metadata.write`/`read`, C# with `MemoryMarshal` after a length check. No struct has a name-table
+ * row, so each is named from the `struct(<WinRT name>;...)` signature, and CsWinRT's
+ * `Windows.Foundation.Numerics` structs are spelled as their `System.Numerics` twins. The erased
+ * positions (`Any`, collections, `Flow`, `suspend`, lambdas) go through two generated exports per
+ * struct and gated `Factories`/`Boxers`/`KotlinTypes` rows, as an enum's do.
+ *
+ * A struct whose bytes C# cannot read as its own (an `HSTRING`, a nested `DateTime`, an
+ * `IReference` field) skips as `WINRT_NON_BLITTABLE_STRUCT`.
+ */
+class Tier1WinRTStructTest {
+
+  @Test
+  fun `a struct binds at every position with no processor error and both halves compile`() {
+    assertTrue(matrix.kspErrors.isEmpty(), "expected no error; kspErrors=${matrix.kspErrors}")
+    assertTrue(matrix.compiledClean, "expected the Kotlin to compile: ${matrix.compileErrors}")
+    val skipped: List<String> = matrix.kspWarnings.filter { warning ->
+      "[nuget:SKIPPED_" in warning && "tier1.winrtstruct." in warning
+    }
+    assertTrue(skipped.isEmpty(), "expected every member to bind: $skipped")
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(matrix, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  @Test
+  fun `C# spells the CsWinRT struct at every position`() {
+    val cs: String = code(matrix.generatedCSharp)
+    listOf(
+      "public Perch($POINT spot)",
+      "public $POINT Spot",
+      "public $SIZE Window",
+      "public $RANGE? LastNap",
+      "public int Area($SIZE size)",
+      "public $SIZE Grow($SIZE size)",
+      "public $RANGE Nap()",
+      "public $VECTOR Heading()",
+      "public float Length($VECTOR v)",
+      "public $STATS Stats()",
+      "public $PROGRESS Progress()",
+      "public $POINT? Maybe()",
+      "public bool Either($POINT? spot)",
+      "public IReadOnlyList<$SIZE> Sizes()",
+      "public int Total(IReadOnlyList<$SIZE> sizes)",
+      "public IReadOnlySet<$SIZE> Distinct(IReadOnlySet<$SIZE> sizes)",
+      "public IReadOnlyDictionary<string, $SIZE> Named()",
+      "public string? Lookup(IReadOnlyDictionary<$SIZE, string> windows)",
+      "public IReadOnlyList<$SIZE?> Maybes()",
+      "public Task<$SIZE> LaterAsync(",
+      "public Task<int> AreaLaterAsync($SIZE size",
+      "public KotlinFlow<$SIZE> Stream()",
+      "public object Boxed()",
+      "public int Unbox(object value)",
+      "public void Inspect(Action<$SIZE> look)",
+      "public int Measure(Func<$SIZE> make)",
+      "public Func<$SIZE, int> Measurer()",
+      "public Sighting($POINT at, string name)",
+      "public static $POINT Origin",
+      "$POINT Saw($POINT at);",
+      "public static string Describe(this $POINT receiver)",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    assertTrue(
+      Regex("""public \S*Result<\S*${Regex.escape(SIZE)}>\S* Attempt\(\)""").containsMatchIn(cs) ||
+        "public $SIZE Attempt()" in cs,
+      "expected `Attempt` to bind over the struct:\n$cs",
+    )
+  }
+
+  /**
+   * ADR-245 decision 9: the C# value is the CsWinRT struct, read from the bytes Kotlin wrote and
+   * written to the bytes Kotlin reads, never constructed: a mapped struct's fields differ from its
+   * WinRT ones (`Point` has `_x` and `X`), its bytes do not.
+   */
+  @Test
+  fun `the struct crosses as its ABI bytes both ways`() {
+    val cs: String = code(matrix.generatedCSharp)
+    assertTrue(
+      "NugetWinRT.FromBytes<$SIZE>(" in member(cs, "Grow("),
+      "expected the read in Grow:\n${member(cs, "Grow(")}",
+    )
+    assertTrue(
+      "NugetWinRT.ToBytes(size)" in member(cs, "Area("),
+      "expected the write in Area:\n${member(cs, "Area(")}",
+    )
+    listOf("new $SIZE(", "new $POINT(", "new $VECTOR(").forEach { absent ->
+      assertTrue(absent !in cs, "expected no `$absent`:\n$cs")
+    }
+    val helper: String = cs.substring(cs.indexOf("internal static unsafe class NugetWinRT"))
+    listOf(
+      "FromBytes<T>(byte[] bytes) where T : unmanaged",
+      "ToBytes<T>(T value) where T : unmanaged",
+      "bytes.Length != sizeof(T)",
+      "InvalidOperationException",
+    ).forEach { expected -> assertTrue(expected in helper, "expected `$expected` in NugetWinRT") }
+
+    val kotlin: String = matrix.generated
+    val grow: String = export(kotlin, "__perch_grow")
+    assertTrue("windows.graphics.SizeInt32.Metadata" in grow, "expected the adapter in grow:\n$grow")
+    listOf(".read(", ".write(", "layout.sizeBytes").forEach { expected ->
+      assertTrue(expected in kotlin, "expected `$expected` in the Kotlin")
+    }
+  }
+
+  /**
+   * ADR-245 decision 9, the erased positions: per reached struct a box export (bytes in, the
+   * struct retained) and an unbox export (a boxed struct's bytes), and C# `Factories`, `Boxers` and
+   * `KotlinTypes` rows calling them, each in a `winrt` region so only the Windows branch sees it.
+   */
+  @Test
+  fun `each reached struct gets a box and an unbox export and gated erased rows`() {
+    val kotlin: String = matrix.generated
+    val key = "windows_graphics_SizeInt32"
+    val box: String = export(kotlin, "__winrt_struct_${key}_box")
+    assertTrue("windows.graphics.SizeInt32.Metadata" in box, "expected the box to read:\n$box")
+    val unbox: String = export(kotlin, "__winrt_struct_${key}_unbox")
+    assertTrue("as windows.graphics.SizeInt32" in unbox, "expected the unbox to cast:\n$unbox")
+
+    val cs: String = marked.generatedCSharp
+    listOf(
+      "[typeof($SIZE)] = static handle =>",
+      "[typeof($SIZE)] = static value =>",
+      "[\"windows.graphics.SizeInt32\"] = static handle =>",
+    ).forEach { row ->
+      val at: Int = cs.indexOf(row)
+      assertTrue(at >= 0, "expected `$row` in the C#:\n$cs")
+      val open: Int = cs.lastIndexOf("#region knnuget", at)
+      assertTrue(
+        cs.substring(open, cs.indexOf('\n', open)).startsWith("#region knnuget winrt"),
+        "expected `$row` inside a winrt region:\n${cs.substring(open, at + row.length)}",
+      )
+    }
+  }
+
+  /** A package segment that is a Kotlin keyword is escaped wherever the Kotlin spells the struct. */
+  @Test
+  fun `a struct in a keyword package compiles`() {
+    assertTrue(
+      "windows.media.`import`.PhotoImportProgress" in matrix.generated,
+      "expected the escaped FQN in the Kotlin",
+    )
+    assertTrue(matrix.compiledClean, "expected the Kotlin to compile: ${matrix.compileErrors}")
+  }
+
+  /** ADR-245 decision 12: a member whose only WinRT type is a struct is experimental too. */
+  @Test
+  fun `a member naming only a struct is experimental`() {
+    val cs: String = matrix.generatedCSharp
+    listOf("public int Area(", "public $VECTOR Heading()", "public $SIZE Window")
+      .forEach { head -> assertTrue(experimental(cs, head), "expected `$head` experimental") }
+    assertTrue(!experimental(cs, "public string Title()"), "expected `Title` not experimental")
+  }
+
+  /** ADR-246 rule (a): the floor carries no struct and compiles with no projection. */
+  @Test
+  fun `the marked matrix compiles on every gate branch and the floor drops every struct`() {
+    val floor: String = floorText(marked.generatedCSharp)
+    listOf(POINT, SIZE, RANGE, VECTOR).map { it.removePrefix("global::") }.forEach { token ->
+      assertTrue(token !in code(floor), "expected no `$token` on the floor:\n$floor")
+    }
+    assertTrue("public string Title()" in floor, "expected the plain member to stay:\n$floor")
+    gatedBranchBuilds(marked, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /** ADR-245 decision 13: each struct limit by its exact code; the rest of the class binds. */
+  @Test
+  fun `a struct with an HSTRING field skips with WINRT_NON_BLITTABLE_STRUCT`() {
+    assertSkipped(
+      "SKIPPED_WINRT_NON_BLITTABLE_STRUCT",
+      "sort",
+      "fun sort(): windows.storage.search.SortEntry = error(\"none\")",
+    )
+  }
+
+  /** C# widens a WinRT `DateTime` to a 16-byte `DateTimeOffset`: same name, other bytes. */
+  @Test
+  fun `a struct with a nested DateTime skips with WINRT_NON_BLITTABLE_STRUCT`() {
+    assertSkipped(
+      "SKIPPED_WINRT_NON_BLITTABLE_STRUCT",
+      "usage",
+      "fun usage(): windows.networking.networkoperators.ProfileUsage = error(\"none\")",
+    )
+  }
+
+  @Test
+  fun `a struct with an IReference field skips with WINRT_NON_BLITTABLE_STRUCT`() {
+    assertSkipped(
+      "SKIPPED_WINRT_NON_BLITTABLE_STRUCT",
+      "progress",
+      "fun progress(): windows.web.http.HttpProgress = error(\"none\")",
+    )
+  }
+
+  @Test
+  fun `a list of a non-blittable struct skips with WINRT_NON_BLITTABLE_STRUCT`() {
+    assertSkipped(
+      "SKIPPED_WINRT_NON_BLITTABLE_STRUCT",
+      "sorts",
+      "fun sorts(entries: List<windows.storage.search.SortEntry>): Int = entries.size",
+    )
+  }
+
+  /** An API contract marker carries no value and no `Metadata` adapter to cross through. */
+  @Test
+  fun `an API contract marker skips with WINRT_UNSUPPORTED_SHAPE`() {
+    assertSkipped(
+      "SKIPPED_WINRT_UNSUPPORTED_SHAPE",
+      "contract",
+      "fun contract(): windows.foundation.FoundationContract = error(\"none\")",
+    )
+  }
+
+  @Test
+  fun `a struct outside the Windows SDK skips with WINRT_UNDECLARED_PROJECTION`() {
+    assertSkipped(
+      "SKIPPED_WINRT_UNDECLARED_PROJECTION",
+      "thickness",
+      "fun thickness(): microsoft.ui.xaml.Thickness = error(\"none\")",
+    )
+  }
+
+  private fun assertSkipped(code: String, member: String, declaration: String) {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtstructskip
+
+          class Booth {
+            fun title(): String = "Mylo"
+            $declaration
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    assertTrue(
+      result.kspWarnings.any { warning -> "[nuget:$code]" in warning && "Booth.$member" in warning },
+      "expected $code naming Booth.$member; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    val pascal: String = member.replaceFirstChar { it.uppercase() }
+    assertTrue(" $pascal(" !in cs, "expected `$pascal` absent:\n$cs")
+    assertTrue("public string Title()" in cs, "expected the rest of Booth to bind:\n$cs")
+  }
+
+  /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
+  private fun code(cs: String): String =
+    cs.lineSequence().filterNot { it.trimStart().startsWith("///") }.joinToString("\n")
+
+  /** The text of the C# member that starts at [head], up to its closing brace at member depth. */
+  private fun member(cs: String, head: String): String {
+    val start: Int = Regex("""public [^\n(]*\b${Regex.escape(head)}""").find(cs)?.range?.first
+      ?: -1
+    assertTrue(start >= 0, "expected a public member `$head` in the C#:\n$cs")
+    val end: Int = cs.indexOf("\n        }\n", start)
+    return cs.substring(start, if (end > 0) end else cs.length)
+  }
+
+  /** The generated Kotlin export whose `@CName` ends in [suffix], up to the next export. */
+  private fun export(kotlin: String, suffix: String): String {
+    val start: Int = kotlin.indexOf("$suffix\"")
+    assertTrue(start >= 0, "expected an export ending in `$suffix`:\n$kotlin")
+    val end: Int = kotlin.indexOf("@CName(", start + 1)
+    return kotlin.substring(start, if (end > 0) end else kotlin.length)
+  }
+
+  /** Whether the attribute block directly above the member at [head] marks it experimental. */
+  private fun experimental(cs: String, head: String): Boolean {
+    val start: Int = cs.indexOf(head)
+    assertTrue(start >= 0, "expected `$head` in the C#:\n$cs")
+    val above: List<String> = cs.substring(0, start).lines().dropLast(1).reversed()
+      .takeWhile { line -> line.trimStart().startsWith("[") }
+    return above.any { line ->
+      "[global::System.Diagnostics.CodeAnalysis.Experimental(\"KNNUGETWINRT001\"" in line
+    }
+  }
+
+  private companion object {
+    const val POINT = "global::Windows.Foundation.Point"
+    const val SIZE = "global::Windows.Graphics.SizeInt32"
+    const val RANGE = "global::Windows.Media.MediaTimeRange"
+    const val VECTOR = "global::System.Numerics.Vector3"
+    const val STATS = "global::Windows.Networking.Sockets.BandwidthStatistics"
+    const val PROGRESS = "global::Windows.Media.Import.PhotoImportProgress"
+
+    /** Every position an enum reaches, over a struct, a mapped struct and a `b1` struct. */
+    val source: String =
+      """
+      package tier1.winrtstruct
+
+      import kotlinx.coroutines.flow.Flow
+      import kotlinx.coroutines.flow.MutableStateFlow
+      import kotlinx.coroutines.flow.StateFlow
+      import kotlinx.coroutines.flow.count
+      import kotlinx.coroutines.flow.flowOf
+      import windows.foundation.Point
+      import windows.foundation.numerics.Vector3
+      import windows.graphics.SizeInt32
+      import windows.media.MediaTimeRange
+      import windows.networking.sockets.BandwidthStatistics
+
+      class Perch(var spot: Point) {
+        var window: SizeInt32 = SizeInt32(640, 480)
+        var lastNap: MediaTimeRange? = null
+        fun title(): String = "Oreo"
+        fun area(size: SizeInt32): Int = size.width * size.height
+        fun grow(size: SizeInt32): SizeInt32 = size
+        fun nap(): MediaTimeRange = error("none")
+        fun heading(): Vector3 = error("none")
+        fun length(v: Vector3): Float = v.x
+        fun stats(): BandwidthStatistics = error("none")
+        fun progress(): windows.media.`import`.PhotoImportProgress = error("none")
+        fun maybe(): Point? = null
+        fun either(spot: Point?): Boolean = spot != null
+        fun sizes(): List<SizeInt32> = listOf(window)
+        fun total(sizes: List<SizeInt32>): Int = sizes.size
+        fun distinct(sizes: Set<SizeInt32>): Set<SizeInt32> = sizes
+        fun named(): Map<String, SizeInt32> = mapOf("oreo" to window)
+        fun lookup(windows: Map<SizeInt32, String>): String? = windows[window]
+        fun maybes(): List<SizeInt32?> = listOf(null, window)
+        suspend fun later(): SizeInt32 = window
+        suspend fun areaLater(size: SizeInt32): Int = size.width
+        fun stream(): Flow<SizeInt32> = flowOf(window)
+        suspend fun countIn(incoming: Flow<SizeInt32>): Int = incoming.count()
+        fun attempt(): Result<SizeInt32> = Result.success(window)
+        fun boxed(): Any = window
+        fun unbox(value: Any): Int = (value as SizeInt32).width
+        fun inspect(look: (SizeInt32) -> Unit) { look(window) }
+        fun measure(make: () -> SizeInt32): Int = make().width
+        fun measurer(): (SizeInt32) -> Int = { it.width }
+        val state: StateFlow<SizeInt32> = MutableStateFlow(window)
+        val held: MutableStateFlow<SizeInt32> = MutableStateFlow(window)
+        var listener: ((SizeInt32) -> Unit)? = null
+      }
+
+      data class Sighting(val at: Point, val name: String)
+
+      object Registry {
+        var origin: Point = Point(0f, 0f)
+      }
+
+      interface Watcher {
+        fun saw(at: Point): Point
+      }
+
+      fun Perch.watch(watcher: Watcher): Point = watcher.saw(spot)
+
+      fun Point.describe(): String = x.toString()
+      """.trimIndent()
+
+    val matrix: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf("Fixture.kt" to source),
+        processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
+
+    /** The same matrix as the Windows producer of a superset module renders it, markers kept. */
+    val marked: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf("Fixture.kt" to source),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
+  }
+}
