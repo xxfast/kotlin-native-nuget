@@ -242,6 +242,29 @@ public class GranaryLeakTests
         return Task.FromResult(new WeakReference(goat));
     }
 
+    // The same ctx miss, counted: the payload is a GCHandle, so freeing it must leave the Kotlin
+    // live count alone. The pre-fix spelling handed it to `NugetMarshal.Dispose`, which ran
+    // `NugetHandles.release` on it and dropped the count once per late call (and disposed a .NET
+    // handle-table slot as a `StableRef`, which happens to free the goat: the row above cannot
+    // tell that spelling from the fix, this one can).
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task LateLambdaPayload_LeavesTheKotlinLiveCountAlone() =>
+        AssertNoHandleLeak(LateInvocations);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task LateInvocations()
+    {
+        using var pen = new Pen();
+        pen.Adopt(new MarkedGoat());
+        pen.Keep(_ => 1);
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.Equal("missed", pen.InspectKept());
+        }
+        return Task.CompletedTask;
+    }
+
     // Release site: Billy's minted bridges at every erased result, a result after cancellation,
     // and a flow cancelled mid-emission.
     [Trait("Direction", "Reverse")]
