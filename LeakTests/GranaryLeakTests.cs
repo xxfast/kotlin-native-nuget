@@ -291,6 +291,13 @@ public class GranaryLeakTests
     public Task MapThatFailsPartWay_ReleasesWhatItRead() =>
         AssertNoHandleLeak(() => FailPartWay(granary => granary.BrokenStableMap));
 
+    // PR #631 review 7: the value read throws after its key was wrapped, before the key is in the
+    // dictionary, so the catch must release that key itself.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task MapValueThatFails_ReleasesItsKey() =>
+        AssertNoHandleLeak(() => FailPartWay(granary => granary.BrokenStableKeys));
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Task FailPartWay(Func<Granary, object> read)
     {

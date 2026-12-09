@@ -248,6 +248,24 @@ class Granary {
         }
     }
 
+  /**
+   * Three [Stable]s keyed by [Stable]s whose second walk throws: C# reads the first key, then fails
+   * on its value, with that key wrapped and not yet in the dictionary.
+   */
+  val brokenStableKeys: Map<Stable, Stable>
+    get() = object : AbstractMap<Stable, Stable>() {
+      private val stables: Map<Stable, Stable> = List(3) { Stable() to Stable() }.toMap()
+      private var walks: Int = 0
+      override val entries: Set<Map.Entry<Stable, Stable>> =
+        object : AbstractSet<Map.Entry<Stable, Stable>>() {
+          override val size: Int get() = 3
+
+          override fun iterator(): Iterator<Map.Entry<Stable, Stable>> =
+            if (walks++ < 1) stables.entries.iterator()
+            else error("Billy kicked the second stall down")
+        }
+    }
+
   // Known limitation, pinned rather than intended: each crossing of a C# object is a fresh
   // reverse proxy with no `equals` or `hashCode` of its own, so Kotlin identity and equality tell
   // two crossings of one goat apart.
