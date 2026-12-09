@@ -21,13 +21,25 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTHelper
  * @param spellings the C# spelling of every WinRT type the classifier put on the COM wire.
  */
 internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: String): String {
-  val patterns: List<Regex> =
-    spellings.map { spelling -> Regex(Regex.escape(spelling) + "(?!\\w)") }
   val lines: List<String> = split('\n')
-  val mentioned: Boolean = lines.any { line -> patterns.any { it.containsMatchIn(line) } }
+  val mentioned: Boolean = lines.any { line -> spellings.any { spelling -> spelling.mentionedIn(line) } }
   if (!mentioned) return this
-  return WinRTMemberPass(lines, patterns, rootNamespace).run()
+  // A generated type gated for naming a WinRT type (`Reel` over `MediaSource`, then `OuterReel`
+  // over `Reel`) is one itself to every declaration that names it: gathered again with its
+  // spelling, to a fixpoint, before anything is wrapped.
+  var known: Set<String> = spellings
+  while (true) {
+    val pass = WinRTMemberPass(lines, known.map { spelling -> spelling.pattern() }, rootNamespace)
+    pass.gather()
+    val gatedTypes: Set<String> = pass.gatedTypeSpellings() - known
+    if (gatedTypes.isEmpty()) return pass.render()
+    known = known + gatedTypes
+  }
 }
+
+private fun String.pattern(): Regex = Regex(Regex.escape(this) + "(?!\\w)")
+
+private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchIn(line)
 
 private const val INDENT_STEP: Int = 4
 
@@ -67,24 +79,89 @@ private class WinRTMemberPass(
   /** Every keyed region of the input, `else` arms left out. */
   private val regions: List<KeyedRegion> = keyedRegions()
 
-  fun run(): String {
-    namespaceBodies().forEach { (start, end) -> body(start, end, INDENT_STEP, owner = null) }
+  /** Decides which members gate, wrapping nothing yet. */
+  fun gather() {
+    namespaceBodies().forEach { (namespace, range) ->
+      body(range.first, range.second, INDENT_STEP, owner = null, namespace = namespace)
+    }
     gateAcrossTypes()
+  }
+
+  /**
+   * The `global::` spelling of every generated type [gather] gated whole: a declaration naming
+   * one cannot compile without it either.
+   */
+  fun gatedTypeSpellings(): Set<String> = bodies.flatMap { body ->
+    body.members
+      .filter { chunk -> chunk.gated && isTypeHead(lines[chunk.head]) && !isExtern(chunk) }
+      .filterNot { chunk -> isExtensionHead(lines[chunk.head]) }
+      .map { chunk ->
+        val type: String = typeName(lines[chunk.head])
+        "global::" + listOfNotNull(body.namespace, body.owner, type).joinToString(".")
+      }
+  }.toSet()
+
+  /** Wraps what [gather] gated and renders the file. */
+  fun render(): String {
     bodies.forEach { body ->
       body.members.filter { it.gated }.forEach { chunk -> wrap(chunk, body.indent, body.owner) }
+      conformance(body)
     }
     tagDependentRegions()
     pragma()
-    val text: String = render()
+    val text: String = text()
     return if ("NugetWinRT." in text) text.withHelper() else text
+  }
+
+  /**
+   * A bridged generic interface whose `MintBridge` is Windows-only declares
+   * `INugetBridgeable<I>` on the Windows branch only: the `else` arm's head drops it, so the
+   * `net10.0` interface implements everything it declares (CS0535) and an erased `Wrap<T>` falls
+   * through to the no-bridge refusal.
+   */
+  private fun conformance(body: Body) {
+    val head: Int = body.head ?: return
+    val minted: Boolean = body.members.any { chunk ->
+      val line: String = lines[chunk.head].trim()
+      chunk.gated && line.startsWith("IntPtr INugetBridgeable<") && ".MintBridge() =>" in line
+    }
+    val declared: String = lines[head]
+    val conformance: Regex = Regex(""",\s*INugetBridgeable<.*?>(?=\s+where\b|\s*$)""")
+    if (!minted || !conformance.containsMatchIn(declared)) return
+    val pad: String = " ".repeat(indentOf(declared))
+    val key = "member:${body.owner}.INugetBridgeable"
+    before.getOrPut(head) { mutableListOf() } += regionOpen(pad, key, winrt = true)
+    after.getOrPut(head) { mutableListOf() } += listOf(
+      "$pad$REGION_CLOSE",
+      "$pad$REGION_ELSE",
+      declared.replace(conformance, ""),
+      "$pad$REGION_CLOSE",
+    )
   }
 
   private class Chunk(val start: Int, val end: Int, val head: Int, val name: String) {
     var gated: Boolean = false
   }
 
-  private class Body(val members: List<Chunk>, val indent: Int, val owner: String?) {
+  private class Body(
+    val members: List<Chunk>,
+    val indent: Int,
+    val owner: String?,
+    val namespace: String,
+    /** The line declaring the owning type, null at namespace level. */
+    val head: Int?,
+  ) {
     val type: String? = owner?.substringAfterLast('.')
+  }
+
+  /**
+   * The gated members a call by name reaches. A gated overload beside an ungated one of the same
+   * name (`Open(MediaSource)` beside `Open(string)`) is left out: a call by name alone cannot say
+   * which it reaches, and a call that does reach the gated one passes a WinRT value, which gates
+   * the caller on its own.
+   */
+  private fun List<Chunk>.reachable(): List<Chunk> = filter { chunk ->
+    chunk.gated && none { other -> !other.gated && other.name == chunk.name }
   }
 
   /**
@@ -111,8 +188,12 @@ private class WinRTMemberPass(
   /** `Owner.Member` for every gated member, as a reference pattern. */
   private fun gatedReferences(): List<Regex> = bodies.flatMap { body ->
     val type: String = body.type ?: return@flatMap emptyList()
-    body.members.filter { it.gated && it.name != type && !it.name.startsWith("extension(") }
-      .map { chunk -> Regex("(?<!\\w)" + Regex.escape("$type.${chunk.name}") + "(?!\\w)") }
+    body.members.reachable().filter { it.name != type && !it.name.startsWith("extension(") }
+      // A generic owner is called with its type arguments (`BridgeState<T>.Create(`).
+      .map { chunk ->
+        val owner: String = Regex.escape(type) + "(?:<[^()]*?>)?\\."
+        Regex("(?<!\\w)" + owner + Regex.escape(chunk.name) + "(?!\\w)")
+      }
   }
 
   /**
@@ -128,7 +209,7 @@ private class WinRTMemberPass(
     // Each call from inside an ungated member's statement-level region tags that region.
     val keys: MutableSet<String> = bodies.flatMap { body ->
       val siblings: List<Regex> = body.members
-        .filter { it.gated && it.name != body.type }
+        .reachable().filter { it.name != body.type }
         .map { chunk -> siblingReference(chunk.name) }
       body.members.filterNot { it.gated }.flatMap { chunk ->
         (chunk.start until chunk.end).mapNotNull { index ->
@@ -140,6 +221,15 @@ private class WinRTMemberPass(
       }
     }.toMutableSet()
     val bridges: List<KeyedRegion> = regions.filter { it.key.startsWith(BRIDGE_KEY) }
+    // A bridge no `HandleFor` arm calls (a generic interface's, reached through `HandleOf<T>`) is
+    // gated once every member it declares is; its `[DllImport]` is called from another type.
+    val members: List<Chunk> = bodies.flatMap { body -> body.members }
+    bridges.filter { region ->
+      val inside: List<Chunk> = members
+        .filter { chunk -> chunk.start > region.open && chunk.end <= region.close }
+        .filterNot { chunk -> isExtern(chunk) }
+      inside.isNotEmpty() && inside.all { chunk -> chunk.gated }
+    }.forEach { region -> keys += region.key }
     if (bridges.isNotEmpty() && bridges.all { it.key in keys || it.winrt }) {
       keys += regions.map { it.key }
         .filter { key -> key.endsWith(BRIDGE_HELPER_KEY) || key.endsWith(BRIDGE_ARM_SUFFIX) }
@@ -175,7 +265,14 @@ private class WinRTMemberPass(
     return result
   }
 
-  private fun body(start: Int, end: Int, indent: Int, owner: String?) {
+  private fun body(
+    start: Int,
+    end: Int,
+    indent: Int,
+    owner: String?,
+    namespace: String,
+    typeHead: Int? = null,
+  ) {
     // A chunk already inside a `winrt` region is gated as it stands.
     val chunks: List<Chunk> = chunks(start, end, indent).filterNot { chunk -> covered[chunk.head] }
     val members: List<Chunk> = chunks.filter { chunk ->
@@ -189,13 +286,13 @@ private class WinRTMemberPass(
       if (type) {
         val name: String = if (isExtensionHead(head)) chunk.name else typeName(head)
         val nested: String = owner?.let { "$it.$name" } ?: name
-        body(requireNotNull(open) + 1, chunk.end - 1, indent + INDENT_STEP, nested)
+        body(requireNotNull(open) + 1, chunk.end - 1, indent + INDENT_STEP, nested, namespace, chunk.head)
       }
       !type
     }
     members.forEach { chunk -> chunk.gated = mentions(chunk.start, chunk.end) }
     gateDependents(members, owner?.substringAfterLast('.'))
-    bodies += Body(members, indent, owner)
+    bodies += Body(members, indent, owner, namespace, typeHead)
   }
 
   /**
@@ -208,9 +305,8 @@ private class WinRTMemberPass(
     while (changed) {
       changed = false
       members.filterNot { it.gated }.forEach { chunk ->
-        val calls: Boolean = members.any { other ->
-          val gatedSibling: Boolean = other.gated && other !== chunk
-          gatedSibling && other.name != type && references(chunk, other.name)
+        val calls: Boolean = members.reachable().any { other ->
+          other !== chunk && other.name != type && references(chunk, other.name)
         }
         val callers: List<Chunk> =
           members.filter { other -> other !== chunk && references(other, chunk.name) }
@@ -256,23 +352,6 @@ private class WinRTMemberPass(
     Array(lines.size) { index -> result[index].sortedBy { region -> region.close - region.open } }
   }
 
-  /**
-   * A generated type whose own head names a WinRT type (a value class's record struct over a
-   * runtime class) is experimental itself, so a member whose signature names it is too. Matched
-   * in its `global::`-qualified spelling only, the one signatures use, so a member that merely
-   * shares the type's name never matches.
-   */
-  private val experimentalTypes: List<Regex> by lazy {
-    bodies.flatMap { body -> body.members }
-      .filter { chunk ->
-        val namesWinRT: Boolean = patterns.any { it.containsMatchIn(lines[chunk.head]) }
-        chunk.gated && isTypeHead(lines[chunk.head]) && namesWinRT
-      }
-      .map { chunk ->
-        Regex("::(?:\\w+\\.)*" + Regex.escape(typeName(lines[chunk.head])) + "(?!\\w)")
-      }
-  }
-
   private fun wrap(chunk: Chunk, indent: Int, owner: String?) {
     val pad: String = " ".repeat(indent)
     val key = "member:${owner ?: rootNamespace}.${chunk.name}"
@@ -280,7 +359,7 @@ private class WinRTMemberPass(
     val head: String = lines[chunk.head]
     // An `extension(...)` block takes no attribute (CS7014): each member inside it does.
     val experimental: List<Pair<Int, Int>> = when {
-      isExtern(chunk) || (patterns + experimentalTypes).none { it.containsMatchIn(head) } ->
+      isExtern(chunk) || patterns.none { it.containsMatchIn(head) } ->
         emptyList()
       !isExtensionHead(head) -> listOf(chunk.head to indent)
       else -> {
@@ -404,13 +483,13 @@ private class WinRTMemberPass(
     return result
   }
 
-  /** Each `namespace X` block's body, as a half-open line range. */
-  private fun namespaceBodies(): List<Pair<Int, Int>> =
+  /** Each `namespace X` block's name and body, the body as a half-open line range. */
+  private fun namespaceBodies(): List<Pair<String, Pair<Int, Int>>> =
     lines.indices.filter { index -> lines[index].startsWith("namespace ") }.mapNotNull { index ->
       val open: Int = index + 1
       if (lines.getOrNull(open) != "{") return@mapNotNull null
       val close: Int = namespaceClose(lines, open) ?: return@mapNotNull null
-      open + 1 to close
+      lines[index].removePrefix("namespace ").trim() to (open + 1 to close)
     }
 
   /** `#pragma warning disable` for the file, in a `winrt` region right after the usings. */
@@ -432,7 +511,7 @@ private class WinRTMemberPass(
     )
   }
 
-  private fun render(): String = buildList {
+  private fun text(): String = buildList {
     lines.forEachIndexed { index, line ->
       before[index]?.let(::addAll)
       add(replaced[index] ?: line)

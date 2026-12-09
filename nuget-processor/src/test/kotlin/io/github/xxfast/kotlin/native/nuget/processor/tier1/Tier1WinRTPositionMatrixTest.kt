@@ -509,7 +509,7 @@ class Tier1WinRTPositionMatrixTest {
       "BoxScreen.takeBox" to bound, "BoxScreen.boxes" to bound,
     ).forEach { (declaration, kind) -> skipped(kind, declaration) }
     listOf("ListScreen", "BatchScreen", "ReelScreen", "StreamScreen", "FeedsScreen", "BoxScreen",
-      "BoxSlotScreen").forEach { screen ->
+      "ReelSlotScreen", "BoxSlotScreen").forEach { screen ->
       skipped("SKIPPED_UNIMPLEMENTABLE_INTERFACE", "winrtreview.$screen")
     }
     // Item 9: a value class over a runtime class at every async or container position.
@@ -522,13 +522,56 @@ class Tier1WinRTPositionMatrixTest {
     skipped("SKIPPED_UNSUPPORTED_INPUT", "Batcher.batch")
     skipped("SKIPPED_UNSUPPORTED_RETURN", "Batcher.batches")
     val cs: String = code(review.generatedCSharp)
-    // A Kotlin-backed `IBoxSlotScreen` still declares its viewed slot as the struct it returns.
+    // A Kotlin-backed `I...SlotScreen` still declares its viewed slot as the struct it returns.
     listOf(
+      "global::Interop.Reel ShowReel(global::Interop.Reel reel);",
+      "public global::Interop.Reel ShowReel(global::Interop.Reel reel)",
       "global::Interop.FeedBox Box(global::Interop.FeedBox box);",
       "public int Ping()",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
     gatedBranchBuilds(review, "$CSWINRT_STUBS\n$FEEDABLE", FEEDABLE).forEach { (branch, build) ->
       assertTrue(build.succeeded, "expected the $branch branch to build: ${build.log}")
+    }
+  }
+
+  /**
+   * ADR-246 rule (a) to a fixpoint: a generated type over a WinRT type (`Reel`, then `OuterReel`
+   * over it) is a WinRT type to every declaration naming it, an interface or abstract member and
+   * an extension block included; a generic bridge's `BridgeState<T>.Create` call gates its
+   * caller, and the interface keeps `INugetBridgeable<I>` on the Windows branch only; an overload
+   * beside a gated one (`Open(string)` beside `Open(MediaSource)`) keeps its own callers ungated.
+   * Read off the real gate's `net10.0` text; the builds are the cell above.
+   */
+  @Test
+  fun `a declaration naming a gated generated type gates with it, to a fixpoint`() {
+    val floor: String = code(floorText(review.generatedCSharp))
+    listOf(
+      "global::Interop.Reel Current()",
+      "public abstract global::Interop.Reel Current()",
+      "record struct OuterReel(",
+      "public global::Interop.OuterReel Outer()",
+      "extension(global::Interop.Reel ",
+      "GenericProjectorHandleOf",
+      "INugetBridgeable<IGenericProjector<T>>",
+      "bool Project(T item",
+      "Open(global::Windows.Media.Core.MediaSource source)",
+    ).forEach { gated -> assertTrue(gated !in floor, "expected `$gated` gated:\n$floor") }
+    listOf(
+      "public interface IArchive : IDisposable",
+      "public interface IGenericProjector<T> : IDisposable\n",
+      // The interface's own default `TryOpen`, unmodified, not the class's `public` one.
+      "\n        bool TryOpen(string url,",
+      "global::Interop.Clip Open(string url);",
+      "public int Base(global::Interop.ArchiveBase archive)",
+    ).forEach { kept -> assertTrue(kept in floor, "expected `$kept` on the floor:\n$floor") }
+    val lines: List<String> = code(review.generatedCSharp).lines()
+    listOf(
+      "global::Interop.Reel Current();",
+      "public global::Interop.OuterReel Outer()",
+      "public readonly record struct OuterReel(global::Interop.Reel Inner)",
+    ).forEach { member ->
+      val head: Int = lines.indexOfFirst { line -> line.trim().startsWith(member) }
+      assertTrue(head > 0 && experimental(lines, head), "expected `$member` experimental")
     }
   }
 
@@ -699,6 +742,7 @@ class Tier1WinRTPositionMatrixTest {
       interface BatchScreen { suspend fun next(): List<MediaSource>; fun ping(): Int }
       interface ReelScreen { suspend fun nextReel(): Reel; fun ping(): Int }
       interface StreamScreen { val stream: Flow<Reel>; fun ping(): Int }
+      interface ReelSlotScreen { fun showReel(reel: Reel): Reel; fun ping(): Int }
       interface BoxSlotScreen { fun box(box: FeedBox): FeedBox; fun ping(): Int }
       interface FeedsScreen { fun feeds(feeds: List<IFeedable>); fun ping(): Int }
       interface BoxScreen {
@@ -713,6 +757,7 @@ class Tier1WinRTPositionMatrixTest {
         fun batch(screen: BatchScreen): Int = screen.ping()
         fun reel(screen: ReelScreen): Int = screen.ping()
         fun stream(screen: StreamScreen): Int = screen.ping()
+        fun reelSlot(screen: ReelSlotScreen): Int = screen.ping()
         fun boxSlot(screen: BoxSlotScreen): Int = screen.ping()
         fun feeds(screen: FeedsScreen): Int = screen.ping()
         fun box(screen: BoxScreen): Int = screen.ping()
@@ -739,6 +784,27 @@ class Tier1WinRTPositionMatrixTest {
         fun stream(): Flow<FeedBox> = emptyFlow()
         fun ping(): Int = 0
       }
+
+      interface Archive { fun current(): Reel; fun ping(): Int }
+      abstract class ArchiveBase { abstract fun current(): Reel; fun ping(): Int = 0 }
+      class Vault {
+        fun open(archive: Archive): Int = archive.ping()
+        fun base(archive: ArchiveBase): Int = archive.ping()
+      }
+      fun Reel.title(): String = ""
+      val Reel.length: Int get() = 0
+      @JvmInline value class OuterReel(val inner: Reel)
+      class Shelf { fun outer(): OuterReel = error("none") }
+
+      interface GenericProjector<T> { fun project(item: T, source: MediaSource): Boolean }
+      class Stage { fun mount(projector: GenericProjector<String>): Boolean = true }
+
+      class Clip(val title: String)
+      interface Opener {
+        fun open(url: String): Result<Clip>
+        fun open(source: MediaSource): Clip
+      }
+      class Booth { fun seat(opener: Opener): Int = 0 }
       """.trimIndent()
 
     val review: Tier1Result by lazy {

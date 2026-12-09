@@ -4985,6 +4985,15 @@ private fun typeParameterMethods(
       // (2026-09-26): keyed on the rendered parameter types, not the arity, so `peek(x: T)`
       // beside a planned `peek(x: Int)` is a legal C# overload and is no longer silently dropped.
       if (listOf(csMethodName) + params.map { it.type } in plannedShapes) return@mapNotNull null
+      // Nor is a planned member this carve-out could only spell `IntPtr` at some position (a WinRT
+      // runtime class beside a `T`, ADR-245): the same member, declared twice (CS0535).
+      val spelledPlanned: Boolean = planned.any { method ->
+        method.name == csMethodName && method.parameters.size == params.size &&
+          params.zip(method.parameters).all { (mine, theirs) ->
+            mine.type == theirs.type || mine.type == "IntPtr" && theirs.type !in typeParamNames
+          }
+      }
+      if (spelledPlanned) return@mapNotNull null
       CirInterfaceMethod(csMethodName, csReturnType, params)
     }
     .toList()

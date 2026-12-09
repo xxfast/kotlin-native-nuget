@@ -906,3 +906,9 @@ internal fun gatedBranchBuilds(
     "net10.0" to Tier1CSharpCompile.compile(view, floor, ""),
   )
 }
+
+/** What the real gate leaves a consumer without the Windows projection: every gated group dropped. */
+internal fun floorText(cs: String): String {
+  val markers: InteropMarkers = interopMarkers(cs)
+  return rewriteMarkers(cs, markers, gatedGroups(cs, markers, null), gate = null)
+}
