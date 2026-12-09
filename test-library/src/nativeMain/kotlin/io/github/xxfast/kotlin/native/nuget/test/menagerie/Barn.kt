@@ -200,8 +200,21 @@ class Granary {
       if (index == 1) error("Billy kicked the second stall down") else Stable()
   }
 
-  /** [brokenStables] as a property, which C# reads through `ReadList`, not `ReadOwnedList`. */
-  val brokenStableRow: List<Stable> get() = brokenStables()
+  /**
+   * [brokenStables] as a `MutableList`, which C# reads through `ReadList`: a read-only list of
+   * handles is a `KotlinList` read through `ReadOwnedList` instead (ADR-243).
+   */
+  val brokenStableRow: MutableList<Stable>
+    get() = object : AbstractMutableList<Stable>() {
+      override val size: Int get() = 3
+
+      override fun get(index: Int): Stable =
+        if (index == 1) error("Billy kicked the second stall down") else Stable()
+
+      override fun add(index: Int, element: Stable): Unit = throw UnsupportedOperationException()
+      override fun removeAt(index: Int): Stable = throw UnsupportedOperationException()
+      override fun set(index: Int, element: Stable): Stable = throw UnsupportedOperationException()
+    }
 
   /**
    * Three [Stable]s whose second walk throws: the runtime walks the set once per element, so C#
