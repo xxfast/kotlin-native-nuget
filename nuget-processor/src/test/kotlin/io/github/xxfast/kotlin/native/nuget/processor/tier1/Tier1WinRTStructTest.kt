@@ -5,6 +5,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeCla
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -419,7 +420,11 @@ class Tier1WinRTStructTest {
     listOf("ReadBytes", "CreateBytes", "NugetBytesNative", "typeof(byte[])", "is byte[]").forEach { token ->
       assertTrue(token !in structOnly, "expected no `$token` on the floor:\n$structOnly")
     }
-    assertTrue(structOnly == floorOf(), "expected the floor of the module without the struct")
+    // Blank lines aside: a gated member leaves the blank line that separated it.
+    fun String.text(): String = lines().filter { line -> line.isNotBlank() }.joinToString("\n")
+    assertEquals(
+      floorOf().text(), structOnly.text(), "expected the floor of the module without the struct",
+    )
     val ordinary: String = floorOf(point, "fun raw(): ByteArray = byteArrayOf(1)")
     listOf("ReadBytes", "NugetBytesNative").forEach { token ->
       assertTrue(token in ordinary, "expected `$token` on the floor:\n$ordinary")

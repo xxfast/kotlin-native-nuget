@@ -182,6 +182,21 @@ private const val BRIDGE_HELPER_KEY: String = "CirBridgeHelper"
 /** A statement-level arm that reaches the bridge machinery, with an `else` arm beside it. */
 private const val BRIDGE_ARM_SUFFIX: String = ".bridge"
 
+/** Every shared helper's region (`helper:NugetMarshal.ReadBytes`, `helper:usings`, ...). */
+private const val HELPER_KEY: String = "helper:"
+
+/** A statement-level arm that reads or writes a `byte[]` (`helper:NugetMarshal.Wrap.bytes`). */
+private const val BYTES_ARM_SUFFIX: String = ".bytes"
+
+/** The region holding `NugetBytesNative`, the bytes handle's own imports. */
+private const val BYTES_HELPER_KEY: String = ".CirBytesHelper"
+
+/** The region holding `NugetMarshal.ReadBytes` and `CreateBytes`. */
+private const val READ_BYTES_KEY: String = "helper:NugetMarshal.ReadBytes"
+
+/** A use of the bytes machinery: a mint, a read, a bytes import, or a `byte[]` at all. */
+private val BYTES_USE: Regex = Regex("""\b(?:CreateBytes|ReadBytes)\(|\bNugetBytesNative\.|\bbyte\[]""")
+
 private val TYPE_KEYWORDS: Regex = Regex("""\b(class|struct|interface|enum|record)\b""")
 
 private val IDENTIFIER: Regex = Regex("""@?[A-Za-z_]\w*""")
@@ -402,6 +417,11 @@ private class WinRTMemberPass(
       keys += regions.map { it.key }
         .filter { key -> key.endsWith(BRIDGE_HELPER_KEY) || key.endsWith(BRIDGE_ARM_SUFFIX) }
     }
+    // ADR-245 decision 9: a struct mints and reads its bytes through the bytes machinery. When
+    // nothing outside a `winrt` region uses it, it is Windows-only too, so the floor of a module
+    // whose only bytes are a struct's is the floor of the same module without the struct.
+    val bytes: Set<String> = regions.map { it.key }.filter { key -> key.isBytesKey() }.toSet()
+    if (bytes.isNotEmpty() && !usesBytesOnTheFloor(keys + bytes)) keys += bytes
     regions.filter { region -> !region.winrt && region.key in keys }.forEach { region ->
       replaced[region.open] = lines[region.open].replaceFirst(
         "$REGION_OPEN ",
@@ -409,6 +429,27 @@ private class WinRTMemberPass(
       )
     }
   }
+
+  /**
+   * Whether a generated declaration the floor compiles uses the bytes machinery: outside every
+   * gated member, every `winrt` region, and every region under [windowsOnly]. The shared helpers
+   * are not asked: they carry their own `byte[]` buffers (`KotlinTypeName`), and each one that
+   * reads bytes for a declaration's sake is there because that declaration names them.
+   */
+  private fun usesBytesOnTheFloor(windowsOnly: Set<String>): Boolean {
+    val gated = BooleanArray(lines.size) { index -> covered[index] }
+    fun gate(from: Int, until: Int) = (from until until).forEach { index -> gated[index] = true }
+    bodies.flatMap { body -> body.members }.filter { it.gated }.forEach { gate(it.start, it.end) }
+    regions.filter { it.winrt || it.key in windowsOnly || it.key.startsWith(HELPER_KEY) }
+      .forEach { gate(it.open, it.close + 1) }
+    return lines.indices.any { index ->
+      val line: String = lines[index]
+      !gated[index] && !isDoc(line) && !isMarker(line) && BYTES_USE.containsMatchIn(code[index])
+    }
+  }
+
+  private fun String.isBytesKey(): Boolean =
+    endsWith(BYTES_ARM_SUFFIX) || endsWith(BYTES_HELPER_KEY) || this == READ_BYTES_KEY
 
   private class KeyedRegion(val open: Int, val close: Int, val key: String, val winrt: Boolean)
 
