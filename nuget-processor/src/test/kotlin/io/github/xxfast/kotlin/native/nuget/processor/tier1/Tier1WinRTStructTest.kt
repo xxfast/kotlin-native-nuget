@@ -243,6 +243,52 @@ class Tier1WinRTStructTest {
   }
 
   /**
+   * A string constant whose text spells a WinRT type is no reference to it: it stays on the floor,
+   * and it keeps no erased rows for the struct or enum whose every member skipped.
+   */
+  @Test
+  fun `a string constant spelling a WinRT type is not a reference to it`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtliteral
+
+          import windows.graphics.SizeInt32
+          import windows.media.core.MediaSourceState
+          import windows.security.cryptography.certificates.ChainValidationResult
+
+          const val STRUCT_EXAMPLE: String = "$SIZE"
+          const val ENUM_EXAMPLE: String = "$VERDICT"
+
+          class Desk {
+            fun title(): String = "Mylo"
+            fun boxed(): Any = SizeInt32(1, 2)
+            fun first(size: SizeInt32, state: MediaSourceState): Int = 0
+            fun second(verdict: ChainValidationResult, state: MediaSourceState): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    val cs: String = code(result.generatedCSharp)
+    listOf(SIZE, VERDICT).forEach { spelling ->
+      assertTrue("[typeof($spelling)]" !in cs, "expected no row for `$spelling`:\n$cs")
+    }
+    val floor: String = floorText(result.generatedCSharp)
+    listOf("STRUCT_EXAMPLE", "ENUM_EXAMPLE").forEach { constant ->
+      assertTrue(constant in floor, "expected `$constant` on the floor:\n$floor")
+    }
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
    * The base's async and collection shape matrix (`suspend`, `Flow` sources, nested and keyed
    * collections, `Result`, `Any`, `suspend` and collection lambdas, at a class, companion, object,
    * value class, interface, top level and extension) over a struct, mixed with a second one: every
@@ -425,6 +471,7 @@ class Tier1WinRTStructTest {
     const val VECTOR = "global::System.Numerics.Vector3"
     const val STATS = "global::Windows.Networking.Sockets.BandwidthStatistics"
     const val PROGRESS = "global::Windows.Media.Import.PhotoImportProgress"
+    const val VERDICT = "global::Windows.Security.Cryptography.Certificates.ChainValidationResult"
 
     /** Every position a struct reaches, over a plain, a mapped and a `b1` struct. */
     val source: String =
