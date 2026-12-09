@@ -69,11 +69,10 @@ class Tier1WinRTEnumTest {
       "$VERDICT Audit($VERDICT result);",
       "public static string Describe(this $VERDICT receiver)",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
-    assertTrue(
-      Regex("""public \S*Result<\S*${Regex.escape(VERDICT)}>\S* Attempt\(\)""").containsMatchIn(cs) ||
-        "public $VERDICT Attempt()" in cs,
-      "expected `Attempt` to bind over the enum:\n$cs",
-    )
+    val resultOverEnum = Regex("""public \S*Result<\S*${Regex.escape(VERDICT)}>\S* Attempt\(\)""")
+    val attemptBinds: Boolean = resultOverEnum.containsMatchIn(cs) ||
+      "public $VERDICT Attempt()" in cs
+    assertTrue(attemptBinds, "expected `Attempt` to bind over the enum:\n$cs")
   }
 
   /**
@@ -84,12 +83,19 @@ class Tier1WinRTEnumTest {
   @Test
   fun `the wire value is cast to and from the enum`() {
     val cs: String = code(matrix.generatedCSharp)
-    assertTrue("(int)result" in member(cs, "Check("), "expected `(int)result`:\n${member(cs, "Check(")}")
-    assertTrue("($VERDICT)" in member(cs, "Next("), "expected the cast in Next:\n${member(cs, "Next(")}")
+    val check: String = member(cs, "Check(")
+    assertTrue("(int)result" in check, "expected `(int)result`:\n$check")
+    val next: String = member(cs, "Next(")
+    assertTrue("($VERDICT)" in next, "expected the cast in Next:\n$next")
     val combine: String = member(cs, "Combine(")
     assertTrue("(uint)a" in combine && "($ATTRIBUTES)" in combine, "expected uint casts:\n$combine")
-    listOf("new $VERDICT(", "new $ATTRIBUTES(", ".AbiValue", "$VERDICT.NugetUnbox", "$VERDICT.NugetBox")
-      .forEach { absent -> assertTrue(absent !in cs, "expected no `$absent`:\n$cs") }
+    listOf(
+      "new $VERDICT(",
+      "new $ATTRIBUTES(",
+      ".AbiValue",
+      "$VERDICT.NugetUnbox",
+      "$VERDICT.NugetBox",
+    ).forEach { absent -> assertTrue(absent !in cs, "expected no `$absent`:\n$cs") }
   }
 
   /**
@@ -146,7 +152,7 @@ class Tier1WinRTEnumTest {
     )
     val countIn: String = export(kotlin, "__inspector_countIn_async")
     val unboxed = "as windows.security.cryptography.certificates.ChainValidationResult)"
-    assertTrue(unboxed in countIn, "expected each argument element read back as the enum:\n$countIn")
+    assertTrue(unboxed in countIn, "expected each argument element read as the enum:\n$countIn")
     val cs: String = matrix.generatedCSharp
     val read = "read: static h => ($VERDICT)(NugetMarshal.FromHandle<int>(h))"
     assertTrue(read in cs, "expected `$read` in the C#")
@@ -271,9 +277,15 @@ class Tier1WinRTEnumTest {
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#") }
     val build: String = cs.substring(cs.indexOf("internal static Exception BuildException("))
     val causes: String = cs.substring(cs.indexOf("private static Exception? BuildCauses("))
-    assertTrue("MapHResult(" in build.substringBefore("\n        }\n"), "expected BuildException to map")
-    assertTrue("MapHResult(" in causes.substringBefore("\n        }\n"), "expected BuildCauses to map")
-    listOf("MapHResult(mappedType", "MapHResult(causeMapped", "Exception? MapHResult(").forEach { line ->
+    val buildBody: String = build.substringBefore("\n        }\n")
+    assertTrue("MapHResult(" in buildBody, "expected BuildException to map")
+    val causesBody: String = causes.substringBefore("\n        }\n")
+    assertTrue("MapHResult(" in causesBody, "expected BuildCauses to map")
+    listOf(
+      "MapHResult(mappedType",
+      "MapHResult(causeMapped",
+      "Exception? MapHResult(",
+    ).forEach { line ->
       val at: Int = cs.indexOf(line)
       val open: Int = cs.lastIndexOf("#region knnuget", at)
       assertTrue(
@@ -291,14 +303,18 @@ class Tier1WinRTEnumTest {
   @Test
   fun `only the producer that sees the projection renders the mapping`() {
     val linux: Tier1Result = Tier1Harness.run(
-      sources = mapOf("Fixture.kt" to "package tier1.winrtfloor\n\nfun title(): String = \"Mylo\"\n"),
+      sources = mapOf(
+        "Fixture.kt" to "package tier1.winrtfloor\n\nfun title(): String = \"Mylo\"\n",
+      ),
       processorOptions = mapOf("nuget.winrtSuperset" to "true"),
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
     assertTrue("MapHResult" !in linux.generatedCSharp, "expected no mapping on the Linux producer")
     assertTrue("WinRTRuntimeException" !in linux.generated, "expected no HRESULT arm in Kotlin")
     val plain: Tier1Result = Tier1Harness.run(
-      sources = mapOf("Fixture.kt" to "package tier1.winrtnone\n\nfun title(): String = \"Mylo\"\n"),
+      sources = mapOf(
+        "Fixture.kt" to "package tier1.winrtnone\n\nfun title(): String = \"Mylo\"\n",
+      ),
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
     assertTrue("MapHResult" !in plain.generatedCSharp, "expected no mapping without either option")
@@ -322,7 +338,9 @@ class Tier1WinRTEnumTest {
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
     assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
     assertTrue(
-      result.kspWarnings.any { warning -> "[nuget:$code]" in warning && "Booth.$member" in warning },
+      result.kspWarnings.any { warning ->
+        "[nuget:$code]" in warning && "Booth.$member" in warning
+      },
       "expected $code naming Booth.$member; kspWarnings=${result.kspWarnings}",
     )
     val cs: String = code(result.generatedCSharp)

@@ -49,7 +49,10 @@ internal const val INSTALL_MODULE_MAPPED_TYPE: String = "nugetInstallMappedType(
  * `WinRTObjectDisposedException` with none (a reference Kotlin itself released) is `RO_E_CLOSED`,
  * the code the same failure inside WinRT carries.
  */
-internal fun nugetMappedTypeFunction(exported: List<String>, winrtHResult: Boolean = false): FunSpec {
+internal fun nugetMappedTypeFunction(
+  exported: List<String>,
+  winrtHResult: Boolean = false,
+): FunSpec {
   val body: CodeBlock = if (exported.isEmpty() && !winrtHResult) {
     CodeBlock.of("return nugetRowType(t)\n")
   } else {

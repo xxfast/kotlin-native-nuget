@@ -6,6 +6,10 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContrac
 // class.
 private const val EXPORTS_KEY: String = "helper:NugetErrorNative.exports"
 
+// ADR-245 decision 7: the two `MapHResult` call sites, each its own Windows-only region.
+private const val HRESULT_BUILD_KEY: String = "helper:NugetErrorNative.MapHResult.build"
+private const val HRESULT_CAUSE_KEY: String = "helper:NugetErrorNative.MapHResult.cause"
+
 /** ADR-177: how the Kotlin side decides a throwable belongs to a [KotlinExceptionRow]. */
 internal enum class KotlinExceptionMatch {
   /** `t is T`: the row's class and every subclass. */
@@ -249,7 +253,9 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
     appendLine("            Exception? hresult = MapHResult(mappedType, kotlinType, stackTrace);")
     appendLine("            if (hresult != null)")
     appendLine("            {")
-    appendLine("                NugetRuntime.TraceError(caller, kotlinType, mappedType, msg, hresult);")
+    appendLine(
+      "                NugetRuntime.TraceError(caller, kotlinType, mappedType, msg, hresult);",
+    )
     appendLine("                return hresult;")
     appendLine("            }")
   }
@@ -284,7 +290,9 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   // ADR-245 decision 7: a cause with an HRESULT key too. The CsWinRT exception has no inner
   // exception slot, so the chain below it is dropped; its Kotlin type and trace stay in `Data`.
   if (helper.winrtHResult) region("                ", HRESULT_CAUSE_KEY, winrt = true) {
-    appendLine("                Exception? causeHResult = MapHResult(causeMapped, causeType, causeStack);")
+    appendLine(
+      "                Exception? causeHResult = MapHResult(causeMapped, causeType, causeStack);",
+    )
     appendLine("                if (causeHResult != null)")
     appendLine("                {")
     appendLine("                    inner = causeHResult;")
@@ -414,10 +422,19 @@ internal fun StringBuilder.renderSyncErrorCheckMethod(
  * `Data`, which no such exception has a constructor for. Only the Windows branch renders it.
  */
 private fun StringBuilder.renderHResultMapping() {
-  appendLine("        private static Exception? MapHResult(string mappedType, string kotlinType, string stackTrace)")
+  val key: String = KotlinWinRTContract.HRESULT_KEY
+  appendLine(
+    "        private static Exception? MapHResult(" +
+      "string mappedType, string kotlinType, string stackTrace)",
+  )
   appendLine("        {")
-  appendLine("            if (!mappedType.StartsWith(\"$HRESULT_KEY\", StringComparison.Ordinal)) return null;")
-  appendLine("            int hr = int.Parse(mappedType.AsSpan(${HRESULT_KEY.length}), System.Globalization.CultureInfo.InvariantCulture);")
+  appendLine(
+    "            if (!mappedType.StartsWith(\"$key\", StringComparison.Ordinal)) return null;",
+  )
+  appendLine(
+    "            int hr = int.Parse(mappedType.AsSpan(${key.length}), " +
+      "System.Globalization.CultureInfo.InvariantCulture);",
+  )
   appendLine("#if CSWINRT3_0")
   appendLine(
     "            Exception mapped = global::WindowsRuntime.InteropServices.Marshalling" +
@@ -433,12 +450,6 @@ private fun StringBuilder.renderHResultMapping() {
   appendLine("        }")
   appendLine()
 }
-
-private const val HRESULT_KEY: String = KotlinWinRTContract.HRESULT_KEY
-
-// ADR-245 decision 7: the two `MapHResult` call sites, each its own Windows-only region.
-private const val HRESULT_BUILD_KEY: String = "helper:NugetErrorNative.MapHResult.build"
-private const val HRESULT_CAUSE_KEY: String = "helper:NugetErrorNative.MapHResult.cause"
 
 /**
  * ADR-241: the exported half of `NugetErrorNative`. [MapExported] dispatches on the key the Kotlin

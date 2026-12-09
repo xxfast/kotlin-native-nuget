@@ -6,9 +6,9 @@ import kotlinx.coroutines.flow.flow
 import windows.storage.streams.InMemoryRandomAccessStream
 
 /**
- * ADR-245 slice 7: a WinRT failure inside Kotlin reaches C# as the exception a C# caller of the same
- * WinRT API gets, not as a generic `KotlinException`. Oreo knocks the litter box over: every member
- * here fails on purpose.
+ * ADR-245 slice 7: a WinRT failure inside Kotlin reaches C# as the exception a C# caller of the
+ * same WinRT API gets, not as a generic `KotlinException`. Oreo knocks the litter box over: every
+ * member here fails on purpose.
  */
 object Faults {
   /** C# closed [stream] first, so its read fails inside WinRT with `RO_E_CLOSED`. */

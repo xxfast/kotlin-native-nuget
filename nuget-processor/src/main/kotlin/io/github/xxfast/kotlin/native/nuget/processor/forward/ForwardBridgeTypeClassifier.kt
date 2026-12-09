@@ -850,7 +850,8 @@ internal class ForwardBridgeTypeClassifier(
       projectedEnum -> KotlinWinRTContract.ENUM_PREFIX
       else -> null
     }
-    val signed: String? = prefix?.let { named -> signature?.removePrefix(named)?.substringBefore(';') }
+    val signed: String? = prefix
+      ?.let { named -> signature?.removePrefix(named)?.substringBefore(';') }
     if (signed != null && signed != row.name) {
       winrtNameMismatches[qualifiedName] = row.name to signed
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table disagrees with it")
@@ -896,16 +897,21 @@ internal class ForwardBridgeTypeClassifier(
    * CsWinRT enum [name] in C#. Any raw value crosses: the public constructor takes one, and a C#
    * enum holds any value of its underlying type.
    */
-  private fun winrtEnum(declaration: KSClassDeclaration, qualifiedName: String, name: String): BridgeType {
+  private fun winrtEnum(
+    declaration: KSClassDeclaration,
+    qualifiedName: String,
+    name: String,
+  ): BridgeType {
     val parameter: KSValueParameter? = declaration.primaryConstructor?.parameters?.singleOrNull()
     val underlying: BridgeType? = parameter?.type?.resolve()?.let(::classify)
     val wide: Boolean = underlying == BridgeType.Primitive(PrimitiveKind.INT) ||
       underlying == BridgeType.Primitive(PrimitiveKind.UINT)
     val property: String? = parameter?.name?.asString()
-    if (!wide || property == null || underlying == null) {
+    if (!wide || property == null) {
       return BridgeType.Unsupported(
         rendered = qualifiedName,
-        reason = "kotlin-winrt projects `$name` without the `abiValue: Int` or `UInt` it crosses as",
+        reason = "kotlin-winrt projects `$name` without the `abiValue: Int` or `UInt` " +
+          "it crosses as",
         boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
       )
     }

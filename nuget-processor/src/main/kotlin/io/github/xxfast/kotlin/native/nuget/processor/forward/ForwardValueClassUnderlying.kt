@@ -158,11 +158,6 @@ internal fun BridgeType.ValueClass.underlyingCs(struct: String, parameter: Strin
   return valueClassUnderlyingOrThrow(struct, property, structName, explicit)
 }
 
-
-/**
- * The C# value of this value class over its underlying's wire value [raw]: the record struct's
- * constructor, or (ADR-245 decision 7) a cast to the CsWinRT enum, which has none.
- */
 /**
  * ADR-245 decision 7: the C# read of the underlying of a non-null [access] that does not refuse
  * `default(V)`: a cast for a CsWinRT enum, its own wire value, else the struct's property.
@@ -171,12 +166,17 @@ internal fun BridgeType.ValueClass.underlyingCs(struct: String, parameter: Strin
 internal fun BridgeType.ValueClass.csharpUnderlyingAccess(
   access: String,
   nullable: Boolean = false,
-): String = if (csharpEnum) {
-  "(${underlying.forwardPublicCsharpType()}${if (nullable) "?" else ""})$access"
-} else {
-  "$access${if (nullable) "?" else ""}.${underlyingPropertyName.replaceFirstChar { it.uppercase() }}"
+): String {
+  val lift: String = if (nullable) "?" else ""
+  if (csharpEnum) return "(${underlying.forwardPublicCsharpType()}$lift)$access"
+  val property: String = underlyingPropertyName.replaceFirstChar { it.uppercase() }
+  return "$access$lift.$property"
 }
 
+/**
+ * The C# value of this value class over its underlying's wire value [raw]: the record struct's
+ * constructor, or (ADR-245 decision 7) a cast to the CsWinRT enum, which has none.
+ */
 internal fun BridgeType.ValueClass.csharpConstruct(raw: String): String =
   if (csharpEnum) "($csharpType)($raw)" else "new $csharpType($raw)"
 

@@ -49,8 +49,8 @@ internal object KotlinWinRTContract {
   const val RUNTIME_EXCEPTION: String = "$RUNTIME_PACKAGE.WinRTRuntimeException"
 
   /**
-   * The exception `kotlin-winrt` throws for `RO_E_CLOSED`, and with no `HRESULT` at all when its own
-   * reference was released before the call; both reach C# as `RO_E_CLOSED`.
+   * The exception `kotlin-winrt` throws for `RO_E_CLOSED`, and with no `HRESULT` at all when its
+   * own reference was released before the call; both reach C# as `RO_E_CLOSED`.
    */
   const val OBJECT_DISPOSED_EXCEPTION: String = "$RUNTIME_PACKAGE.WinRTObjectDisposedException"
 

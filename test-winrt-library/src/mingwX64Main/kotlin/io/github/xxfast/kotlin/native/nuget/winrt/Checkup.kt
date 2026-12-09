@@ -64,7 +64,8 @@ class Checkup(var verdict: ChainValidationResult) {
 
   fun distinct(): Set<ChainValidationResult> = setOf(ChainValidationResult.Untrusted)
 
-  fun contains(values: Set<ChainValidationResult>): Boolean = ChainValidationResult.Revoked in values
+  fun contains(values: Set<ChainValidationResult>): Boolean =
+    ChainValidationResult.Revoked in values
 
   fun byName(): Map<String, ChainValidationResult> = mapOf("oreo" to ChainValidationResult.Revoked)
 
@@ -104,7 +105,8 @@ class Checkup(var verdict: ChainValidationResult) {
   fun judgeLater(): (ChainValidationResult) -> Int = { it.abiValue }
 
   /** A hot flow C# reads and writes. */
-  val held: MutableStateFlow<ChainValidationResult> = MutableStateFlow(ChainValidationResult.Untrusted)
+  val held: MutableStateFlow<ChainValidationResult> =
+    MutableStateFlow(ChainValidationResult.Untrusted)
 
   val state: StateFlow<ChainValidationResult> get() = held
 

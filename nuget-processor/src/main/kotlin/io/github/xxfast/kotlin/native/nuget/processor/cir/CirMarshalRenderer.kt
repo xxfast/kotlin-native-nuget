@@ -248,10 +248,12 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   }
   helper.winrtEnums.forEach { enum ->
     region("        ", enum.regionKey, winrt = true) {
-      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${enum.boxEntry}\")]")
+      val dllImport = "        [DllImport(\"${helper.libraryName}\", " +
+        "CallingConvention = CallingConvention.Cdecl, EntryPoint = "
+      appendLine("$dllImport\"${enum.boxEntry}\")]")
       appendLine("        private static extern IntPtr ${enum.boxName}(${enum.raw} value);")
       appendLine()
-      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${enum.unboxEntry}\")]")
+      appendLine("$dllImport\"${enum.unboxEntry}\")]")
       appendLine("        private static extern ${enum.raw} ${enum.unboxName}(IntPtr handle);")
       appendLine()
     }

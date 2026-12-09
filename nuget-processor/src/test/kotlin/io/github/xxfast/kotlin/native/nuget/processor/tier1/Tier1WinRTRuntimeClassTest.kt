@@ -1071,7 +1071,8 @@ class Tier1WinRTRuntimeClassTest {
           @JvmInline
           ${type("enum(Windows.Storage.FileAttributes;u4)")}
           value class FileAttributes(override val abiValue: UInt) : WinRTUInt32EnumValue {
-            infix fun or(other: FileAttributes): FileAttributes = FileAttributes(abiValue or other.abiValue)
+            infix fun or(other: FileAttributes): FileAttributes =
+              FileAttributes(abiValue or other.abiValue)
 
             companion object Metadata {
               const val TYPE_NAME: String = "Windows.Storage.FileAttributes"
@@ -1095,30 +1096,35 @@ class Tier1WinRTRuntimeClassTest {
       )
     }
 
-    /** An `i4` enum as `kotlin-winrt` 0.1.0 projects `ChainValidationResult`, its entries included. */
+    /** An `i4` enum as `kotlin-winrt` 0.1.0 projects `ChainValidationResult`, entries included. */
     private fun int32Enum(
       pkg: String,
       name: String,
       winrt: String,
       vararg entries: Pair<String, Int>,
       annotated: Boolean = true,
-    ): String =
-      """
+    ): String {
+      val annotation: String =
+        if (annotated) "@WindowsRuntimeType(guidSignature = \"enum($winrt;i4)\")" else ""
+      val members: String = entries
+        .joinToString("\n          ") { (entry, value) -> "val $entry: $name = $name($value)" }
+      return """
       package $pkg
 
       import io.github.composefluent.winrt.runtime.WinRTInt32EnumValue
       import io.github.composefluent.winrt.runtime.WindowsRuntimeType
 
       @JvmInline
-      ${if (annotated) "@WindowsRuntimeType(guidSignature = \"enum($winrt;i4)\")" else ""}
+      $annotation
       value class $name(override val abiValue: Int) : WinRTInt32EnumValue {
         companion object Metadata {
           const val TYPE_NAME: String = "$winrt"
 
-          ${entries.joinToString("\n          ") { (entry, value) -> "val $entry: $name = $name($value)" }}
+          $members
         }
       }
       """.trimIndent()
+    }
 
     /**
      * The C# half of the stubs: the projected classes and the two CsWinRT marshalling entry points
