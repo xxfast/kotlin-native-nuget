@@ -136,7 +136,7 @@ class Playlist {
    */
   suspend fun pair(first: MediaSource, second: MediaSource): Boolean {
     yield()
-    return first.isOpen == second.isOpen
+    return first.uri?.path == second.uri?.path
   }
 
   suspend fun echo(source: MediaSource): MediaSource {
@@ -145,11 +145,11 @@ class Playlist {
   }
 
   /**
-   * Never returns for a source that is not open (Oreo's never is): a cancelled call must release
-   * its argument. Reading `isOpen` proves the argument crossed live.
+   * Never returns for a source with a path (Oreo's has one): a cancelled call must release its
+   * argument. Reading the path, a value no default carries, proves the argument crossed live.
    */
   suspend fun hold(source: MediaSource): Int {
-    if (source.isOpen) return 1
+    if (source.uri?.path.isNullOrEmpty()) return 1
     awaitCancellation()
   }
 
