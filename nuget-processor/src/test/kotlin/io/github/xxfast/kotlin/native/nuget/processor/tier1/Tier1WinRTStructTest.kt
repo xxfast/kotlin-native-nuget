@@ -95,6 +95,13 @@ class Tier1WinRTStructTest {
       "NugetWinRT.ToBytes(size)" in member(cs, "Area("),
       "expected the write in Area:\n${member(cs, "Area(")}",
     )
+    // A nullable element's bytes are minted once, from its present value: `nugetCompileInterop`'s
+    // nullable analysis refuses a second read through a `byte[]?` (CS8604).
+    assertTrue(
+      "x.HasValue ? NugetMarshal.CreateBytes(NugetWinRT.ToBytes(x.Value)) : (IntPtr?)null" in
+        member(cs, "Present("),
+      "expected one present-value write in Present:\n${member(cs, "Present(")}",
+    )
     listOf("new $SIZE(", "new $POINT(", "new $VECTOR(").forEach { absent ->
       assertTrue(absent !in cs, "expected no `$absent`:\n$cs")
     }
@@ -339,6 +346,7 @@ class Tier1WinRTStructTest {
         fun named(): Map<String, SizeInt32> = mapOf("oreo" to window)
         fun lookup(frames: Map<SizeInt32, String>): String? = frames[window]
         fun maybes(): List<SizeInt32?> = listOf(null, window)
+        fun present(sizes: List<SizeInt32?>): Int = sizes.size
         suspend fun later(): SizeInt32 = window
         suspend fun areaLater(size: SizeInt32): Int = size.width
         fun stream(): Flow<SizeInt32> = flowOf(window)

@@ -301,6 +301,13 @@ private fun componentWireExpression(
     // A reference-typed underlying refuses `default(V)` in the unwrap itself, as above.
     val view = ForwardValueClassView(component)
     val underlying: BridgeType = view.chain.last().underlying
+    // ADR-245 decision 9: a nullable struct's bytes are minted from its present value only, read
+    // once; the bytes arm's `== null` test would read them twice, through a nullable C# cannot see.
+    if (view.isNullable && view.chain.last().winrtStruct) {
+      val present: String =
+        ForwardValueClassView(component.unwrapNullable()).csharpUnwrap("$access.Value", null)
+      return "$access.HasValue ? NugetMarshal.CreateBytes($present) : (IntPtr?)null"
+    }
     return componentWireExpression(
       view.csharpUnwrap(access, parameter = null),
       if (view.isNullable) BridgeType.Nullable(underlying) else underlying,
