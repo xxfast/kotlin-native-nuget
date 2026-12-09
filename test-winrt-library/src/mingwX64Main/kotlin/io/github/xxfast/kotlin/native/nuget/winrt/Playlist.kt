@@ -130,6 +130,15 @@ class Playlist {
     return source != null
   }
 
+  /**
+   * Two arguments given in order: a null second one throws in C# after the first is given, and
+   * that first reference must be released, as the call never reaches Kotlin.
+   */
+  suspend fun pair(first: MediaSource, second: MediaSource): Boolean {
+    yield()
+    return first.isOpen == second.isOpen
+  }
+
   suspend fun echo(source: MediaSource): MediaSource {
     yield()
     return source

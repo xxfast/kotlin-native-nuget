@@ -207,6 +207,26 @@ public class AsyncCollectionLeakTests
         }
     }
 
+    // Release site: a `suspend` call's hoisted `Give` freed in its `finally` when a later argument
+    // throws (a null second source) before the call reaches Kotlin.
+    [Fact]
+    public async Task FailedSuspendCall_ReleasesTheArgumentAlreadyGiven()
+    {
+        MediaSource oreo = NewSource("oreo");
+        await AssertBalancedAsync(oreo, () => FailPairs(oreo));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task FailPairs(MediaSource oreo)
+    {
+        using var playlist = new Playlist();
+        for (int i = 0; i < Crossings; i++)
+        {
+            await Assert.ThrowsAnyAsync<ArgumentNullException>(() => playlist.PairAsync(oreo, null!));
+        }
+        Assert.True(await playlist.PairAsync(oreo, oreo));
+    }
+
     // Release site: a null element after a given one. `Give` already ran for Oreo; the list
     // builder's failure path must release it.
     [Fact]
