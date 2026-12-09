@@ -79,7 +79,8 @@ class NugetWinRTPublicTypesTest {
     }
     assertEquals(
       generated,
-      resource.takeIf { it.isFile }?.readText().orEmpty(),
+      // A Windows checkout with core.autocrlf rewrites the resource to CRLF; the loader reads lines.
+      resource.takeIf { it.isFile }?.readText().orEmpty().replace("\r\n", "\n"),
       "expected $resource to be what the pinned references make public; regenerate it with " +
         "NUGET_REGENERATE_WINRT_PUBLIC_TYPES=1",
     )
