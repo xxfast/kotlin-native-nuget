@@ -194,7 +194,7 @@ class Tier1WinRTInterfaceTest {
   @Test
   fun `a throwing receiver take releases the suspend and flow arguments`() {
     val kotlin: String = shelf.generated
-    val receiverTake = "val obj = (receiver).let { nugetTaken ->"
+    val receiverTake = "val obj = (try { (receiver).let { nugetTaken ->"
     listOf("_ibuffer_sum_async", "_ibuffer_watch_collect", "_ibuffer_watch_flow").forEach { name ->
       val exported: String = export(kotlin, name)
       val guard: Int = exported.indexOf("try {")

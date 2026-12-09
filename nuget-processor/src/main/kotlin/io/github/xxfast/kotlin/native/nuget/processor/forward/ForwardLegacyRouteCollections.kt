@@ -2261,7 +2261,12 @@ internal fun ForwardLegacyNames.legacyInvocation(
  * eager ADR-114/ADR-122 lowerings, then ADR-164's presence mask. Evaluated on the caller's thread,
  * so a coroutine only ever captures values.
  */
-internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String = buildString {
+internal fun ForwardLegacyNames.legacyPrelude(
+  parameters: List<String>,
+  // Review of #632: a bound receiver's take (ADR-240), given the pointers it must release if it
+  // throws. It runs after the suspend lambda lowerings and ahead of the parameters' bound takes.
+  receiverTake: ((List<Pair<String, BridgeType>>) -> String)? = null,
+): String = buildString {
   // ADR-210: the suspend lambda lowerings lead, because each builds the holder that takes
   // ownership of a C# key: no other lowering may be able to throw before Kotlin owns every key.
   // ADR-245 slice 5: the bound takes come next, for the same reason: each drops or adopts the
@@ -2276,10 +2281,20 @@ internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String 
   // Review of #632: the takes run one statement at a time, so each releases, if it throws, the
   // pointers of the takes after it, which would otherwise never run.
   val bound: List<Int> = ordered.filter { index -> shapes[index].takesBound() }
+  val received: List<Pair<String, BridgeType>> =
+    bound.map { index -> parameters[index].kotlinIdentifier().trim('`') to shapes[index].boundPlanned() }
+  var receiverTaken: Boolean = receiverTake == null
+  fun takeReceiver() {
+    if (receiverTaken) return
+    receiverTaken = true
+    appendLine(requireNotNull(receiverTake)(received))
+  }
   ordered.forEach { index ->
+    if (asyncSlots[index] == null) takeReceiver()
     val parameter: String = parameters[index]
-    val pending: List<Pair<String, BridgeType>> = bound.dropWhile { it != index }.drop(1)
-      .map { later -> parameters[later].kotlinIdentifier().trim('`') to shapes[later].boundPlanned() }
+    val position: Int = bound.indexOf(index)
+    val pending: List<Pair<String, BridgeType>> =
+      if (position < 0) emptyList() else received.drop(position + 1)
     shapes[index]
       .legacyPrelude(
         parameter.kotlinIdentifier(), loweredLocals[index], asyncSlots[index], hasValueSlots[index],
@@ -2287,6 +2302,7 @@ internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String 
       )
       ?.let { line -> appendLine(line) }
   }
+  takeReceiver()
   val mask: String = mask ?: return@buildString
   var bit = 0
   val terms: List<String> = parameters.mapIndexedNotNull { index, parameter ->
@@ -2297,7 +2313,7 @@ internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String 
 }
 
 /** Whether this parameter's prelude takes a bound argument C# gave ([legacyWireLowering]). */
-private fun ForwardLegacyParameterShape.takesBound(): Boolean =
+internal fun ForwardLegacyParameterShape.takesBound(): Boolean =
   this is ForwardLegacyParameterShape.Wire && planned.unwrapNullable() is BridgeType.BoundInterface
 
 /** The planned type of a parameter [takesBound] is true for. */
