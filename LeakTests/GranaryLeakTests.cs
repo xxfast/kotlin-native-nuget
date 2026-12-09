@@ -266,8 +266,8 @@ public class GranaryLeakTests
     }
 
     // Release site: a list whose second read throws. The error reaches C# through the read's error
-    // slot (it used to abort the host), the error envelope is released, and so is the bridge the
-    // first read already minted.
+    // slot (it used to abort the host), the error envelope is released, and so is the `Stable`
+    // the first read already wrapped (a wrapper has no finalizer: only the read can release it).
     [Trait("Direction", "Reverse")]
     [Fact]
     public Task ListThatFailsPartWay_ReleasesWhatItRead() => AssertNoHandleLeak(BrokenStalls);
@@ -278,7 +278,7 @@ public class GranaryLeakTests
         using var granary = new Granary();
         for (int i = 0; i < 10; i++)
         {
-            Exception thrown = Assert.ThrowsAny<Exception>(() => granary.BrokenStalls());
+            Exception thrown = Assert.ThrowsAny<Exception>(() => granary.BrokenStables());
             Assert.Contains("Billy kicked the second stall down", thrown.Message);
         }
         return Task.CompletedTask;

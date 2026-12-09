@@ -189,12 +189,15 @@ class Granary {
   fun nameTags(): Map<IFeedable, String> =
     residents.withIndex().associate { (position, feedable) -> feedable to "$position" }
 
-  /** Billy in every stall but the second, which throws on read, so C# fails part-way through. */
-  fun brokenStalls(): List<IFeedable> = object : AbstractList<IFeedable>() {
+  /**
+   * A fresh [Stable] in every slot but the second, which throws on read, so C# fails part-way
+   * through. A [Stable] wrapper is released only by the read that built it, never by a cleaner.
+   */
+  fun brokenStables(): List<Stable> = object : AbstractList<Stable>() {
     override val size: Int get() = 3
 
-    override fun get(index: Int): IFeedable =
-      if (index == 1) error("Billy kicked the second stall down") else Billy()
+    override fun get(index: Int): Stable =
+      if (index == 1) error("Billy kicked the second stall down") else Stable()
   }
 
   // Known limitation, pinned rather than intended: each crossing of a C# object is a fresh
