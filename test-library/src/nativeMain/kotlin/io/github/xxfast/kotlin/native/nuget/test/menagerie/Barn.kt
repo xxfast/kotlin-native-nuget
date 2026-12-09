@@ -189,6 +189,19 @@ class Granary {
   fun nameTags(): Map<IFeedable, String> =
     residents.withIndex().associate { (position, feedable) -> feedable to "$position" }
 
+  // Known limitation, pinned rather than intended: each crossing of a C# object is a fresh
+  // reverse proxy with no `equals` or `hashCode` of its own, so Kotlin identity and equality tell
+  // two crossings of one goat apart.
+
+  /** Whether [first] and [second] are one Kotlin object (`===`). */
+  fun sameKotlinObject(first: IFeedable, second: IFeedable): Boolean = first === second
+
+  /** `Set.contains` on a crossed element. */
+  fun flockContains(flock: Set<IFeedable>, feedable: IFeedable): Boolean = feedable in flock
+
+  /** `Map.get` on a crossed key. */
+  fun tagLookup(tags: Map<IFeedable, String>, feedable: IFeedable): String? = tags[feedable]
+
   /** The residents twice, one level of nesting. */
   fun rows(): List<List<IFeedable>> = listOf(residents.toList(), residents.toList())
 

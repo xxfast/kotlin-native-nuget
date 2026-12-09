@@ -127,6 +127,27 @@ public class GranaryTests
         Assert.Equal(1, await granary.CountHousedAsync(Async<IFeedable>(oreo, stray)));
     }
 
+    /// <summary>
+    /// Known limitation, pinned so a change is seen, not intended behaviour: a C# object crossed
+    /// into Kotlin twice is two reverse proxies with no <c>equals</c> of their own, so
+    /// <c>===</c>, <c>Set.contains</c> and <c>Map.get</c> all miss. The COM wire does not share
+    /// it (<c>Playlist.Shelve</c> and <c>IsQueued</c> match a crossed source).
+    /// </summary>
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void KnownLimitation_ACSharpObjectCrossedTwice_IsTwoUnequalKotlinProxies()
+    {
+        using var granary = new Granary();
+        BarnCat oreo = Oreo();
+
+        Assert.False(granary.SameKotlinObject(oreo, oreo));
+        Assert.False(granary.FlockContains(new HashSet<IFeedable> { oreo }, oreo));
+        Assert.Null(granary.TagLookup(new Dictionary<IFeedable, string> { [oreo] = "oreo" }, oreo));
+        // The same C# object is behind both proxies all the same: found again by its name.
+        granary.House([oreo]);
+        Assert.True(granary.IsHoused(oreo));
+    }
+
     [Trait("Direction", "Reverse")]
     [Fact]
     public void Collections_CrossBothWaysAsTheSameGoats()
