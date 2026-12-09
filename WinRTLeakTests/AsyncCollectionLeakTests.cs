@@ -374,18 +374,16 @@ public class AsyncCollectionLeakTests
         }
     }
 
-    // Kotlin handles: every erased result position returns the live count to baseline.
+    // Kotlin handles: every erased result position returns the live count to baseline. Each
+    // crossing owns its playlist, whose coroutine scope is a handle of its own until disposed.
     [Fact]
-    public async Task ErasedResults_ReturnLiveHandlesToBaseline()
+    public Task ErasedResults_ReturnLiveHandlesToBaseline() => AssertNoHandleLeakAsync(ErasedOut);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task ErasedOut()
     {
         using var playlist = new Playlist();
         playlist.Add(Premiere);
-        await AssertNoHandleLeakAsync(() => ErasedOut(playlist));
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task ErasedOut(Playlist playlist)
-    {
         await CollectionsOut(playlist);
         await FlowOut(playlist);
         for (int i = 0; i < Crossings; i++)
@@ -398,15 +396,12 @@ public class AsyncCollectionLeakTests
 
     // Kotlin handles: a result that arrives after C# cancelled is disposed, never stranded.
     [Fact]
-    public async Task ResultAfterCancellation_IsDisposed()
-    {
-        using var playlist = new Playlist();
-        await AssertNoHandleLeakAsync(() => LateResults(playlist));
-    }
+    public Task ResultAfterCancellation_IsDisposed() => AssertNoHandleLeakAsync(LateResults);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task LateResults(Playlist playlist)
+    private static async Task LateResults()
     {
+        using var playlist = new Playlist();
         var late = new List<Task<MediaSource>>();
         for (int i = 0; i < 5; i++)
         {
@@ -416,24 +411,36 @@ public class AsyncCollectionLeakTests
         }
         foreach (Task<MediaSource> task in late)
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+            await CompletedOrCancelled(task);
         }
         // `late` returns after 300 ms whatever C# did; give every result time to arrive.
         await Task.Delay(1000);
     }
 
+    /// <summary>
+    /// A body that ignores cancellation (`NonCancellable`) still hands its result back, which C#
+    /// reads like any other; one that observes it cancels. Either way nothing may be stranded.
+    /// </summary>
+    private static async Task CompletedOrCancelled(Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     // Kotlin handles: a flow cancelled mid-emission.
     [Fact]
-    public async Task CancelledFlow_ReturnsLiveHandlesToBaseline()
+    public Task CancelledFlow_ReturnsLiveHandlesToBaseline() => AssertNoHandleLeakAsync(Interrupted);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task Interrupted()
     {
         using var playlist = new Playlist();
         playlist.Add(Premiere);
-        await AssertNoHandleLeakAsync(() => Interrupted(playlist));
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task Interrupted(Playlist playlist)
-    {
         for (int i = 0; i < Crossings; i++)
         {
             await Drain(playlist.Endless(Premiere), limit: 3);

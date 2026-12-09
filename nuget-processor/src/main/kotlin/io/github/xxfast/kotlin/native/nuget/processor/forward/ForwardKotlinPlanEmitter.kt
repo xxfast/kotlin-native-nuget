@@ -2969,8 +2969,20 @@ private fun narrowComponentLowering(type: BridgeType, wire: String): String {
  * ADR-240: the ordinary route's lowering of one [planned] wire slot [name] (and its has-value slot,
  * when it fans out), for a legacy `suspend` or `Flow` parameter. The value-class re-wrap is the
  * caller's, inside the launch.
+ *
+ * ADR-245 slice 5: a bound argument is taken, not only read: the legacy routes have no call-site
+ * `finally` ([kotlinReleasing]) to drop the reference C# gave, so the read drops it itself.
  */
-internal fun legacyWireLowering(name: String, planned: BridgeType, hasValue: String?): String =
-  underlyingArgument(
+internal fun legacyWireLowering(name: String, planned: BridgeType, hasValue: String?): String {
+  val bound: BridgeType.BoundInterface? = planned.unwrapNullable() as? BridgeType.BoundInterface
+  if (bound != null) {
+    return if (planned is BridgeType.Nullable) {
+      "$name?.let { ${bound.kotlinTakeExpression("it")} }"
+    } else {
+      bound.kotlinTakeExpression(name)
+    }
+  }
+  return underlyingArgument(
     ForwardPublicParameter(name, planned, hasValueSlot = hasValue ?: "${name}HasValue"),
   )
+}

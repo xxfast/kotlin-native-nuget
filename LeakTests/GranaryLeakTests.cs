@@ -235,7 +235,14 @@ public class GranaryLeakTests
             using var cancellation = new CancellationTokenSource();
             Task<Test.Menagerie.IFeedable> late = granary.LateAsync(cancellation.Token);
             cancellation.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => late);
+            // Billy ignores the cancellation (`NonCancellable`), so the result may still arrive.
+            try
+            {
+                _ = await late;
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
         // `late` returns after 300 ms whatever C# did; give every result time to arrive.
         await Task.Delay(1000);

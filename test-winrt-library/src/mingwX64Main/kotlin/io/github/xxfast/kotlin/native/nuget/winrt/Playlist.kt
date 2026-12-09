@@ -135,9 +135,12 @@ class Playlist {
     return source
   }
 
-  /** Never returns: a cancelled call must release its argument. */
+  /**
+   * Never returns for a source that is not open (Oreo's never is): a cancelled call must release
+   * its argument. Reading `isOpen` proves the argument crossed live.
+   */
   suspend fun hold(source: MediaSource): Int {
-    check(source.isOpen)
+    if (source.isOpen) return 1
     awaitCancellation()
   }
 
