@@ -515,8 +515,9 @@ class Tier1WinRTRuntimeClassTest {
 
   /**
    * A runtime class the classifier reached only inside a member that skips (its parameter, beside
-   * a struct result) still arms `Any` with the WinRT probe and adoption, which call `NugetWinRT`:
-   * the helper comes with them, or a Windows consumer fails with `CS0103` (found in slice 6).
+   * an API contract marker result) still arms `Any` with the WinRT probe and adoption, which call
+   * `NugetWinRT`: the helper comes with them, or a Windows consumer fails with `CS0103` (found in
+   * slice 6).
    */
   @Test
   fun `a runtime class reached only by a skipped member still compiles`() {
@@ -525,12 +526,12 @@ class Tier1WinRTRuntimeClassTest {
         "Fixture.kt" to """
           package tier1.winrtreached
 
-          import windows.foundation.Point
+          import windows.foundation.FoundationContract
           import windows.media.core.MediaSource
 
           class Desk {
             fun title(): String = "Mylo"
-            fun corner(source: MediaSource): Point = error("none")
+            fun corner(source: MediaSource): FoundationContract = error("none")
           }
         """.trimIndent(),
       ),
@@ -561,9 +562,10 @@ class Tier1WinRTRuntimeClassTest {
   }
 
   /**
-   * Later slices: an enum (slice 7) and a struct (slice 8) still skip cleanly with a named
-   * diagnostic, the build does not break, and nothing of the member reaches either side. A runtime
-   * class at a `suspend`, collection or `Result` position binds since slice 5.
+   * A kind no slice carries (an API contract marker) still skips cleanly with a named diagnostic,
+   * the build does not break, and nothing of the member reaches either side. A runtime class at a
+   * `suspend`, collection or `Result` position binds since slice 5, an enum since slice 7 and a
+   * struct since slice 8.
    */
   @Test
   fun `later-slice kinds skip cleanly and never break the build`() {
@@ -572,12 +574,14 @@ class Tier1WinRTRuntimeClassTest {
         "Fixture.kt" to """
           package tier1.winrtlater
 
+          import windows.foundation.FoundationContract
           import windows.foundation.Point
           import windows.media.core.MediaSource
           import windows.security.cryptography.certificates.ChainValidationResult
 
           class Projector {
             fun title(): String = "Oreo and Mylo"
+            fun contract(): FoundationContract = error("none")
             fun corner(): Point = error("none")
             fun verdict(): ChainValidationResult = error("none")
             suspend fun openLater(): MediaSource = error("none")
@@ -594,17 +598,17 @@ class Tier1WinRTRuntimeClassTest {
     assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
     val cs: String = code(result.generatedCSharp)
     assertTrue("public string Title()" in cs, "expected the plain member to bind:\n$cs")
-    // Slice 8's struct, by its exact code (the slice 4 test gap).
+    // A contract marker, by its exact code (the slice 4 test gap).
     assertTrue(
       result.kspWarnings.any { warning ->
-        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "Projector.corner" in warning
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "Projector.contract" in warning
       },
-      "expected SKIPPED_WINRT_UNSUPPORTED_SHAPE for corner; kspWarnings=${result.kspWarnings}",
+      "expected SKIPPED_WINRT_UNSUPPORTED_SHAPE for contract; kspWarnings=${result.kspWarnings}",
     )
-    assertTrue(" Corner(" !in cs, "expected corner absent:\n$cs")
+    assertTrue(" Contract(" !in cs, "expected contract absent:\n$cs")
     // Slice 5: a runtime class at a `suspend`, collection or `Result` position binds; slice 7: an
-    // enum binds.
-    listOf("OpenLaterAsync(", "Reels(", "Attempt(", "Verdict(").forEach { head ->
+    // enum binds; slice 8: a struct binds.
+    listOf("OpenLaterAsync(", "Reels(", "Attempt(", "Verdict(", "Corner(").forEach { head ->
       assertTrue(" $head" in cs, "expected `$head` to bind:\n$cs")
     }
   }

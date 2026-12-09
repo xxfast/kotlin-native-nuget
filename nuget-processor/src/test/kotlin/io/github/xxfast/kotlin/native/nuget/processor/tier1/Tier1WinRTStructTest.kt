@@ -57,7 +57,7 @@ class Tier1WinRTStructTest {
       "public int Total(IReadOnlyList<$SIZE> sizes)",
       "public IReadOnlySet<$SIZE> Distinct(IReadOnlySet<$SIZE> sizes)",
       "public IReadOnlyDictionary<string, $SIZE> Named()",
-      "public string? Lookup(IReadOnlyDictionary<$SIZE, string> windows)",
+      "public string? Lookup(IReadOnlyDictionary<$SIZE, string> frames)",
       "public IReadOnlyList<$SIZE?> Maybes()",
       "public Task<$SIZE> LaterAsync(",
       "public Task<int> AreaLaterAsync($SIZE size",
@@ -144,12 +144,16 @@ class Tier1WinRTStructTest {
     }
   }
 
-  /** A package segment that is a Kotlin keyword is escaped wherever the Kotlin spells the struct. */
+  /**
+   * kotlin-winrt declares `package windows.media.`import``, but `import` is a soft keyword: the
+   * generated Kotlin spells the struct bare wherever it names it, and still compiles.
+   */
   @Test
   fun `a struct in a keyword package compiles`() {
+    val progress: String = export(matrix.generated, "__perch_progress")
     assertTrue(
-      "windows.media.`import`.PhotoImportProgress" in matrix.generated,
-      "expected the escaped FQN in the Kotlin",
+      "windows.media.import.PhotoImportProgress.Metadata" in progress,
+      "expected the adapter in progress:\n$progress",
     )
     assertTrue(matrix.compiledClean, "expected the Kotlin to compile: ${matrix.compileErrors}")
   }
@@ -333,7 +337,7 @@ class Tier1WinRTStructTest {
         fun total(sizes: List<SizeInt32>): Int = sizes.size
         fun distinct(sizes: Set<SizeInt32>): Set<SizeInt32> = sizes
         fun named(): Map<String, SizeInt32> = mapOf("oreo" to window)
-        fun lookup(windows: Map<SizeInt32, String>): String? = windows[window]
+        fun lookup(frames: Map<SizeInt32, String>): String? = frames[window]
         fun maybes(): List<SizeInt32?> = listOf(null, window)
         suspend fun later(): SizeInt32 = window
         suspend fun areaLater(size: SizeInt32): Int = size.width

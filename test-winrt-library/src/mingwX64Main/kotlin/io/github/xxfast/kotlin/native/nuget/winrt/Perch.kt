@@ -123,7 +123,7 @@ class Perch(var spot: Point) {
 
   fun named(): Map<String, SizeInt32> = mapOf("oreo" to SizeInt32(11, 12))
 
-  fun lookup(windows: Map<SizeInt32, String>): String? = windows[SizeInt32(640, 480)]
+  fun lookup(frames: Map<SizeInt32, String>): String? = frames[SizeInt32(640, 480)]
 
   fun maybes(): List<SizeInt32?> = listOf(SizeInt32(7, 8), null)
 
