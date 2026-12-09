@@ -78,6 +78,41 @@ class Tier1WinRTReviewFixTest {
     assertTrue(build.succeeded, "expected the C# to compile under the gate: ${build.log}")
   }
 
+  /**
+   * Review item 6: the only WinRT type a module names sits in a member that skips (a suspend lambda
+   * whose nested lambda is refused). The classifier still reached it, so the `Any` arms call
+   * `NugetWinRT`, and the helper must come with them though no member names a projected type.
+   */
+  @Test
+  fun `a WinRT type only a skipped member names still brings the NugetWinRT helper`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.dangling
+
+          import windows.media.core.MediaSource
+
+          class Parrot {
+            fun echo(value: Any?): Any? = value
+            fun listen(handler: suspend (MediaSource, () -> Unit) -> Unit) {}
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(
+      result.kspWarnings.any { warning -> "Parrot.listen" in warning },
+      "expected `listen` to skip; kspWarnings=${result.kspWarnings}",
+    )
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(result), CSWINRT_STUBS, GATE)
+    assertTrue(build.succeeded, "expected the C# to compile under the gate: ${build.log}")
+  }
+
   private companion object {
     const val MEDIA_ARGS: String = "Windows.Media.PlaybackRateChangeRequestedEventArgs"
     const val PLAY_TO_ARGS: String = "Windows.Media.PlayTo.PlaybackRateChangeRequestedEventArgs"
