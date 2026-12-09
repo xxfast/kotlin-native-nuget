@@ -39,7 +39,8 @@ public class GranaryTests
         }
     }
 
-    private static async Task<List<T>> Collect<T>(IAsyncEnumerable<T> flow, int limit = int.MaxValue)
+    private static async Task<List<T>> Collect<T>(
+        IAsyncEnumerable<T> flow, int limit = int.MaxValue)
     {
         var items = new List<T>();
         await foreach (T item in flow)
@@ -56,12 +57,22 @@ public class GranaryTests
     {
         using var granary = new Granary();
 
-        Assert.Equal(typeof(IReadOnlyList<IFeedable>), StaticType(granary.Residents()));
-        Assert.Equal(typeof(IReadOnlySet<IFeedable>), StaticType(granary.Flock()));
-        Assert.Equal(typeof(IReadOnlyDictionary<IFeedable, string>), StaticType(granary.NameTags()));
+        Assert.Equal(
+            typeof(IReadOnlyList<IFeedable>),
+            StaticType(granary.Residents()));
+        Assert.Equal(
+            typeof(IReadOnlySet<IFeedable>),
+            StaticType(granary.Flock()));
+        Assert.Equal(
+            typeof(IReadOnlyDictionary<IFeedable, string>),
+            StaticType(granary.NameTags()));
         Assert.Equal(typeof(Task<IFeedable>), typeof(Granary).GetMethod("FetchAsync")!.ReturnType);
-        Assert.Equal(typeof(KotlinFlow<IFeedable>), StaticType(granary.Parade()));
-        Assert.Equal(typeof(KotlinStateFlow<IFeedable?>), StaticType(granary.Newest));
+        Assert.Equal(
+            typeof(KotlinFlow<IFeedable>),
+            StaticType(granary.Parade()));
+        Assert.Equal(
+            typeof(KotlinStateFlow<IFeedable?>),
+            StaticType(granary.Newest));
     }
 
     [Trait("Direction", "Reverse")]
@@ -134,7 +145,9 @@ public class GranaryTests
         Assert.False(granary.IsFlocked(new HashSet<IFeedable> { oreo }, mylo));
         Assert.Same(mylo, granary.Stalls()["1"]);
         Assert.Equal("0", granary.NameTags()[oreo]);
-        Assert.Equal("mylo", granary.TagOf(new Dictionary<IFeedable, string> { [mylo] = "mylo" }, mylo));
+        Assert.Equal(
+            "mylo",
+            granary.TagOf(new Dictionary<IFeedable, string> { [mylo] = "mylo" }, mylo));
         Assert.Same(mylo, granary.Rows()[1][1]);
     }
 
@@ -176,7 +189,9 @@ public class GranaryTests
             await Task.Yield();
             return oreo;
         }));
-        Assert.Equal(2, await granary.AwaitAllAsync(_ => Task.FromResult<IReadOnlyList<IFeedable>>([mylo])));
+        Assert.Equal(
+            2,
+            await granary.AwaitAllAsync(_ => Task.FromResult<IReadOnlyList<IFeedable>>([mylo])));
         Assert.Equal(3, granary.Gather(() => [oreo]));
         IReadOnlyList<IFeedable>? seen = null;
         granary.InspectAll(goats => seen = goats);
@@ -194,6 +209,12 @@ public class GranaryTests
         public IReadOnlyList<IFeedable> Herd() => [goat, goat];
 
         public KotlinFlow<IFeedable> Watch() => KotlinFlow<IFeedable>.From(Async(goat, goat));
+
+        public void Dispose()
+        {
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Trait("Direction", "Reverse")]

@@ -16,6 +16,7 @@ import com.google.devtools.ksp.symbol.Variance
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardWriteClassifier
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isErasable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCollectionCreate
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyWireUnderlyingShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
@@ -406,6 +407,8 @@ internal fun classifyMutableStateFlowElement(elementType: KSType?): MutableState
     if (bounds.size > 1 || declaration.isTrampolined()) return MutableStateFlowElement.ReadOnly
     return MutableStateFlowElement.Boxed(bounds, declaration.hasNullableBound())
   }
+  // ADR-245 slice 5: a bound element writes as its own box, which its `BoundBoxers` entry gives.
+  boundStateFlowElement(elementType)?.let { bound -> return bound }
   val simpleName: String = declaration.simpleName.asString()
   if (KOTLIN_TO_CSHARP_PARAM.containsKey(simpleName)) return MutableStateFlowElement.Scalar
   // ADR-240: the narrow stdlib types write on their ticks or text wire.
@@ -536,7 +539,10 @@ internal fun readOnlyMutableStateFlowElement(
   elementType: KSType?,
 ): MutableStateFlowReadOnlyElement? {
   // ADR-240: a bare `ByteArray`, a collection or a plain interface the write seam mints is settable.
-  if (classifyMutableStateFlowElement(elementType) is MutableStateFlowElement.Minted) return null
+  // ADR-245 slice 5: and a bound C# interface, written as its own box.
+  val writes: MutableStateFlowElement = classifyMutableStateFlowElement(elementType)
+  if (writes is MutableStateFlowElement.Minted) return null
+  if (writes is MutableStateFlowElement.Boxed) return null
   val declaration: KSDeclaration = elementType?.expandAliases()?.declaration ?: return null
   val container = "the write seam does not build its wire container"
   return when (declaration.qualifiedName?.asString()) {
@@ -1359,6 +1365,20 @@ private val WIRE_UNDERLYING_NAMES: Set<String> = NARROW_STATE_FLOW_ELEMENTS + se
   "kotlin.collections.MutableList", "kotlin.collections.MutableSet",
   "kotlin.collections.MutableMap",
 )
+
+/**
+ * ADR-245 slice 5: the [MutableStateFlowElement.Boxed] a bound element (a `kotlin-winrt` runtime
+ * class, or a bound C# interface with a mint bridge) writes as, or null. Read through the
+ * module's one classifier ([ForwardWriteClassifier]), the only place that knows a bound type.
+ */
+private fun boundStateFlowElement(elementType: KSType?): MutableStateFlowElement.Boxed? {
+  val classifier: ForwardBridgeTypeClassifier = ForwardWriteClassifier.current ?: return null
+  val type: KSType = elementType ?: return null
+  val bound: BridgeType.BoundInterface =
+    classifier.classify(type).unwrapNullable() as? BridgeType.BoundInterface ?: return null
+  if (!bound.isErasable()) return null
+  return MutableStateFlowElement.Boxed(listOf(bound.qualifiedName), nullable = false)
+}
 
 /**
  * ADR-240: the [MutableStateFlowElement.Minted] a `MutableStateFlow`/`MutableSharedFlow` element

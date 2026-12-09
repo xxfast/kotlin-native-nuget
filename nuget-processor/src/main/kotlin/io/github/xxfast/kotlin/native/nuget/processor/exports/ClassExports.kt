@@ -40,7 +40,6 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardPlanSkipRea
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardSkipPosition
 import io.github.xxfast.kotlin.native.nuget.processor.forward.diagnosticHint
 import io.github.xxfast.kotlin.native.nuget.processor.forward.diagnosticReason
-import io.github.xxfast.kotlin.native.nuget.processor.forward.laterSliceWinRTRefusal
 import io.github.xxfast.kotlin.native.nuget.processor.forward.skipDetail
 import io.github.xxfast.kotlin.native.nuget.processor.forward.skipReason
 import io.github.xxfast.kotlin.native.nuget.processor.forward.toDiagnosticKind
@@ -240,13 +239,11 @@ internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
       )
     }
     // A payload C# declares nothing for (a dependency type outside the export scope) was spelled
-    // anyway, by its bare simple name (`Action<MediaSource>`, CS0246); a WinRT one crosses only on
-    // the plan's callback (ADR-245). Refused for the classifier's own reason, as at a parameter.
+    // anyway, by its bare simple name (`Action<MediaSource>`, CS0246). Refused for the classifier's
+    // own reason, as at a parameter.
     val unspellable: BridgeType.Unsupported? = arguments.dropLast(1)
       .firstNotNullOfOrNull { argument ->
-        val classified: BridgeType = classifier.classify(argument)
-        classified.laterSliceWinRTRefusal()
-          ?: classified.unwrapNullable() as? BridgeType.Unsupported
+        classifier.classify(argument).unwrapNullable() as? BridgeType.Unsupported
       }
     val unspellableReason: ForwardPlanSkipReason? = unspellable?.skipReason()
     if (unspellable != null && unspellableReason != null) {

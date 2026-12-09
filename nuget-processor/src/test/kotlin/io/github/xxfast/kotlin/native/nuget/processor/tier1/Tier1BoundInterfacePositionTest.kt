@@ -1007,7 +1007,7 @@ class Tier1BoundInterfacePositionTest {
       "Task<$feedable?> ServeAsync(",
       "KotlinFlow<$feedable> Watch()",
       "KotlinFlow<$feedable?> Queue",
-      "public static Task<$feedable> FillAsync(",
+      "public Task<$feedable> FillAsync(",
     ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
     // The erased reads go through the GCHandle wire's own boxer and unboxer entries.
     listOf("NugetMarshal.FromHandle<$feedable>(", "[typeof($feedable)] = ").forEach { expected ->

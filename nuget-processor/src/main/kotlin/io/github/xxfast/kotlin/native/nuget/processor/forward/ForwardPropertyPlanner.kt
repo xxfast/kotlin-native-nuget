@@ -1693,7 +1693,10 @@ internal class ForwardPropertyPlanner(
     BridgeType.ByteArray -> true
     // ADR-212: a `T` element reads back through `FromHandle<T>`, as `isBridgeableComponent` admits.
     is BridgeType.TypeParameter -> true
-    BridgeType.Unit, is BridgeType.BoundInterface, is BridgeType.SpecializedProtocol,
+    // ADR-245 slice 5: a bound element reads through its unboxer, as `isBridgeableComponent`
+    // admits.
+    is BridgeType.BoundInterface -> isErasable()
+    BridgeType.Unit, is BridgeType.SpecializedProtocol,
     is BridgeType.RawCollection, is BridgeType.RawKSType, is BridgeType.Unsupported -> false
   }
 

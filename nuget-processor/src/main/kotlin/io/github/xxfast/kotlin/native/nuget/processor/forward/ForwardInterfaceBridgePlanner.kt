@@ -287,6 +287,7 @@ private fun KSType.boundAsyncRefusal(
   classifier: ForwardBridgeTypeClassifier,
 ): Pair<String, String>? =
   (classifier.classify(this).unwrapNullable() as? BridgeType.BoundInterface)
+    ?.takeUnless { bound -> bound.isErasable() }
     ?.wire
     ?.asyncSlotRefusal()
 

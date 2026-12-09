@@ -6,10 +6,11 @@ namespace LeakTests;
 
 /// <summary>
 /// ADR-245 slice 5 on the GCHandle wire, counted. A C# goat handed to Kotlin is held by a
-/// GCHandle, which <c>NugetMarshal.LiveHandles</c> cannot see (ADR-120 counts StableRefs), so the
-/// proof for the C#-to-Kotlin direction is the goat itself: once Kotlin drops it and both collectors
-/// run, it must be gone. The Kotlin-to-C# direction mints StableRefs (Billy's bridges, the erased
-/// boxes), so those rows assert the live count, exactly. Each row names the release site.
+/// GCHandle, which <c>NugetMarshal.LiveHandles</c> cannot see (ADR-120 counts StableRefs), so
+/// the proof for the C#-to-Kotlin direction is the goat itself: once Kotlin drops it and both
+/// collectors run, it must be gone. The Kotlin-to-C# direction mints StableRefs (Billy's bridges,
+/// the erased boxes), so those rows assert the live count, exactly. Each row names the release
+/// site.
 /// </summary>
 public class GranaryLeakTests
 {
@@ -172,17 +173,25 @@ public class GranaryLeakTests
     [Trait("Direction", "Reverse")]
     [Fact]
     public Task FlowsAndSlots_FreeEveryElement() =>
-        AssertCollected(FlowsAndSlots, "a Flow element's or a slot result's GCHandle was never freed");
+        AssertCollected(
+            FlowsAndSlots, "a Flow element's or a slot result's GCHandle was never freed");
 
     private sealed class Caretaker(Test.Menagerie.IFeedable goat) : ICaretaker
     {
-        public Task<Test.Menagerie.IFeedable> FetchAsync(CancellationToken cancellationToken = default) =>
+        public Task<Test.Menagerie.IFeedable> FetchAsync(
+            CancellationToken cancellationToken = default) =>
             Task.FromResult(goat);
 
         public IReadOnlyList<Test.Menagerie.IFeedable> Herd() => [goat];
 
         public KotlinFlow<Test.Menagerie.IFeedable> Watch() =>
             KotlinFlow<Test.Menagerie.IFeedable>.From(Async(goat));
+
+        public void Dispose()
+        {
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -197,7 +206,8 @@ public class GranaryLeakTests
             _ = granary.Newest.Value;
             await granary.CountHousedAsync(Async<Test.Menagerie.IFeedable>(goat, goat));
             await granary.AwaitAsync(_ => Task.FromResult<Test.Menagerie.IFeedable>(goat));
-            await granary.AwaitAllAsync(_ => Task.FromResult<IReadOnlyList<Test.Menagerie.IFeedable>>([goat]));
+            await granary.AwaitAllAsync(
+                _ => Task.FromResult<IReadOnlyList<Test.Menagerie.IFeedable>>([goat]));
             granary.Gather(() => [goat]);
             granary.Clear();
             var caretaker = new Caretaker(goat);

@@ -86,8 +86,9 @@ internal fun csharpClaim(slot: String, parameter: String, read: (String) -> Stri
 
 /**
  * The reason and hint a C# implementer bridge refuses a slot with when it awaits or emits a value
- * on this wire (ADR-245: no bound type crosses as a `suspend` result or a `Flow` element yet). Per
- * wire, so a WinRT runtime class is never called a C# interface.
+ * on this wire that it cannot carry erased (ADR-245 slice 5: only a GCHandle interface with no mint
+ * bridge, see [isErasable]; every COM type is erasable, so its arm is never reached). Per wire, so
+ * a WinRT runtime class is never called a C# interface.
  */
 internal fun BoundWire.asyncSlotRefusal(): Pair<String, String> = when (this) {
   BoundWire.GcHandle ->
@@ -440,42 +441,9 @@ internal fun Collection<BoundWire>.kotlinImports(): List<String> = distinct().fl
 }.distinct()
 
 /**
- * ADR-245 decision 13: the refusal a position slice 4 does not cross (a `suspend` result or
- * parameter, a `Flow` element, a `Result` payload, any legacy route) gives a COM value this type
- * is or holds, carrying `WINRT_UNSUPPORTED_SHAPE` for the skip; null when it holds none. The
- * GCHandle wire keeps whatever those positions already do with it.
- */
-internal fun BridgeType.laterSliceWinRTRefusal(): BridgeType.Unsupported? =
-  boundInterfaceComponents().firstNotNullOfOrNull { bound ->
-    when (bound.wire) {
-      BoundWire.GcHandle -> null
-      is BoundWire.Com -> BridgeType.Unsupported(
-        rendered = bound.qualifiedName,
-        reason = "a WinRT type at a position a later slice carries",
-        winrtRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-      )
-    }
-  }
-
-/**
- * ADR-245 decision 13: [laterSliceWinRTRefusal] for the values a `suspend` lambda or a `Flow`
- * source parameter carries, which the plan otherwise binds wherever it reaches (ADR-210). Null
- * for every other type.
- */
-internal fun BridgeType.asyncWinRTRefusal(): BridgeType.Unsupported? {
-  val inner: BridgeType = unwrapNullable()
-  val carried: List<BridgeType> = (inner as? BridgeType.AsyncCallback)
-    ?.let { it.parameters + it.result }
-    ?: (inner as? BridgeType.FlowSource)?.let { listOf(it.element) }
-    ?: return null
-  return carried.firstNotNullOfOrNull { value -> value.laterSliceWinRTRefusal() }
-}
-
-/**
  * ADR-245 decision 13: why a bound value skips at a position no route marshals, by wire. The
- * GCHandle wire names the position (or the missing mint bridge); a COM value's later-slice
- * positions (a collection element, a `suspend` or `Flow` value, `Result`, `Any`) are shapes
- * slice 4 does not cross.
+ * GCHandle wire names the position (or the missing mint bridge); a COM value at one is a shape no
+ * route carries (a collection nested past one level, a WinRT type no `Any` arm reaches).
  */
 internal fun BridgeType.BoundInterface.positionSkipReason(): ForwardPlanSkipReason = when (wire) {
   BoundWire.GcHandle ->
@@ -483,3 +451,14 @@ internal fun BridgeType.BoundInterface.positionSkipReason(): ForwardPlanSkipReas
     else ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE
   is BoundWire.Com -> ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE
 }
+
+/**
+ * ADR-245 slice 5: whether this bound type crosses erased (a collection element, a `suspend` or
+ * `Flow` value), as a plain Kotlin handle its `BoundBoxers` entry gives and its unboxer takes. A
+ * GCHandle value going out needs a mint bridge (ADR-085), so only an implementable one does.
+ */
+internal fun BridgeType.BoundInterface.isErasable(): Boolean = when (wire) {
+  BoundWire.GcHandle -> implementable
+  is BoundWire.Com -> true
+}
+

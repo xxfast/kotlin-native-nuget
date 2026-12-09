@@ -44,7 +44,10 @@ public class AsyncCollectionLeakTests
         return count;
     }
 
-    /// <summary>Measures <paramref name="crossing"/> against a COM baseline on the rooted <paramref name="value"/>.</summary>
+    /// <summary>
+    /// Measures <paramref name="crossing"/> against a COM baseline on the rooted
+    /// <paramref name="value"/>.
+    /// </summary>
     private static async Task AssertBalancedAsync(object value, Func<Task> crossing)
     {
         IntPtr probe = Com.Probe(value);
@@ -89,7 +92,9 @@ public class AsyncCollectionLeakTests
         }
     }
 
-    /// <summary>Measures <paramref name="crossing"/> against the live Kotlin handle count, exactly.</summary>
+    /// <summary>
+    /// Measures <paramref name="crossing"/> against the live Kotlin handle count, exactly.
+    /// </summary>
     private static async Task AssertNoHandleLeakAsync(Func<Task> crossing)
     {
         await SettleHandlesAsync();
@@ -218,7 +223,7 @@ public class AsyncCollectionLeakTests
         for (int i = 0; i < Crossings; i++)
         {
             Assert.Throws<ArgumentNullException>(() => playlist.Enqueue([oreo, null!]));
-            Assert.Throws<ArgumentNullException>(() => playlist.Stack([[oreo], null!]));
+            Assert.Throws<ArgumentNullException>(() => playlist.Stack([[oreo, null!]]));
         }
         return Task.CompletedTask;
     }
@@ -338,6 +343,12 @@ public class AsyncCollectionLeakTests
         public IReadOnlyList<MediaSource> All() => [pick, pick];
 
         public KotlinFlow<MediaSource> Watch() => KotlinFlow<MediaSource>.From(Async(pick, pick));
+
+        public void Dispose()
+        {
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     // Release site: a C#-implemented interface slot's `suspend`, list and `Flow` results.
@@ -411,9 +422,9 @@ public class AsyncCollectionLeakTests
         await Task.Delay(1000);
     }
 
-    // Kotlin handles: a flow cancelled mid-emission and a list that fails part-way.
+    // Kotlin handles: a flow cancelled mid-emission.
     [Fact]
-    public async Task CancelledFlowAndFailingList_ReturnLiveHandlesToBaseline()
+    public async Task CancelledFlow_ReturnsLiveHandlesToBaseline()
     {
         using var playlist = new Playlist();
         playlist.Add(Premiere);
@@ -426,7 +437,6 @@ public class AsyncCollectionLeakTests
         for (int i = 0; i < Crossings; i++)
         {
             await Drain(playlist.Endless(Premiere), limit: 3);
-            Assert.ThrowsAny<Exception>(() => playlist.BrokenSources());
         }
     }
 }

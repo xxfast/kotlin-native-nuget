@@ -1,5 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.tier1
 
+import io.github.xxfast.kotlin.native.nuget.ForwardPackageProducer
+import io.github.xxfast.kotlin.native.nuget.stageForwardInterop
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.CSWINRT_STUBS
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
@@ -28,11 +30,14 @@ class Tier1WinRTAsyncCollectionTest {
     }
   }
 
-  /** The COM wire's C# compiles for both CsWinRT generations. */
+  /**
+   * The COM wire's C# compiles for both CsWinRT generations, staged as the single Windows producer
+   * (ADR-246 rule (a)) and read with the gate defined, as a `-windows` consumer reads it.
+   */
   @Test
   fun `the COM wire compiles for CsWinRT 2 and 3`() {
-    listOf("", "CSWINRT3_0").forEach { defines ->
-      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(com, CSWINRT_STUBS, defines)
+    listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(com), CSWINRT_STUBS, defines)
       assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
     }
   }
@@ -49,15 +54,12 @@ class Tier1WinRTAsyncCollectionTest {
     assertTrue("Windows.Media" !in floor, "expected no WinRT spelling in the floor view:\n$floor")
     listOf(
       "public static T FromHandle<T>(",
-      "public static IntPtr Wrap<T>(",
+      "internal static IntPtr Wrap<T>(",
       "internal static object? ReadAny(",
       "CollectionWriters",
     ).forEach { kept -> assertTrue(kept in floor, "expected `$kept` in the floor view:\n$floor") }
-    val interop: String = com.generatedFiles.keys.single { it.endsWith("Interop.cs") }
-    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(
-      com.copy(generatedFiles = com.generatedFiles + (interop to floor)),
-      "",
-    )
+    // The staged file read without the gate, as a `net10.0` consumer reads it.
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(com), "")
     assertTrue(build.succeeded, "expected the floor view to compile: ${build.log}")
   }
 
@@ -132,6 +134,56 @@ class Tier1WinRTAsyncCollectionTest {
         assertTrue(absent !in text, "expected no `$absent`:\n$text")
       }
     }
+  }
+
+  /**
+   * The shapes past the slice's list (a list nested two levels, a nullable map key or set
+   * element, a value class over the type in a list, a `Flow` of lists or maps, a
+   * `MutableSharedFlow`, a stored listener pair) never break the build: each binds and compiles,
+   * or skips with a named code, on both wires.
+   */
+  @Test
+  fun `awkward shapes bind or skip by name on both wires`() {
+    val runs: List<Pair<Tier1Result, String>> =
+      listOf(awkwardCom to "tier1.winrtodd.", awkwardBound to "tier1.boundodd.")
+    runs.forEach { (run, pkg) ->
+      assertTrue(run.kspErrors.isEmpty(), "expected no error in $pkg; kspErrors=${run.kspErrors}")
+      assertTrue(run.compiledClean, "expected the Kotlin to compile: ${run.compileErrors}")
+      val unnamed: List<String> = run.kspWarnings.filter { warning ->
+        pkg in warning && "Skipping" in warning && "[nuget:SKIPPED_" !in warning
+      }
+      assertTrue(unnamed.isEmpty(), "expected every skip in $pkg to carry its code: $unnamed")
+    }
+    listOf(GATE, "$GATE;CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild =
+        Tier1CSharpCompile.compile(staged(awkwardCom), CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+    val floor: Tier1CSharpBuild = Tier1CSharpCompile.compile(staged(awkwardCom), "")
+    assertTrue(floor.succeeded, "expected the floor view to compile: ${floor.log}")
+    val bound: Tier1CSharpBuild = Tier1CSharpCompile.compile(awkwardBound, CONSUMER_FEEDABLE)
+    assertTrue(bound.succeeded, "expected the C# to compile: ${bound.log}")
+  }
+
+  /**
+   * A bound interface with no mint bridge (`implementable = false`) cannot go out erased, so
+   * every slice-5 shape over it skips by name, and nothing it skips breaks the build.
+   */
+  @Test
+  fun `an unimplementable bound interface skips every erased shape by name`() {
+    val run: Tier1Result = unimplementable
+    assertTrue(run.kspErrors.isEmpty(), "expected no error; kspErrors=${run.kspErrors}")
+    assertTrue(run.compiledClean, "expected the Kotlin to compile: ${run.compileErrors}")
+    val skipped: List<String> = run.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
+    listOf("fetch", "stream", "playlist", "queue", "keyed", "attempt", "playlistProp").forEach {
+      member ->
+      assertTrue(
+        skipped.any { warning -> "Studio.$member:" in warning },
+        "expected Studio.$member to skip: $skipped",
+      )
+    }
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(run, CONSUMER_FEEDABLE)
+    assertTrue(build.succeeded, "expected the C# to compile: ${build.log}")
   }
 
   /** The control (a plain Kotlin class) binds the same shapes, bar the `Flow` sources. */
@@ -240,6 +292,28 @@ class Tier1WinRTAsyncCollectionTest {
   )
 
   internal companion object {
+    /** The ADR-246 gate symbol a `-windows` consumer defines. */
+    const val GATE: String = "WINDOWS10_0_19041_0_OR_GREATER"
+
+    /**
+     * [result] with its `Interop.cs` staged as the single Windows producer (ADR-246 rule (a)):
+     * every `winrt` region under the gate, every `else` arm its `#else`.
+     */
+    fun staged(result: Tier1Result): Tier1Result {
+      val dir: File = Files.createTempDirectory("winrt-staged").toFile()
+      val interop: String = result.generatedFiles.keys.single { it.endsWith("Interop.cs") }
+      File(dir, "Interop.cs").writeText(result.generatedCSharp)
+      val abi: String = result.generatedFiles.entries
+        .first { it.key.endsWith("ForwardAbi.json") }.value
+      File(dir, "ForwardAbi.json").writeText(abi)
+      val text: String = stageForwardInterop(
+        listOf(ForwardPackageProducer("win-x64", dir)),
+        superset = true,
+        gateBuild = 19041,
+      ).text
+      return result.copy(generatedFiles = result.generatedFiles + (interop to text))
+    }
+
     const val MEDIA: String = "global::Windows.Media.Core.MediaSource"
     const val FEEDABLE: String = "global::Test.Menagerie.IFeedable"
     const val CONSUMER_FEEDABLE: String =
@@ -386,13 +460,79 @@ class Tier1WinRTAsyncCollectionTest {
     }
 
     val bound: Tier1Result by lazy {
+      boundRun(
+        shapes("IFeedable", "IFeedable?", "import bound.menagerie.IFeedable", "tier1.boundasync"),
+        implementable = true,
+      )
+    }
+
+    val unimplementable: Tier1Result by lazy {
+      boundRun(
+        shapes("IFeedable", "IFeedable?", "import bound.menagerie.IFeedable", "tier1.boundnomint"),
+        implementable = false,
+      )
+    }
+
+    val awkwardCom: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf(
+          "Fixture.kt" to awkward(
+            "MediaSource", "import windows.media.core.MediaSource", "tier1.winrtodd",
+          ),
+        ),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
+
+    val awkwardBound: Tier1Result by lazy {
+      boundRun(
+        awkward("IFeedable", "import bound.menagerie.IFeedable", "tier1.boundodd"),
+        implementable = true,
+      )
+    }
+
+    /** Shapes past the slice's own list, over [type]. */
+    fun awkward(type: String, imports: String, pkg: String): String = """
+      package $pkg
+
+      $imports
+      import kotlinx.coroutines.flow.*
+
+      @JvmInline value class Reel(val source: $type)
+
+      class Odd {
+        fun deep(): List<List<List<$type>>> = emptyList()
+        fun deepIn(deep: List<List<List<$type>>>): Int = 0
+        fun keysMaybe(): Map<$type?, String> = emptyMap()
+        fun keysMaybeIn(index: Map<$type?, String>): Int = 0
+        fun setMaybe(): Set<$type?> = emptySet()
+        fun setMaybeIn(sources: Set<$type?>): Int = 0
+        fun reels(): List<Reel> = emptyList()
+        fun reelsIn(reels: List<Reel>): Int = 0
+        fun flowLists(): Flow<List<$type>> = emptyFlow()
+        fun flowMaps(): Flow<Map<String, $type>> = emptyFlow()
+        val sharedMutable: MutableSharedFlow<$type> = MutableSharedFlow()
+        suspend fun mapLater(): Map<$type, List<$type>> = emptyMap()
+        fun addListener(listener: ($type) -> Unit) {}
+        fun removeListener(listener: ($type) -> Unit) {}
+        fun peek(look: (List<List<$type>>) -> Unit) {}
+      }
+    """.trimIndent()
+
+    /** [fixture] over the reverse pipeline's `IFeedable` stub, its manifest saying
+     *  [implementable]. */
+    fun boundRun(fixture: String, implementable: Boolean): Tier1Result {
       val manifest: File = Files.createTempFile("nuget-bound-types-", ".json").toFile()
       manifest.deleteOnExit()
       manifest.writeText(
         """{ "interfaces": [ { "kotlinName": "bound.menagerie.IFeedable", """ +
-          """"csharpName": "Test.Menagerie.IFeedable", "implementable": true } ] }""",
+          """"csharpName": "Test.Menagerie.IFeedable", "implementable": $implementable } ] }""",
       )
-      Tier1Harness.run(
+      return Tier1Harness.run(
         sources = mapOf(
           "Bound.kt" to """
             package bound.menagerie
@@ -406,9 +546,7 @@ class Tier1WinRTAsyncCollectionTest {
             internal fun nugetIFeedableValue(handle: COpaquePointer): IFeedable = TODO()
             internal fun nugetIFeedableHandleOut(value: IFeedable): COpaquePointer = TODO()
           """.trimIndent(),
-          "Fixture.kt" to shapes(
-            "IFeedable", "IFeedable?", "import bound.menagerie.IFeedable", "tier1.boundasync",
-          ),
+          "Fixture.kt" to fixture,
         ),
         processorOptions = mapOf("nuget.boundTypesManifest" to manifest.absolutePath),
         libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),

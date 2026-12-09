@@ -702,12 +702,13 @@ private fun elementKotlinTypeName(type: BridgeType): String = when (type) {
   // lowering is the plain cast every other handle-shaped component uses. Without this arm the
   // `else` below crashes `packNuget` outright.
   BridgeType.ByteArray -> "kotlin.ByteArray"
+  // ADR-245 slice 5: the box holds the Kotlin value its `BoundBoxers` entry adopted.
+  is BridgeType.BoundInterface -> type.qualifiedName
   BridgeType.Unit,
   BridgeType.Instant,
   BridgeType.Duration,
   is BridgeType.Throwable,
   BridgeType.Uuid,
-  is BridgeType.BoundInterface,
   is BridgeType.ValueClass,
   is BridgeType.Collection,
   is BridgeType.Nullable,

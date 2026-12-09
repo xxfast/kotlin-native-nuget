@@ -653,7 +653,9 @@ internal fun BridgeType.FlowSource.forwardAsyncCurrent(): CirAsyncEnd {
     )
 
     // ADR-215 lane C: an owned box per element read (`WrapOwned<T>`), nothing for one never read.
-    element.unwrapNullable() is BridgeType.TypeParameter ->
+    // ADR-245 slice 5: a bound element too, its `BoundBoxers` entry giving it to Kotlin.
+    element.unwrapNullable() is BridgeType.TypeParameter ||
+      element.unwrapNullable() is BridgeType.BoundInterface ->
       CirAsyncEnd(name, "IntPtr", "NugetAsyncEnumeration.CurrentBoxed(a0)")
 
     element is BridgeType.Primitive && element.kind == PrimitiveKind.BOOLEAN ->

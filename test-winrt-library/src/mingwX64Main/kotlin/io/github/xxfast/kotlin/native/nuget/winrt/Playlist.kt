@@ -95,7 +95,10 @@ class Playlist {
 
   fun hosts(links: List<Uri>): List<String> = links.map { it.host }
 
-  /** A list whose second element throws on read, so C# fails part-way through it. */
+  /**
+   * A list whose second element throws on read, so C# fails part-way through it. Its read aborts
+   * the process today: `nuget_list_get` has no error slot (bug reported with ADR-245 slice 5).
+   */
   fun brokenSources(): List<MediaSource> = object : AbstractList<MediaSource>() {
     override val size: Int get() = 3
 
@@ -270,7 +273,8 @@ interface Curator {
 /** Calls a [Curator] from Kotlin. */
 object Gallery {
   /** Queues the curator's pick on [playlist]. */
-  suspend fun pickInto(curator: Curator, playlist: Playlist): Boolean = playlist.adopt(curator.pick())
+  suspend fun pickInto(curator: Curator, playlist: Playlist): Boolean =
+    playlist.adopt(curator.pick())
 
   suspend fun hasPick(curator: Curator): Boolean = curator.pickMaybe() != null
 

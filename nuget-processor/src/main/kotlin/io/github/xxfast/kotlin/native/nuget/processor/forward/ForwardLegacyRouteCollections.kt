@@ -304,10 +304,6 @@ internal fun ForwardBridgeTypeClassifier.legacyParameterShape(
   // position: a sealed base crosses as the handle its arms do, and Kotlin discriminates. The
   // `viaDiscriminator` flag only matters for C# reconstruction, which a parameter never does.
   val classified: BridgeType = classify(type).sealedAsHandle()
-  // ADR-245 decision 13: a COM parameter (or one in a collection) is a later slice's.
-  classify(type).laterSliceWinRTRefusal()?.let { refusal ->
-    return ForwardLegacyParameterShape.Refused(expanded.legacyDescription(), refusal)
-  }
 
   // ADR-232: an interface crosses as the handle `NugetMarshal.Wrap<I>` gives it, a C#
   // implementation's through its bridge factory, at any type arguments.
@@ -470,18 +466,6 @@ private fun BridgeType.isLegacyWireUnderlying(): Boolean = when (this) {
 }
 
 /**
- * The values an asynchronous parameter carries: a lambda's arguments and result, a Flow's
- * element.
- */
-private fun asyncComponents(type: BridgeType): List<BridgeType> {
-  val inner: BridgeType = type.unwrapNullable()
-  (inner as? BridgeType.Callback)?.let { return it.parameters + it.result }
-  (inner as? BridgeType.AsyncCallback)?.let { return it.parameters + it.result }
-  (inner as? BridgeType.FlowSource)?.let { return listOf(it.element) }
-  return listOf(inner)
-}
-
-/**
  * [legacyParameterShape] for a declared parameter. ADR-210: on a `suspend` member a suspend lambda
  * is [ForwardLegacyParameterShape.Async]; on a Flow-returning member it stays refused, the
  * suspend route being the only legacy host that lowers it.
@@ -496,23 +480,6 @@ internal fun ForwardBridgeTypeClassifier.legacyParameterShape(
     val returnsPlainFlow: Boolean =
       host.returnType?.resolve()?.expandAliases()?.declaration?.qualifiedName?.asString() in
           PLAIN_FLOW_TYPES
-    // ADR-245 decision 13: a COM value a `suspend` or Flow member's lambda or Flow parameter
-    // carries is a later slice's, whichever of the routes below would lower it.
-    if (suspends || returnsPlainFlow) {
-      // The type arguments too: a `Flow<MediaSource>` no Flow source admits is still a COM one.
-      val arguments: List<BridgeType> = type.expandAliases().arguments
-        .mapNotNull { argument -> argument.type?.resolve()?.let(::classify) }
-      val lowered: List<BridgeType> = listOfNotNull(
-        asyncCallbackOrNull(type).takeIf { suspends }, flowSourceOrNull(type), classify(type),
-      ) + arguments
-      lowered.flatMap(::asyncComponents).firstNotNullOfOrNull { it.laterSliceWinRTRefusal() }
-        ?.let { refusal ->
-          return ForwardLegacyParameterShape.Refused(
-            type.expandAliases().legacyDescription(),
-            refusal,
-          )
-        }
-    }
     if (suspends) {
       asyncCallbackOrNull(type)?.let { callback ->
         if (callback.boxesIntoKotlin()) boxedAsyncHost = boxedAsyncHost ?: host
@@ -1230,10 +1197,6 @@ internal fun ForwardBridgeTypeClassifier.legacyReturnShape(
   val classified: BridgeType = classify(expanded).let {
     if (it is BridgeType.Nullable) it.type else it
   }
-  // ADR-245 decision 13: a COM result (or one in a collection) is a later slice's.
-  classify(expanded).laterSliceWinRTRefusal()?.let { refusal ->
-    return ForwardLegacyReturnShape.Refused(expanded.legacyDescription(), refusal)
-  }
   // ADR-214: a suspend member's own `T` (no trampoline needed: the result reads erased).
   if (classified is BridgeType.TypeParameter) {
     val nullable: Boolean = classify(expanded) is BridgeType.Nullable
@@ -1242,13 +1205,18 @@ internal fun ForwardBridgeTypeClassifier.legacyReturnShape(
   if (classified is BridgeType.Interface) {
     return ForwardLegacyReturnShape.Interface(classified, expanded.isMarkedNullable)
   }
-  // ADR-245: a bound C# interface has no awaited-result wire until slice 5. Plain spelled it as a
-  // type nothing declares (CS0246), nullable or not.
+  // ADR-245 slice 5: a bound type at an awaited result crosses erased: Kotlin keeps a plain handle
+  // and C# reads it through `FromHandle<T>` (its unboxer). Plain spelled it as a type nothing
+  // declares (CS0246); a GCHandle value with no mint bridge keeps the position refusal.
   if (classified is BridgeType.BoundInterface) {
-    return ForwardLegacyReturnShape.Refused(
-      expanded.legacyDescription(),
-      expanded.boundInterfacePositionRefusal(),
-    )
+    if (!classified.isErasable()) {
+      return ForwardLegacyReturnShape.Refused(
+        expanded.legacyDescription(),
+        expanded.boundInterfacePositionRefusal(),
+      )
+    }
+    recordSlotBoxed(classified)
+    return ForwardLegacyReturnShape.Wire(classify(expanded))
   }
 
   // ROADMAP Phase 4 / ADR-151: a bare `ByteArray` carries no type arguments, so it reached the
@@ -1525,10 +1493,6 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
   val classified: BridgeType = classify(expanded).let {
     if (it is BridgeType.Nullable) it.type else it
   }
-  // ADR-245 decision 13: a COM element is a later slice's.
-  classify(expanded).laterSliceWinRTRefusal()?.let { refusal ->
-    return ForwardLegacyFlowElementShape.Refused(expanded.legacyDescription(), refusal)
-  }
   if (classified == BridgeType.ByteArray) {
     return ForwardLegacyFlowElementShape.Bytes(expanded.isMarkedNullable)
   }
@@ -1554,12 +1518,17 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
       legacyDependencyRefusal(classified),
     )
   }
-  // ADR-245: nor a Flow element; Plain spelled `global::Interop.IFeedable` (CS0234).
+  // ADR-245 slice 5: nor a Flow element, on the same erased wire; Plain spelled
+  // `global::Interop.IFeedable` (CS0234).
   if (classified is BridgeType.BoundInterface) {
-    return ForwardLegacyFlowElementShape.Refused(
-      expanded.legacyDescription(),
-      expanded.boundInterfacePositionRefusal(),
-    )
+    if (!classified.isErasable()) {
+      return ForwardLegacyFlowElementShape.Refused(
+        expanded.legacyDescription(),
+        expanded.boundInterfacePositionRefusal(),
+      )
+    }
+    recordSlotBoxed(classified)
+    return ForwardLegacyFlowElementShape.Wire(classify(expanded))
   }
 
   // A sealed element with no discriminator (an ineligible sealed interface ADR-204 cannot admit,
@@ -2824,6 +2793,8 @@ internal fun ForwardLegacyReturnShape.Wire.legacyWireBox(result: String): String
  */
 internal fun legacyWireValueBox(value: String, planned: BridgeType): String = when (planned) {
   BridgeType.Instant, BridgeType.Duration, BridgeType.Uuid -> value
+  // ADR-245 slice 5: the bound value itself, which `FromHandle<T>`'s unboxer takes.
+  is BridgeType.BoundInterface -> value
   is BridgeType.Enum -> "$value.ordinal"
   is BridgeType.Collection -> collectionResultProjection(value, planned)
   is BridgeType.Primitive, BridgeType.String, BridgeType.ByteArray, is BridgeType.Interface,
@@ -2831,7 +2802,6 @@ internal fun legacyWireValueBox(value: String, planned: BridgeType): String = wh
   BridgeType.Unit,
   BridgeType.Char,
   is BridgeType.Throwable,
-  is BridgeType.BoundInterface,
   is BridgeType.ValueClass,
   is BridgeType.Nullable,
   is BridgeType.Callback,
@@ -2860,6 +2830,8 @@ internal fun legacyWireValueRead(handle: String, planned: BridgeType): String = 
   BridgeType.Instant -> "NugetMarshal.FromHandle<global::System.DateTimeOffset>($handle)"
   BridgeType.Duration -> "NugetMarshal.FromHandle<global::System.TimeSpan>($handle)"
   BridgeType.Uuid -> "NugetMarshal.FromHandle<global::System.Guid>($handle)"
+  // ADR-245 slice 5: the bound type's unboxer (`BoundUnboxers`, or the gated `ComUnboxers`).
+  is BridgeType.BoundInterface -> "NugetMarshal.FromHandle<${planned.csharpType}>($handle)"
   BridgeType.ByteArray -> "NugetMarshal.ReadBytes($handle)"
   is BridgeType.Collection -> legacyCollectionRead(handle, planned)
   is BridgeType.Interface ->
@@ -2872,7 +2844,6 @@ internal fun legacyWireValueRead(handle: String, planned: BridgeType): String = 
   BridgeType.Unit,
   BridgeType.Char,
   is BridgeType.Throwable,
-  is BridgeType.BoundInterface,
   is BridgeType.ValueClass,
   is BridgeType.Nullable,
   is BridgeType.Callback,

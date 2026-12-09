@@ -243,7 +243,8 @@ class Granary {
 
   fun attempt(position: Int): Result<IFeedable> = runCatching { residents[position] }
 
-  fun attemptMaybe(position: Int): Result<IFeedable?> = Result.success(residents.getOrNull(position))
+  fun attemptMaybe(position: Int): Result<IFeedable?> =
+    Result.success(residents.getOrNull(position))
 
   fun attemptAll(): Result<List<IFeedable>> = Result.success(residents.toList())
 

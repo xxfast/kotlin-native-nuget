@@ -107,7 +107,9 @@ public class StudioHttpTests
 
         MediaSource source = await Studio.OpenSourceAsync(url, "X-Session", "oreo-secret");
 
-        Assert.Equal(typeof(Task<MediaSource>), typeof(Studio).GetMethod("OpenSourceAsync")!.ReturnType);
+        Assert.Equal(
+            typeof(Task<MediaSource>),
+            typeof(Studio).GetMethod("OpenSourceAsync")!.ReturnType);
         Assert.IsType<MediaSource>(source);
         Assert.Null(Record.Exception(() => source.State));
         Assert.NotNull(await server.WaitForAsync(Budget, "live.m3u8", "X-Session: oreo-secret"));
@@ -122,8 +124,10 @@ public class StudioHttpTests
         string url = server.StallUrl("mylo-cancel");
         using var cancellation = new CancellationTokenSource();
 
-        Task<MediaSource> opening = Studio.OpenSourceAsync(url, "X-Session", "mylo-secret", cancellation.Token);
-        Assert.NotNull(await server.WaitForAsync(Budget, "GET /stall-mylo-cancel", "X-Session: mylo-secret"));
+        Task<MediaSource> opening =
+            Studio.OpenSourceAsync(url, "X-Session", "mylo-secret", cancellation.Token);
+        Assert.NotNull(
+            await server.WaitForAsync(Budget, "GET /stall-mylo-cancel", "X-Session: mylo-secret"));
         cancellation.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);

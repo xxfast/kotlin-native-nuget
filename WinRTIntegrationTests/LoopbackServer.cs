@@ -116,13 +116,12 @@ internal sealed class LoopbackServer : IDisposable
                 string[] lines = Encoding.ASCII.GetString(buffer, 0, read).Split("\r\n");
                 string session = lines.FirstOrDefault(line =>
                     line.StartsWith("X-Session:", StringComparison.OrdinalIgnoreCase)) ?? "(no X-Session)";
-                lock (_log) _log.Add($"{lines[0]} 
+                lock (_log) _log.Add($"{lines[0]} | {session}");
                 if (lines[0].Contains("/stall-", StringComparison.Ordinal))
                 {
                     await AwaitCloseAsync(stream, buffer, lines[0]);
                     return;
                 }
-| {session}");
 
                 bool manifest = lines[0].Contains(".m3u8", StringComparison.Ordinal);
                 byte[] body = manifest ? Encoding.ASCII.GetBytes(Manifest) : new byte[188 * 4];

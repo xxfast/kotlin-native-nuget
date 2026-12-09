@@ -436,7 +436,11 @@ internal class ForwardBridgeTypeClassifier(
       )
     }
     specializedProtocol(qualifiedName)?.let { return it }
-    collectionType(qualifiedName, type.arguments)?.let { return it }
+    // ADR-245 slice 5: a bound element crosses erased, through its `BoundBoxers` entry.
+    collectionType(qualifiedName, type.arguments)?.let { collection ->
+      boundInterfaces += collection.boundInterfaceComponents().filter { it.isErasable() }
+      return collection
+    }
 
     // ADR-115: a class/object/interface/enum/value class carrying a `@RequiresOptIn` marker is
     // never declared in C#, so every member typed with it skips -- ahead of every membership test
@@ -1650,8 +1654,11 @@ internal class ForwardBridgeTypeClassifier(
         ?: classified
     }
     // ADR-215 lane C: a `T` element is read as an owned box (`CurrentBoxed()`).
-    val readable: Boolean =
-      element == BridgeType.String || element is BridgeType.Primitive || element.isAsyncBoxed()
+    // ADR-245 slice 5: a bound element rides the same owned box, given by its `BoundBoxers` entry.
+    val bound: BridgeType.BoundInterface? = element.unwrapNullable() as? BridgeType.BoundInterface
+    val readable: Boolean = element == BridgeType.String || element is BridgeType.Primitive ||
+      element.isAsyncBoxed() || bound?.isErasable() == true
+    if (bound != null && readable) boundInterfaces += bound
     if (!readable) return null
     return BridgeType.FlowSource(element, nullable).also { minted -> flowSources += minted }
   }

@@ -4021,13 +4021,6 @@ internal class ForwardCallablePlanner(
     val resultView: ForwardValueClassView? = result.sealedAsHandle().valueClassViewOrNull()
     val plannedResult: BridgeType = resultView?.planned ?: result.sealedAsHandle()
     val unwrappedResult: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
-    // ADR-245 decision 13: a COM `Result` payload is a later slice's.
-    unwrappedResult?.laterSliceWinRTRefusal()?.let { refusal ->
-      return ForwardCallableCatalogEntry.Skipped(
-        symbol, ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE, node = node,
-        detail = refusal.rendered,
-      )
-    }
     val effectiveResult: BridgeType =
       if (unwrappedResult != null && unwrappedResult.shapeOrNull() != null) {
         unwrappedResult
@@ -4035,6 +4028,16 @@ internal class ForwardCallablePlanner(
         plannedResult
       }
     val unwrapsKotlinResult: Boolean = effectiveResult !== plannedResult
+    // ADR-245 slice 5: a `Result` payload holding a bound type that cannot cross erased names that
+    // type's own skip, not the `Result` value class's.
+    if (unwrappedResult != null && effectiveResult === plannedResult) {
+      unwrappedResult.boundInterfaceComponents().firstOrNull { bound -> !bound.isErasable() }
+        ?.let { bound ->
+          return ForwardCallableCatalogEntry.Skipped(
+            symbol, bound.positionSkipReason(), node = node, detail = bound.qualifiedName,
+          )
+        }
+    }
 
     val resultShape: ForwardResultShape? = effectiveResult.shapeOrNull()
     if (resultShape == null) {
@@ -5446,11 +5449,11 @@ internal class ForwardCallablePlanner(
     // emittable by construction.
     is BridgeType.Callback -> null
     // ADR-210: a suspend lambda binds wherever the plan reaches (the entry builder refuses the
-    // origins that cannot carry it), stored or not: its lifetime is Kotlin-owned.
-    // ADR-245 decision 13: except one carrying a COM value, a later slice's.
-    is BridgeType.AsyncCallback -> asyncWinRTRefusal()?.winrtRefusal
+    // origins that cannot carry it), stored or not: its lifetime is Kotlin-owned. ADR-245 slice 5:
+    // a WinRT value it carries too, erased like any boxed value.
+    is BridgeType.AsyncCallback -> null
     // ADR-210: and a `Flow<T>` parameter, on the same terms.
-    is BridgeType.FlowSource -> asyncWinRTRefusal()?.winrtRefusal
+    is BridgeType.FlowSource -> null
 
     // ADR-106: Uuid is admissible at every input position, over the String wire.
     BridgeType.String, BridgeType.Char, BridgeType.Instant, BridgeType.Duration,
@@ -5933,9 +5936,12 @@ internal fun BridgeType.isBridgeableComponent(): Boolean = when (this) {
     }
   }
 
-  // ADR-088: "bound interfaces as collection components" is on this ADR's own deferred list: the
-  // wrap/box helpers have no route for a GCHandle element.
-  is BridgeType.BoundInterface,
+  // ADR-245 slice 5: a bound type is a component on the erased wire every boxed handle rides: C#
+  // writes it through `Wrap<T>` (the `BoundBoxers` entry gives it to the wire) and reads it through
+  // `FromHandle<T>` (`BoundUnboxers` or the gated `ComUnboxers`); Kotlin keeps a plain handle. A
+  // GCHandle value needs a mint bridge to go out, so only an implementable one is a component.
+  is BridgeType.BoundInterface -> isErasable()
+
   is BridgeType.RawCollection, is BridgeType.RawKSType, is BridgeType.SpecializedProtocol,
   is BridgeType.Unsupported,
     -> false
@@ -6207,8 +6213,11 @@ internal fun BridgeType.isWrappableComponent(): Boolean = when (this) {
   // ADR-235: the narrow wire each crosses on as a parameter, projected per element.
   BridgeType.Instant, BridgeType.Duration, BridgeType.Uuid -> true
 
+  // ADR-245 slice 5: `Wrap<T>` gives each element through its `BoundBoxers` entry, and
+  // `nuget_list_add` stores the Kotlin value the box export adopted.
+  is BridgeType.BoundInterface -> isErasable()
+
   BridgeType.Unit,
-  is BridgeType.BoundInterface,
   is BridgeType.Callback,
   is BridgeType.AsyncCallback,
   is BridgeType.FlowSource,
@@ -6849,10 +6858,10 @@ internal fun BridgeType.skipDetail(): String? = optInMarkerDetail()
   ?: unsupportedTypeDetail()
   ?: winrtShapeDetail()
 
-/** ADR-245: a collection or map holding a COM value names the WinRT type it holds. */
-internal fun BridgeType.winrtShapeDetail(): String? = laterSliceWinRTRefusal()
-  ?.takeIf { skipReason() == ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE }?.rendered
-  ?: asyncWinRTRefusal()?.rendered
+/** ADR-245: a shape holding a COM value that still skips names the WinRT type it holds. */
+internal fun BridgeType.winrtShapeDetail(): String? =
+  boundInterfaceComponents().firstOrNull { bound -> bound.wire.isWinRT }
+    ?.takeIf { skipReason() == ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE }?.qualifiedName
 
 /** ADR-210: [HOT_FLOW_INPUT_DETAIL] for a `StateFlow`, `SharedFlow` or `MutableStateFlow`. */
 internal fun BridgeType.hotFlowInputDetail(): String? =
