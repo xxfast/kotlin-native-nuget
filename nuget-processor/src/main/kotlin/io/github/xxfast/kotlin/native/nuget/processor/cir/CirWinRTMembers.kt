@@ -25,7 +25,7 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
   val mentioned: Boolean = lines.any { line -> spellings.any { spelling -> spelling.mentionedIn(line) } }
   // The `Any` arms call `NugetWinRT` for every type the classifier reached, which a member that
   // then skipped may be the only one to name: the helper comes with them all the same.
-  if (!mentioned && "NugetWinRT." !in this) return this
+  if (!mentioned && lines.none { line -> "NugetWinRT." in line.codeOnly() }) return this
   // A generated type gated for naming a WinRT type (`Reel` over `MediaSource`, then `OuterReel`
   // over `Reel`) is one itself to every declaration that names it: gathered again with its
   // spelling, to a fixpoint, before anything is wrapped.
@@ -76,7 +76,100 @@ internal fun String.withoutUnboundWinRTValues(values: List<CirWinRTValue>): Stri
 
 private fun String.pattern(): Regex = Regex(Regex.escape(this) + "(?!\\w)")
 
-private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchIn(line)
+private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchIn(line.codeOnly())
+
+/**
+ * This line with every string and char literal's contents blanked, so a literal that spells a
+ * WinRT type (`const string Example = "global::Windows.Graphics.SizeInt32"`) never reads as naming
+ * it. An interpolated string's holes stay: they are code. The scan stops at a `//` comment, kept
+ * as it stands. A generated literal never spans lines (`KotlinConstValue` escapes every new-line),
+ * so one line is the whole scan.
+ */
+internal fun String.codeOnly(): String =
+  if ('"' !in this && '\'' !in this) this else CodeOnlyScan(this).run()
+
+private class CodeOnlyScan(private val text: String) {
+  private val out = StringBuilder(text.length)
+  private var at = 0
+
+  fun run(): String {
+    code(inHole = false)
+    return out.toString()
+  }
+
+  /** Code to the end, or to the `}` closing an interpolation hole when [inHole]. */
+  private fun code(inHole: Boolean) {
+    var depth = 0
+    while (at < text.length) {
+      val char: Char = text[at]
+      val prefix: Int = stringPrefix()
+      when {
+        char == '/' && text.startsWith("//", at) -> {
+          out.append(text, at, text.length)
+          at = text.length
+        }
+
+        char == '\'' || char == '"' -> literal(char, verbatim = false, interpolated = false, prefix = 0)
+        prefix > 0 -> {
+          val marks: String = text.substring(at, at + prefix)
+          literal('"', verbatim = '@' in marks, interpolated = '$' in marks, prefix = prefix)
+        }
+
+        char == '}' && inHole && depth == 0 -> return
+        else -> {
+          if (char == '{') depth++
+          if (char == '}') depth--
+          out.append(char)
+          at++
+        }
+      }
+    }
+  }
+
+  /** The length of a `$`/`@` run that opens a string here (`$"`, `@"`, `$@"`), else 0. */
+  private fun stringPrefix(): Int {
+    var end: Int = at
+    while (end < text.length && (text[end] == '$' || text[end] == '@')) end++
+    return if (end > at && end < text.length && text[end] == '"') end - at else 0
+  }
+
+  private fun literal(quote: Char, verbatim: Boolean, interpolated: Boolean, prefix: Int) {
+    out.append(text, at, at + prefix + 1)
+    at += prefix + 1
+    while (at < text.length) {
+      val char: Char = text[at]
+      val next: Char? = text.getOrNull(at + 1)
+      when {
+        !verbatim && char == '\\' -> blank(2)
+        verbatim && char == quote && next == quote -> blank(2)
+        char == quote -> {
+          out.append(char)
+          at++
+          return
+        }
+
+        interpolated && (char == '{' || char == '}') && next == char -> blank(2)
+        interpolated && char == '{' -> {
+          out.append(char)
+          at++
+          code(inHole = true)
+          if (at < text.length) {
+            out.append(text[at])
+            at++
+          }
+        }
+
+        else -> blank(1)
+      }
+    }
+  }
+
+  private fun blank(count: Int) {
+    val end: Int = minOf(at + count, text.length)
+    repeat(end - at) { out.append(' ') }
+    at = end
+  }
+}
 
 private const val INDENT_STEP: Int = 4
 
@@ -99,6 +192,9 @@ private class WinRTMemberPass(
   private val rootNamespace: String,
 ) {
   private val patterns: List<Regex> = spellings.map { spelling -> spelling.pattern() }
+
+  /** Each line with its literals blanked ([codeOnly]): what every reference test reads. */
+  private val code: List<String> = lines.map { line -> line.codeOnly() }
 
   /** Lines already inside a `winrt` region (`ComUnboxers`, a COM box): never wrapped again. */
   private val covered: BooleanArray = coveredLines()
@@ -279,7 +375,7 @@ private class WinRTMemberPass(
         (chunk.start until chunk.end).mapNotNull { index ->
           val region: KeyedRegion = statementRegion(chunk, index) ?: return@mapNotNull null
           val line: String = lines[index]
-          val calls: Boolean = (qualified + siblings).any { it.containsMatchIn(line) }
+          val calls: Boolean = (qualified + siblings).any { it.containsMatchIn(code[index]) }
           region.key.takeIf { calls && !covered[index] && !isDoc(line) }
         }
       }
@@ -410,7 +506,7 @@ private class WinRTMemberPass(
    */
   private fun references(chunk: Chunk, pattern: Regex): Boolean =
     (chunk.start until chunk.end).any { index ->
-      val line: String = lines[index]
+      val line: String = code[index]
       // The head declares the chunk's own name; only what follows it (parameters) can call.
       val read: String = if (index == chunk.head) line.substringAfter(chunk.name, "") else line
       val inCode: Boolean = !covered[index] && !isDoc(line)
@@ -437,7 +533,7 @@ private class WinRTMemberPass(
     val head: String = lines[chunk.head]
     // An `extension(...)` block takes no attribute (CS7014): each member inside it does.
     val experimental: List<Pair<Int, Int>> = when {
-      isExtern(chunk) || patterns.none { it.containsMatchIn(head) } ->
+      isExtern(chunk) || patterns.none { it.containsMatchIn(code[chunk.head]) } ->
         emptyList()
       !isExtensionHead(head) -> listOf(chunk.head to indent)
       else -> {
@@ -504,7 +600,8 @@ private class WinRTMemberPass(
   private fun mentions(start: Int, end: Int): Boolean = (start until end).any { index ->
     val line: String = lines[index]
     val inCode: Boolean = !covered[index] && !isDoc(line) && !isMarker(line)
-    val namesWinRT: Boolean = "NugetWinRT." in line || patterns.any { it.containsMatchIn(line) }
+    val read: String = code[index]
+    val namesWinRT: Boolean = "NugetWinRT." in read || patterns.any { it.containsMatchIn(read) }
     inCode && namesWinRT
   }
 

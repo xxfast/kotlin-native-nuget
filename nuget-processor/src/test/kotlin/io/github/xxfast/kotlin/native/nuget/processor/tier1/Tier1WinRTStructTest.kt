@@ -280,7 +280,7 @@ class Tier1WinRTStructTest {
       assertTrue("[typeof($spelling)]" !in cs, "expected no row for `$spelling`:\n$cs")
     }
     val floor: String = floorText(result.generatedCSharp)
-    listOf("STRUCT_EXAMPLE", "ENUM_EXAMPLE").forEach { constant ->
+    listOf("StructExample = \"$SIZE\"", "EnumExample = \"$VERDICT\"").forEach { constant ->
       assertTrue(constant in floor, "expected `$constant` on the floor:\n$floor")
     }
     gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
