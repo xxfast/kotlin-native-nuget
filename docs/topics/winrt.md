@@ -137,6 +137,15 @@ Kotlin.
 Each side owns its own reference. Disposing the Kotlin `Clip` releases Kotlin's hold and never
 closes the shared `MediaSource`.
 
+If Kotlin has already closed a WinRT object and hands it to C# (a returned or `Result` value, a
+`suspend` result, a `Flow` element, a collection element or `Any`), the call fails in C# with
+Kotlin's "disposed" exception instead of aborting the process. A `suspend` lambda that receives
+several WinRT payloads releases the ones it already took when a later payload cannot be read.
+
+A `Flow` of WinRT objects holds each queued element until you read it. Disposing the enumerator
+drops an element it queued but never handed out, so an unread object is not kept alive by a
+disposed enumerator.
+
 ## Interfaces
 
 A non-generic `kotlin-winrt` interface (`IBuffer`, `IMediaPlaybackSource`) crosses at every position a runtime class does, as the CsWinRT projected interface over the same COM object. Its members are `[Experimental("KNNUGETWINRT001")]` and Windows-only, like a runtime class.
