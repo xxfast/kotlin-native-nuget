@@ -15,7 +15,7 @@ Registered when the build script declares `nuget { publish { } }` **and** the Ko
 | `nugetReportDiagnostics` | Reports declarations the forward bridge could not generate | `kspKotlin{Target}` |
 | `nugetStageInterop` | Checks that every target agrees on the native contract and generated C#, and stages the C# files `packNuget` ships. Runs as part of `check` | `kspKotlin{Target}` |
 | `nugetCompileInterop` | Compiles the generated C# bindings with dotnet. Runs as part of `check` and before `packNuget` stages them | `nugetStageInterop`, `kspKotlin{Target}`, `nugetGenerateShims` (only if the project also binds a dependency) |
-| `nugetExtractWinRTNames` | Reads the WinRT name of every `kotlin-winrt` type, for [Windows Runtime objects](winrt.md). Skipped unless the `mingwX64` classpath resolves `kotlin-winrt` | none; `kspKotlinMingwX64` depends on it |
+| `nugetExtractWinRTNames` | Reads the WinRT name of every `kotlin-winrt` type, for [Windows Runtime objects](winrt.md). Registered on any Kotlin Multiplatform module with a `mingw` target, with or without `publish { }`; skipped unless that classpath resolves `kotlin-winrt` | none; `kspKotlinMingwX64` depends on it |
 | `publishNugetTo<Name>Repository` | Pushes the packed `.nupkg` to the named `repositories { nuget("<name>") { } }` feed | `packNuget` |
 | `publishNuget` | Runs every push task in the project | every `PublishNugetTask` in the project |
 
@@ -100,13 +100,13 @@ register it.
 
 KSP cannot read a library declaration's constant values, so this task reads the WinRT name
 (`Windows.Media.Core.MediaSource`) of every `kotlin-winrt` type from the projection klib's metadata
-and writes `build/nuget-winrt/names.tsv`. The processor needs it to spell the C# type. The table is
+and writes `build/nuget-winrt/names.tsv`. The processor needs it to spell the C# type. The task is registered on any Kotlin Multiplatform module with a `mingw` target, with or without `publish { }`. The table is
 passed to the `mingwX64` KSP task only, so Linux, iOS and Android targets see nothing of it, and a
 module whose `mingwX64` classpath does not resolve `kotlin-winrt` never runs the task.
 
 The task resolves `kotlinx-metadata-klib` 0.0.6 from the build's repositories, so one of them must
 serve it (`mavenCentral()` does). A klib built by a newer Kotlin than that reader understands fails
-the task, naming the klib. A projection that an included build substitutes under another name
+the task, naming the klib. Two klibs defining the same type with different rows fail the build, and a row with a blank field or a space inside a field is refused, so a stale or foreign table never silently shortens the surface. A projection that an included build substitutes under another name
 leaves the table empty, and its types skip as unnamed.
 
 ## Consuming (C# → Kotlin)

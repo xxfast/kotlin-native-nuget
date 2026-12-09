@@ -52,9 +52,18 @@ it throws `ArgumentException` before anything crosses.
 
 ```kotlin
 value class Reel(val source: MediaSource) {
-  fun isOpen(): Boolean = source.isOpen
+  fun path(): String = source.uri?.path.orEmpty()
+  fun recut(other: MediaSource): Reel = Reel(other)
 }
 ```
+
+An interface or abstract member that names such a value class is Windows-only, like any member that
+names a WinRT type, and so is the `INugetBridgeable<I>` conformance of a generic interface with a
+runtime-class slot. A C# class cannot implement an interface whose slot names the value class
+(`SKIPPED_UNIMPLEMENTABLE_INTERFACE`).
+
+A doc comment link to a Windows-only type renders as `<c>` instead of `<see cref>`, so the
+documentation of the common surface compiles on every target.
 
 ## Experimental opt-in
 
@@ -98,16 +107,23 @@ Kotlin type.
 
 | Kotlin | Diagnostic |
 |---|---|
-| a runtime class as a `suspend` result, `Flow` element, `Result`, collection element or `Any` | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| a runtime class, or a value class over one, as a `suspend` result or parameter, `Flow` element, `Result` or collection element | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| a collection of a runtime class in a lambda payload or result | `SKIPPED_UNSUPPORTED_INPUT` or `SKIPPED_UNSUPPORTED_RETURN` |
+| a top-level extension over a value class over a runtime class | `SKIPPED_UNSUPPORTED_TYPE` |
+| a class of yours that subclasses a runtime class or implements `IWinRTObject`, and a `kotlin-winrt` declaration an `include(...)` or `admit(...)` reaches | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a WinRT interface, enum, struct or delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
 | a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
-| a Kotlin interface C# implements, with a `suspend` or `Flow` slot of a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
+| a Kotlin interface C# implements, with a `suspend`, `Flow`, collection or value class slot over a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
 
 The warnings are listed in the [Forward overview](forward-overview.md#where-these-messages-appear).
 
 ## Limits
 
+- A runtime class at an `Any` position does not skip: the signature binds as `object`, and the value crosses as an opaque Kotlin object, not the projected type, until the `Any` position is carried.
+- `admit(...)` or `include(...)` of a `kotlin-winrt` package never wraps a WinRT type: the declaration is declined with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`, and it still crosses as its CsWinRT type. Drop the entry that names it.
+- A class of yours that subclasses a runtime class, or implements `IWinRTObject`, skips with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`. Expose the projected class or a plain Kotlin class instead.
+- A value class over a runtime class does not cross inside a collection, `suspend`, `Flow` or `Result` yet; the member skips.
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty
   interface on the `net10.0` floor.
 - A projection substituted by an included build under another name yields unnamed types, so every
