@@ -27,8 +27,8 @@ suspend fun openSelfSigned(url: String, header: String, value: String): Clip =
   Clip(adaptiveSource(url, header, value, trustSelfSigned = true))
 
 /**
- * The awaited `MediaSource` itself at a `suspend` position: ADR-245 slice 5. Declared now so slice
- * 5 only adds tests; until then it must skip with a named diagnostic and never break the build.
+ * Issue #623 itself: the awaited `MediaSource` at a `suspend` position (ADR-245 slice 5). Cancelling
+ * the C# token cancels the coroutine, and so the WinRT operation it awaits.
  */
 suspend fun openSource(url: String, header: String, value: String): MediaSource =
   adaptiveSource(url, header, value, trustSelfSigned = false)

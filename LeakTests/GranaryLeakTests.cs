@@ -1,0 +1,233 @@
+using System.Runtime.CompilerServices;
+using TestLibrary;
+using TestLibrary.Menagerie;
+
+namespace LeakTests;
+
+/// <summary>
+/// ADR-245 slice 5 on the GCHandle wire, counted. A C# goat handed to Kotlin is held by a
+/// GCHandle, which <c>NugetMarshal.LiveHandles</c> cannot see (ADR-120 counts StableRefs), so the
+/// proof for the C#-to-Kotlin direction is the goat itself: once Kotlin drops it and both collectors
+/// run, it must be gone. The Kotlin-to-C# direction mints StableRefs (Billy's bridges, the erased
+/// boxes), so those rows assert the live count, exactly. Each row names the release site.
+/// </summary>
+public class GranaryLeakTests
+{
+    private sealed class MarkedGoat : Test.Menagerie.IFeedable
+    {
+        public string Describe() => "a marked goat";
+
+        public int Legs => 4;
+
+        public void Feed(string food) { }
+
+        public string? Nickname { get; set; }
+    }
+
+    private static async IAsyncEnumerable<T> Async<T>(params T[] values)
+    {
+        foreach (T value in values)
+        {
+            await Task.Yield();
+            yield return value;
+        }
+    }
+
+    private static async Task<int> Drain<T>(IAsyncEnumerable<T> flow, int limit = int.MaxValue)
+    {
+        int count = 0;
+        await foreach (T _ in flow)
+        {
+            if (++count == limit) break;
+        }
+        return count;
+    }
+
+    // Both collectors every round, Kotlin first: its cleaners free the GCHandles, then .NET can
+    // collect the goat.
+    private static async Task<bool> CollectedWithin(WeakReference goat, TimeSpan budget)
+    {
+        DateTime deadline = DateTime.UtcNow + budget;
+        while (DateTime.UtcNow < deadline)
+        {
+            NugetMarshal.GcCollect();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            if (!goat.IsAlive) return true;
+            await Task.Delay(25);
+        }
+        return false;
+    }
+
+    private static async Task AssertCollected(Func<Task<WeakReference>> crossing, string site)
+    {
+        WeakReference goat = await crossing();
+
+        Assert.True(
+            await CollectedWithin(goat, TimeSpan.FromSeconds(5)),
+            $"the C# goat stayed reachable after Kotlin dropped it: {site}");
+    }
+
+    private static async Task SettleAsync()
+    {
+        long previous = long.MinValue;
+        int stable = 0;
+        for (int round = 0; round < 60; round++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            NugetMarshal.GcCollect();
+            await Task.Delay(50);
+            long current = NugetMarshal.LiveHandles;
+            if (current == previous)
+            {
+                if (++stable >= 6) return;
+            }
+            else
+            {
+                stable = 1;
+                previous = current;
+            }
+        }
+    }
+
+    private static async Task AssertNoHandleLeak(Func<Task> crossing)
+    {
+        await SettleAsync();
+        long before = NugetMarshal.LiveHandles;
+
+        await crossing();
+        await SettleAsync();
+
+        Assert.Equal(before, NugetMarshal.LiveHandles);
+    }
+
+    // Release site: a list, set and map element's GCHandle, given per element and freed once
+    // Kotlin drops the goat.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task CollectionsIn_FreeEveryElement() =>
+        AssertCollected(CollectionsIn, "a list, set or map element's GCHandle was never freed");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task<WeakReference> CollectionsIn()
+    {
+        var goat = new MarkedGoat();
+        using var granary = new Granary();
+        granary.House([goat, goat]);
+        granary.HouseMaybe([goat, null]);
+        granary.IsFlocked(new HashSet<Test.Menagerie.IFeedable> { goat }, goat);
+        granary.TagOf(new Dictionary<Test.Menagerie.IFeedable, string> { [goat] = "goat" }, goat);
+        _ = granary.Residents();
+        _ = granary.Flock();
+        _ = granary.NameTags();
+        _ = granary.Rows();
+        granary.Clear();
+        return Task.FromResult(new WeakReference(goat));
+    }
+
+    // Release site: a null element after a given one; the list builder's failure path frees it.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task NullElementPartWay_FreesTheElementsAlreadyGiven() =>
+        AssertCollected(NullMidList, "a null element's failure path left a given GCHandle");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task<WeakReference> NullMidList()
+    {
+        var goat = new MarkedGoat();
+        using var granary = new Granary();
+        Assert.Throws<ArgumentNullException>(() => granary.House([goat, null!]));
+        return Task.FromResult(new WeakReference(goat));
+    }
+
+    // Release site: a `suspend` argument and result, and a cancelled call's argument.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task SuspendAndCancelled_FreeTheArgument() =>
+        AssertCollected(Suspend, "a suspend argument's GCHandle was never freed");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> Suspend()
+    {
+        var goat = new MarkedGoat();
+        using (var granary = new Granary())
+        {
+            await granary.AdmitAsync(goat);
+            _ = await granary.FetchAsync();
+            _ = await granary.EchoAsync(goat);
+            granary.Clear();
+            using var cancellation = new CancellationTokenSource();
+            Task<int> holding = granary.HoldAsync(goat, cancellation.Token);
+            await Task.Yield();
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => holding);
+        }
+        return new WeakReference(goat);
+    }
+
+    // Release site: a `Flow` element out, a C# `IAsyncEnumerable` element in, and a C#-implemented
+    // interface slot's results.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task FlowsAndSlots_FreeEveryElement() =>
+        AssertCollected(FlowsAndSlots, "a Flow element's or a slot result's GCHandle was never freed");
+
+    private sealed class Caretaker(Test.Menagerie.IFeedable goat) : ICaretaker
+    {
+        public Task<Test.Menagerie.IFeedable> FetchAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(goat);
+
+        public IReadOnlyList<Test.Menagerie.IFeedable> Herd() => [goat];
+
+        public KotlinFlow<Test.Menagerie.IFeedable> Watch() =>
+            KotlinFlow<Test.Menagerie.IFeedable>.From(Async(goat));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> FlowsAndSlots()
+    {
+        var goat = new MarkedGoat();
+        using (var granary = new Granary())
+        {
+            granary.House([goat, goat]);
+            await Drain(granary.Parade());
+            await Drain(granary.Parade(), limit: 1);
+            _ = granary.Newest.Value;
+            await granary.CountHousedAsync(Async<Test.Menagerie.IFeedable>(goat, goat));
+            await granary.AwaitAsync(_ => Task.FromResult<Test.Menagerie.IFeedable>(goat));
+            await granary.AwaitAllAsync(_ => Task.FromResult<IReadOnlyList<Test.Menagerie.IFeedable>>([goat]));
+            granary.Gather(() => [goat]);
+            granary.Clear();
+            var caretaker = new Caretaker(goat);
+            await Shed.DescribeFetchedAsync(caretaker);
+            Shed.HerdSize(caretaker);
+            await Shed.CountWatchedAsync(caretaker);
+        }
+        return new WeakReference(goat);
+    }
+
+    // Release site: Billy's minted bridges at every erased result, a result after cancellation,
+    // and a flow cancelled mid-emission.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task KotlinGoatsOut_ReturnLiveHandlesToBaseline() => AssertNoHandleLeak(KotlinGoatsOut);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task KotlinGoatsOut()
+    {
+        using var granary = new Granary();
+        for (int i = 0; i < 10; i++)
+        {
+            _ = await granary.FetchAsync();
+            await Drain(granary.Endless(), limit: 3);
+            using var cancellation = new CancellationTokenSource();
+            Task<Test.Menagerie.IFeedable> late = granary.LateAsync(cancellation.Token);
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => late);
+        }
+        // `late` returns after 300 ms whatever C# did; give every result time to arrive.
+        await Task.Delay(1000);
+    }
+}

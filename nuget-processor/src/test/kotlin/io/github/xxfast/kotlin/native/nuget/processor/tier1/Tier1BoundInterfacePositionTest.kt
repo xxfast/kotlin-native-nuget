@@ -943,13 +943,14 @@ class Tier1BoundInterfacePositionTest {
   }
 
   /**
-   * ADR-245 slice 5 binds a bound interface as a `suspend` result and a `Flow` element. Until then
-   * each skips with the position's own diagnostic, nullable or not, at a method, a property and
-   * top level. They used to spell `Task<IFeedable>` (CS0246) and
+   * ADR-245 slice 5: a bound interface binds as a `suspend` result and a `Flow` element, nullable
+   * or not, at a method, a property, top level, a value class and an interface member, and a C#
+   * class implementing that interface crosses. Each used to skip with
+   * `SKIPPED_BOUND_TYPE_POSITION`; before that they spelled `Task<IFeedable>` (CS0246) and
    * `KotlinFlow<global::Interop.IFeedable>` (CS0234).
    */
   @Test
-  fun `a bound interface suspend result or Flow element skips with SKIPPED_BOUND_TYPE_POSITION`() {
+  fun `a bound interface binds as a suspend result and a Flow element`() {
     val result = Tier1Harness.run(
       sources = mapOf(
         "Bound.kt" to boundStubWithFunnel,
@@ -977,7 +978,6 @@ class Tier1BoundInterfacePositionTest {
             fun name(): String
           }
 
-          // Reachable, so `IWaiter` gets a C# implementer bridge that must not name the members.
           class Diner {
             fun seat(waiter: Waiter): String = waiter.name()
           }
@@ -992,33 +992,27 @@ class Tier1BoundInterfacePositionTest {
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
 
+    val skipped: List<String> = result.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
+    assertTrue(skipped.isEmpty(), "expected every member to bind; skipped=$skipped")
+    val cs: String = result.generatedCSharp
+    val feedable = "global::Test.Menagerie.IFeedable"
     listOf(
-      "Later.later", "Later.now", "Later.flowMaybe", "Later.flow", "Later.stream", "Later.state",
-      "adopted", "Waiter.serve", "Waiter.watch", "Waiter.queue",
-      // A value class's async member is static on its C# owner, named bare like an object's.
-      "fill", "stream",
-    ).forEach { member ->
-      assertTrue(
-        result.kspWarnings.any { warning ->
-          ForwardDiagnosticKind.SKIPPED_BOUND_TYPE_POSITION.name in warning &&
-            "Skipping $member:" in warning
-        },
-        "expected SKIPPED_BOUND_TYPE_POSITION for $member; kspWarnings=${result.kspWarnings}",
-      )
+      "public Task<$feedable?> LaterAsync(",
+      "public Task<$feedable> NowAsync(",
+      "public KotlinFlow<$feedable?> FlowMaybe()",
+      "public KotlinFlow<$feedable> Flow()",
+      "public KotlinFlow<$feedable> Stream",
+      "public KotlinStateFlow<$feedable?> State()",
+      "public static Task<$feedable> AdoptedAsync(",
+      "Task<$feedable?> ServeAsync(",
+      "KotlinFlow<$feedable> Watch()",
+      "KotlinFlow<$feedable?> Queue",
+      "public static Task<$feedable> FillAsync(",
+    ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    // The erased reads go through the GCHandle wire's own boxer and unboxer entries.
+    listOf("NugetMarshal.FromHandle<$feedable>(", "[typeof($feedable)] = ").forEach { expected ->
+      assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs")
     }
-    assertTrue(
-      result.kspWarnings.any { warning ->
-        ForwardDiagnosticKind.SKIPPED_UNIMPLEMENTABLE_INTERFACE.name in warning &&
-          "awaits or emits a bound C# interface" in warning
-      },
-      "expected the C# implementer bridge refused; kspWarnings=${result.kspWarnings}",
-    )
-    // Declarations only: a doc remark may name the skipped member.
-    val emitted: List<String> = result.generatedCSharp.lines().filter { line ->
-      !line.trimStart().startsWith("///") && "IFeedable" in line &&
-        ("Task<" in line || "Flow<" in line)
-    }
-    assertTrue(emitted.isEmpty(), "expected no async member over IFeedable:\n$emitted")
     assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
     assertCompiles(result)
   }

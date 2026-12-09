@@ -217,51 +217,41 @@ class Tier1WinRTPositionMatrixTest {
     }
   }
 
-  /** Later-slice shapes skip with `WINRT_UNSUPPORTED_SHAPE` naming the WinRT type. */
+  /**
+   * ADR-245 slice 5: the shapes slice 4 refused (a collection, `suspend`, `Flow`, `Result`, a
+   * `suspend` lambda and a `Flow` source of a runtime class, and an interface awaiting or emitting
+   * one) bind, and a C# class implementing `ILoader` crosses.
+   */
   @Test
-  fun `later-slice shapes skip naming the WinRT type`() {
-    listOf(
-      "attempt", "batch", "index", "stream", "relay", "register", "later", "await", "drain", "open",
-      "fetch", "fetchMaybe", "streamMaybe",
-    ).map { member -> "Editor.$member" }.plus(
-      // An interface's own `suspend` and `Flow` members, nullable or not, on `ILoader`.
-      listOf("Loader.load", "Loader.loadMaybe", "Loader.watch", "Loader.queue"),
-    ).forEach { member ->
-      assertTrue(
-        matrix.kspWarnings.any { warning ->
-          val skipped: Boolean = "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in warning
-          val namesMember: Boolean = "$member:" in warning
-          skipped && namesMember && "`windows.media.core.MediaSource`" in warning
-        },
-        "expected WINRT_UNSUPPORTED_SHAPE naming MediaSource for $member; " +
-          "kspWarnings=${matrix.kspWarnings}",
-      )
+  fun `async, collection and Result shapes bind`() {
+    val skipped: List<String> = matrix.kspWarnings.filter { warning ->
+      "[nuget:SKIPPED_" in warning && listOf("Editor.", "Loader").any { owner -> owner in warning }
     }
-    // A C# implementer of `ILoader` cannot cross, and the refusal says why in WinRT terms.
-    assertTrue(
-      matrix.kspWarnings.any { warning ->
-        val skipped: Boolean = "SKIPPED_UNIMPLEMENTABLE_INTERFACE" in warning
-        val namesLoader: Boolean = "winrtmatrix.Loader:" in warning
-        val inWinRTTerms: Boolean = "awaits or emits a WinRT runtime class" in warning
-        skipped && namesLoader && inWinRTTerms && "C# interface" !in warning
-      },
-      "expected the ILoader implementer bridge refused; kspWarnings=${matrix.kspWarnings}",
-    )
-    // A position closed to every type, WinRT or not, keeps its own reason: a `Flow` parameter of
-    // a plain class method.
-    listOf("Editor.feed:").forEach { member ->
-      assertTrue(
-        matrix.kspWarnings.any { warning -> "[nuget:SKIPPED_" in warning && member in warning },
-        "expected $member to skip by name; kspWarnings=${matrix.kspWarnings}",
-      )
-    }
+    assertTrue(skipped.isEmpty(), "expected every Editor and Loader member to bind: $skipped")
     val cs: String = code(matrix.generatedCSharp)
-    listOf("Attempt(", "Batch(", "Index(", "Stream(", "Relay(", "Register(", "LaterAsync(",
-      "AwaitAsync(", "DrainAsync(", "OpenAsync(", "FetchAsync(", "FetchMaybeAsync(",
-      "StreamMaybe(", "LoadAsync(", "LoadMaybeAsync(", "Watch(").forEach { head ->
-      assertTrue(" $head" !in cs, "expected `$head` absent:\n$cs")
+    listOf(
+      "public $MEDIA? Attempt()",
+      "public void Batch(global::System.Collections.Generic.IReadOnlyList<$MEDIA> sources)",
+      "IReadOnlyDictionary<string, $MEDIA> Index()",
+      "public KotlinFlow<$MEDIA> Stream()",
+      "public KotlinFlow<$MEDIA> Relay(",
+      "public void Register(",
+      "public global::System.Threading.Tasks.Task LaterAsync(",
+      "public global::System.Threading.Tasks.Task AwaitAsync(",
+      "public global::System.Threading.Tasks.Task DrainAsync(",
+      "public global::System.Threading.Tasks.Task OpenAsync($MEDIA source",
+      "public global::System.Threading.Tasks.Task<$MEDIA> FetchAsync(",
+      "public global::System.Threading.Tasks.Task<$MEDIA?> FetchMaybeAsync(",
+      "public KotlinFlow<$MEDIA?> StreamMaybe()",
+      "public void Feed(",
+      "global::System.Threading.Tasks.Task<$MEDIA> LoadAsync(",
+      "global::System.Threading.Tasks.Task<$MEDIA?> LoadMaybeAsync(",
+      "KotlinFlow<$MEDIA> Watch()",
+    ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(matrix, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
     }
-    assertTrue("public Task<int> RestAsync(" in cs, "expected a plain suspend member to bind:\n$cs")
   }
 
   /**

@@ -1,7 +1,16 @@
 package io.github.xxfast.kotlin.native.nuget.test.menagerie
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.count
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import test.menagerie.IFeedable
 
 // ADR-245 slice 2: the bound C# interface ([IFeedable], ADR-088) at the positions [Farm] leaves
@@ -119,4 +128,154 @@ class Stable {
   fun install(herdsman: Herdsman, feedable: IFeedable) {
     herdsman.tenant = feedable
   }
+}
+
+/** How long [Granary.late] keeps going after a cancellation reached it. */
+private const val LATE_MILLIS: Long = 300
+
+/**
+ * ADR-245 slice 5: [IFeedable] at the async, collection and `Result` positions on the GCHandle
+ * wire. A C# goat that crosses in and is housed must be found again, by identity, when the same C#
+ * object crosses a second time; Billy comes out as a minted bridge.
+ */
+class Granary {
+  private val residents: MutableList<IFeedable> = mutableListOf()
+  private val latest: MutableStateFlow<IFeedable?> = MutableStateFlow(null)
+
+  /** Whether this exact goat is housed. */
+  fun isHoused(feedable: IFeedable): Boolean = residents.any { it === feedable }
+
+  fun size(): Int = residents.size
+
+  fun clear() {
+    residents.clear()
+    latest.value = null
+  }
+
+  // Collections, both directions.
+
+  fun residents(): List<IFeedable> = residents.toList()
+
+  /** The residents with a `null` at the end. */
+  fun residentsOrNone(): List<IFeedable?> = residents + null
+
+  /** Houses every goat; returns the new size. */
+  fun house(feedables: List<IFeedable>): Int {
+    residents += feedables
+    latest.value = residents.lastOrNull()
+    return residents.size
+  }
+
+  fun houseMaybe(feedables: List<IFeedable?>): Int = feedables.count { it != null }
+
+  fun flock(): Set<IFeedable> = residents.toSet()
+
+  /** Whether [flock] contains [feedable]: a `Set` element compared by Kotlin equality. */
+  fun isFlocked(flock: Set<IFeedable>, feedable: IFeedable): Boolean = feedable in flock
+
+  fun stalls(): Map<String, IFeedable> =
+    residents.withIndex().associate { (position, feedable) -> "$position" to feedable }
+
+  /** [feedable]'s tag in [tags]: a `Map` key looked up by Kotlin equality. */
+  fun tagOf(tags: Map<IFeedable, String>, feedable: IFeedable): String? = tags[feedable]
+
+  fun nameTags(): Map<IFeedable, String> =
+    residents.withIndex().associate { (position, feedable) -> feedable to "$position" }
+
+  /** The residents twice, one level of nesting. */
+  fun rows(): List<List<IFeedable>> = listOf(residents.toList(), residents.toList())
+
+  // `suspend`.
+
+  suspend fun fetch(): IFeedable {
+    yield()
+    return residents.firstOrNull() ?: Billy()
+  }
+
+  suspend fun fetchMaybe(): IFeedable? {
+    yield()
+    return residents.firstOrNull()
+  }
+
+  /** Houses [feedable] after a suspension point; returns the new size. */
+  suspend fun admit(feedable: IFeedable): Int {
+    yield()
+    return house(listOf(feedable))
+  }
+
+  suspend fun echo(feedable: IFeedable): IFeedable {
+    yield()
+    return feedable
+  }
+
+  /** Never returns: a cancelled call must free its argument. */
+  suspend fun hold(feedable: IFeedable): Int {
+    check(feedable.legs >= 0)
+    awaitCancellation()
+  }
+
+  /** A fresh Billy after a cancellation already reached it: nothing may keep the result. */
+  suspend fun late(): IFeedable = withContext(NonCancellable) {
+    delay(LATE_MILLIS)
+    Billy()
+  }
+
+  // `Flow`.
+
+  fun parade(): Flow<IFeedable> = flow { residents.toList().forEach { emit(it) } }
+
+  /** A `null` first, then the residents. */
+  fun paradeOrNone(): Flow<IFeedable?> = flow {
+    emit(null)
+    residents.toList().forEach { emit(it) }
+  }
+
+  /** Fresh Billys forever: a collector cancels it mid-emission. */
+  fun endless(): Flow<IFeedable> = flow { while (true) emit(Billy()) }
+
+  /** The most recently housed goat. */
+  val newest: StateFlow<IFeedable?> get() = latest
+
+  /** A C# `IAsyncEnumerable<IFeedable>` as a Kotlin flow: how many are housed, by identity. */
+  suspend fun countHoused(feedables: Flow<IFeedable>): Int = feedables.count { isHoused(it) }
+
+  // `Result`.
+
+  fun attempt(position: Int): Result<IFeedable> = runCatching { residents[position] }
+
+  fun attemptMaybe(position: Int): Result<IFeedable?> = Result.success(residents.getOrNull(position))
+
+  fun attemptAll(): Result<List<IFeedable>> = Result.success(residents.toList())
+
+  // Lambdas.
+
+  /** Awaits C#'s goat and houses it. */
+  suspend fun await(make: suspend () -> IFeedable): Int = house(listOf(make()))
+
+  /** Awaits C#'s goats and houses them. */
+  suspend fun awaitAll(make: suspend () -> List<IFeedable>): Int = house(make())
+
+  fun inspectAll(look: (List<IFeedable>) -> Unit) {
+    look(residents.toList())
+  }
+
+  fun gather(make: () -> List<IFeedable>): Int = house(make())
+}
+
+/** A Kotlin interface whose members await, emit and list goats: C# implements it. */
+interface Caretaker {
+  suspend fun fetch(): IFeedable
+
+  fun herd(): List<IFeedable>
+
+  fun watch(): Flow<IFeedable>
+}
+
+/** Calls a [Caretaker] from Kotlin. */
+object Shed {
+  suspend fun describeFetched(caretaker: Caretaker): String = caretaker.fetch().describe()
+
+  fun herdSize(caretaker: Caretaker): Int = caretaker.herd().size
+
+  suspend fun countWatched(caretaker: Caretaker): Int = caretaker.watch().count()
 }
