@@ -535,6 +535,43 @@ class Tier1WinRTPositionMatrixTest {
   }
 
   /**
+   * Slice 4's review item 1: a value class over a bound input (`CheckedFeed` on the GCHandle wire,
+   * `CheckedReel` on the COM wire) whose `init` throws must not strand an input beside it. Every
+   * export reads all its raw bound inputs before it re-wraps the value class: an argument beside
+   * one, a value-class receiver beside a bound argument, and an extension setter's value beside
+   * its bound receiver.
+   */
+  @Test
+  fun `every bound input is read before a value class over one is wrapped`() {
+    val kotlin: String = review.generatedFiles.filterKeys { it.endsWith(".kt") }.values
+      .joinToString("\n")
+    fun export(name: String): String {
+      val start: Int = kotlin.indexOf("@CName(\"$name\")")
+      assertTrue(start >= 0, "expected the `$name` export:\n$kotlin")
+      val end: Int = kotlin.indexOf("@CName(", start + 1).takeIf { it > 0 } ?: kotlin.length
+      return kotlin.substring(start, end)
+    }
+    val gcHandle = "nugetIFeedableValue("
+    val com = ".toLong()))!!"
+    mapOf(
+      "library_tier1_winrtreview__yard_pair" to (gcHandle to "CheckedFeed("),
+      "library_tier1_winrtreview__checkedfeed_combine" to (gcHandle to "CheckedFeed("),
+      "library_tier1_winrtreview__ifeedable_set_partner" to (gcHandle to "CheckedFeed("),
+      "library_tier1_winrtreview__splicer_pair" to (com to "CheckedReel("),
+      "library_tier1_winrtreview__checkedreel_combine" to (com to "CheckedReel("),
+    ).forEach { (name, marks) ->
+      val (read: String, wrap: String) = marks
+      val body: String = export(name)
+      val lastRead: Int = body.lastIndexOf(read)
+      val firstWrap: Int = body.indexOf(wrap)
+      assertTrue(
+        lastRead in 0 until firstWrap,
+        "expected every `$read` before the first `$wrap` in `$name`:\n$body",
+      )
+    }
+  }
+
+  /**
    * ADR-246 rule (a) to a fixpoint: a generated type over a WinRT type (`Reel`, then `OuterReel`
    * over it) is a WinRT type to every declaration naming it, an interface or abstract member and
    * an extension block included; a generic bridge's `BridgeState<T>.Create` call gates its
@@ -805,6 +842,21 @@ class Tier1WinRTPositionMatrixTest {
         fun open(source: MediaSource): Clip
       }
       class Booth { fun seat(opener: Opener): Int = 0 }
+
+      @JvmInline value class CheckedFeed(val feed: IFeedable) {
+        init { require(feed.describe().isNotEmpty()) }
+        fun combine(other: IFeedable): Int = 0
+      }
+      class Yard { fun pair(first: CheckedFeed, second: IFeedable): Int = 0 }
+      var IFeedable.partner: CheckedFeed
+        get() = CheckedFeed(this)
+        set(value) {}
+
+      @JvmInline value class CheckedReel(val source: MediaSource) {
+        init { require(source.isOpen) }
+        fun combine(other: MediaSource): Int = 0
+      }
+      class Splicer { fun pair(first: CheckedReel, second: MediaSource): Int = 0 }
       """.trimIndent()
 
     val review: Tier1Result by lazy {

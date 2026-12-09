@@ -1896,9 +1896,14 @@ private fun ForwardCallablePlan.readingBoundFirst(
     bound.withIndex().associate { (index, parameter) ->
       parameter to freshName("nugetBound$index", taken).also { taken += it }
     }
-  val inner: String = call { parameter -> locals[parameter] ?: loweredArgument(parameter) }
+  // Each `let` reads the raw underlying only; a value class over one (`CheckedFeed`) is wrapped at
+  // the call, so its `init` runs after every handle is taken and cannot strand a later one.
+  val inner: String = call { parameter ->
+    locals[parameter]?.let { local -> parameter.view?.kotlinWrap(local) ?: local }
+      ?: loweredArgument(parameter)
+  }
   return bound.foldRight(inner) { parameter, body ->
-    "(${loweredArgument(parameter)}).let { ${locals.getValue(parameter)} -> $body }"
+    "(${underlyingArgument(parameter)}).let { ${locals.getValue(parameter)} -> $body }"
   }
 }
 
