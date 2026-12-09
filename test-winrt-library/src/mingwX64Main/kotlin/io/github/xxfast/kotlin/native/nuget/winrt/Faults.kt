@@ -1,0 +1,44 @@
+package io.github.xxfast.kotlin.native.nuget.winrt
+
+import io.github.composefluent.winrt.runtime.ExceptionHelpers
+import windows.storage.streams.InMemoryRandomAccessStream
+
+/**
+ * ADR-245 slice 7: a WinRT failure inside Kotlin reaches C# as the exception a C# caller of the same
+ * WinRT API gets, not as a generic `KotlinException`. Oreo knocks the litter box over: every member
+ * here fails on purpose.
+ */
+object Faults {
+  /** C# closed [stream] first, so its read fails inside WinRT with `RO_E_CLOSED`. */
+  fun sizeOf(stream: InMemoryRandomAccessStream): Long = stream.size.toLong()
+
+  /** Kotlin closes its own stream (`IClosable.Close`), then reads it. */
+  fun closedSize(): Long {
+    val stream = InMemoryRandomAccessStream()
+    stream.close()
+    return stream.size.toLong()
+  }
+
+  /** Kotlin drops its own reference, then reads: `kotlin-winrt` throws with no HRESULT at all. */
+  fun releasedSize(): Long {
+    val stream = InMemoryRandomAccessStream()
+    stream.nativeObject.close()
+    return stream.size.toLong()
+  }
+
+  /** `E_BOUNDS`, which CsWinRT maps to `ArgumentOutOfRangeException` and .NET alone does not. */
+  fun outOfBounds() {
+    ExceptionHelpers.throwExceptionForHR(E_BOUNDS)
+  }
+
+  /** `ERROR_INVALID_STATE`, an HRESULT no table maps to a specific exception. */
+  fun invalidState() {
+    ExceptionHelpers.throwExceptionForHR(ERROR_INVALID_STATE)
+  }
+
+  /** The `RO_E_CLOSED` read through the `suspend` route. */
+  suspend fun sizeLater(stream: InMemoryRandomAccessStream): Long = stream.size.toLong()
+
+  private const val E_BOUNDS: Int = 0x8000000B.toInt()
+  private const val ERROR_INVALID_STATE: Int = 0x8007139F.toInt()
+}
