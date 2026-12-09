@@ -289,6 +289,51 @@ class Tier1WinRTStructTest {
   }
 
   /**
+   * A defaulted parameter keeps its struct: a non-null one and a nullable one, a data class's
+   * `copy`, and (the same default route) a value class over a `ByteArray` that is no WinRT type.
+   */
+  @Test
+  fun `a defaulted struct or bytes value class parameter keeps its parameter`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdefault
+
+          import windows.foundation.Point
+
+          data class Sighting(val at: Point, val name: String)
+
+          @JvmInline
+          value class Print(val bytes: ByteArray)
+
+          class Easel {
+            fun place(at: Point = Point(0f, 0f), label: String = "x"): String = label
+            fun maybePlace(at: Point? = null): Boolean = at != null
+            fun stamp(print: Print = Print(byteArrayOf(1))): Int = print.bytes.size
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      Regex("""public [^\n]*\bCopy\([^)\n]*$POINT\?? at\b"""),
+      Regex("""public string Place\([^)\n]*$POINT\?? at\b"""),
+      Regex("""public bool MaybePlace\([^)\n]*$POINT\?? at\b"""),
+      Regex("""public int Stamp\([^)\n]*Print\?? print\b"""),
+    ).forEach { head -> assertTrue(head.containsMatchIn(cs), "expected `$head` in the C#:\n$cs") }
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
    * The base's async and collection shape matrix (`suspend`, `Flow` sources, nested and keyed
    * collections, `Result`, `Any`, `suspend` and collection lambdas, at a class, companion, object,
    * value class, interface, top level and extension) over a struct, mixed with a second one: every
