@@ -288,7 +288,7 @@ class Tier1CollectionHandleCleanupTest {
    */
   @Test
   fun `every collection read and count throws the Kotlin error`() {
-    val result = Tier1Harness.run(
+    val result: Tier1Result = Tier1Harness.run(
       """
       package tier1.collectionreaderror
 
@@ -319,6 +319,14 @@ class Tier1CollectionHandleCleanupTest {
       assertContains(
         helper,
         "if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);",
+      )
+      // PR #631 review 8: the slot starts zeroed, so `[module: SkipLocalsInit]` cannot make a
+      // good read look failed.
+      val calls: Int = helper.split("OrFail(handle").size - 1
+      val zeroed: Int = helper.split("IntPtr error = IntPtr.Zero;").size - 1
+      assertTrue(
+        calls > 0 && zeroed == calls,
+        "expected every read to start its error slot zeroed:\n$helper",
       )
     }
     val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, "")

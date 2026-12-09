@@ -12,7 +12,6 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.retainHandleExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundBoxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundUnboxExport
-import io.github.xxfast.kotlin.native.nuget.processor.forward.erasedBoxReportsErrors
 import io.github.xxfast.kotlin.native.nuget.processor.forward.handleOutExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinTakeExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.managedExceptionLowering
@@ -20,6 +19,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableEnvelopeE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableFromTextExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTAdoptAny
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTTryUnbox
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinPointerOrFail
+import io.github.xxfast.kotlin.native.nuget.processor.forward.boxPairReportsFailure
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtTryUnboxExport
 
@@ -71,13 +72,12 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
 ) {
   bounds.forEach { bound ->
     val owner = ForwardExportOwnerTag(symbol = bound.qualifiedName, role = "bound interface box")
-    val checked: Boolean = bound.wire.erasedBoxReportsErrors
     val box: String = symbols.boundBoxExport(bound)
     addFunction(
       FunSpec.builder("export_$box")
         .addAnnotation(cNameAnnotation(box, owner))
         .addParameter("gcHandle", cOpaquePointer)
-        .addBoundBoxReturn(checked, "NugetHandles.retain(${bound.kotlinTakeExpression("gcHandle")})")
+        .addBoxPairReturn(bound, "NugetHandles.retain(${bound.kotlinTakeExpression("gcHandle")})")
         .build(),
     )
     val unbox: String = symbols.boundUnboxExport(bound)
@@ -86,24 +86,28 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
       FunSpec.builder("export_$unbox")
         .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "bound interface unbox")))
         .addParameter("handle", cOpaquePointer)
-        .addBoundBoxReturn(checked, bound.handleOutExpression(unboxed))
+        .addBoxPairReturn(bound, bound.handleOutExpression(unboxed))
         .build(),
     )
   }
 }
 
 /**
- * The bound box or unbox export's return of [expression]: unchecked as before, or, when [checked]
- * ([erasedBoxReportsErrors]), a throw written to an `errorOut` slot with the null pointer back.
+ * The bound box or unbox export's return of [pointer]. Where the wire [boxPairReportsFailure], a
+ * throw is written to an `errorOut` slot (#631 review 1: a closed reference; review of #632: a
+ * failed interface query in the box) instead of escaping `@CName`; a GCHandle read keeps its
+ * one-parameter shape.
  */
-private fun FunSpec.Builder.addBoundBoxReturn(checked: Boolean, expression: String): FunSpec.Builder =
-  if (!checked) {
-    returns(cOpaquePointer).addCode("return $expression\n")
-  } else {
+private fun FunSpec.Builder.addBoxPairReturn(
+  bound: BridgeType.BoundInterface,
+  pointer: String,
+): FunSpec.Builder =
+  if (bound.wire.boxPairReportsFailure) {
     addParameter("errorOut", cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addGuardedReturn(expression, "null")
-      .addCode("\n")
+      .addCode(kotlinPointerOrFail(pointer))
+  } else {
+    returns(cOpaquePointer).addCode("return $pointer\n")
   }
 
 /**
@@ -157,8 +161,10 @@ internal fun FileSpec.Builder.addWinRTAnyExports(
     FunSpec.builder("export_$tryUnbox")
       .addAnnotation(cNameAnnotation(tryUnbox, owner))
       .addParameter("handle", cOpaquePointer)
+      .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addCode("return ${kotlinWinRTTryUnbox("handle")}\n")
+      // #631 review 1: taking the pointer throws for a closed reference.
+      .addCode(kotlinPointerOrFail(kotlinWinRTTryUnbox("handle")))
       .build(),
   )
   val adopt: String = symbols.winrtAdoptAnyExport()

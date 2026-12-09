@@ -324,9 +324,13 @@ internal fun StringBuilder.renderFlowHelper(helper: CirFlowHelper) {
   appendLine("            _channel.Writer.TryComplete();")
   // Row 16l: what is still queued was read but never handed out. Completing the writer first
   // splits the two abandoned positions cleanly: a write that landed before it is drained here, a
-  // write after it is refused and released by onNext, so no element is released twice.
-  appendLine("            if (_release != null)")
-  appendLine("                while (_channel.Reader.TryRead(out T? abandoned)) _release(abandoned);")
+  // write after it is refused and released by onNext, so no element is released twice. Drained
+  // with no release delegate too (#631 review 9): a direct element (a WinRT object) holds its
+  // reference until it is collected, and a disposed enumerator that is still reachable must not
+  // keep it rooted.
+  appendLine(
+    "            while (_channel.Reader.TryRead(out T? abandoned)) _release?.Invoke(abandoned);",
+  )
   appendLine("            GC.KeepAlive(_startCollect);")
   appendLine("            return ValueTask.CompletedTask;")
   appendLine("        }")

@@ -157,8 +157,11 @@ class Tier1WinRTInterfaceTest {
     listOf(
       Regex("""IBuffer_box"\)]\s+private static extern IntPtr \w+\(IntPtr gcHandle, out IntPtr error\);"""),
       Regex("""IBuffer_unbox"\)]\s+private static extern IntPtr \w+\(IntPtr handle, out IntPtr error\);"""),
-      Regex("""\[typeof\(${Regex.escape(BUFFER)}\)] = static value => NugetErrorNative\.Check\("""),
-      Regex("""AdoptObject<${Regex.escape(BUFFER)}>\(NugetErrorNative\.Check\(\w+\(handle, out IntPtr error\), error\)\)"""),
+      Regex(
+        """\[typeof\(${Regex.escape(BUFFER)}\)] = static value => """ +
+          """Reported\(\w+\(NugetWinRT\.Give\(value\), out IntPtr error\), error\)""",
+      ),
+      Regex("""AdoptObject<${Regex.escape(BUFFER)}>\(Reported\(\w+\(handle, out IntPtr error\), error\)\)"""),
     ).forEach { expected -> assertTrue(expected.containsMatchIn(cs), "expected `$expected`:\n$cs") }
   }
 

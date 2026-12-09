@@ -468,8 +468,9 @@ private class WinRTMemberPass(
   // (`helper:collection.<T>`).
   private fun mentions(start: Int, end: Int): Boolean = (start until end).any { index ->
     val line: String = lines[index]
-    !covered[index] && !isDoc(line) && !isMarker(line) &&
-      ("NugetWinRT." in line || patterns.any { it.containsMatchIn(line) })
+    val inCode: Boolean = !covered[index] && !isDoc(line) && !isMarker(line)
+    val namesWinRT: Boolean = "NugetWinRT." in line || patterns.any { it.containsMatchIn(line) }
+    inCode && namesWinRT
   }
 
   private fun isDoc(line: String): Boolean = line.trimStart().startsWith("///")

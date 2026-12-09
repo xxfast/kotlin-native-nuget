@@ -119,6 +119,28 @@ class CollectionReadFailureTest {
       assertEquals(3, export_nuget_map_count(handle, null))
     }
 
+  /**
+   * PR #631 review 8: a good read clears the slot rather than leaving whatever it held, so a slot
+   * reused after a failure (or never zeroed, under C#'s `SkipLocalsInit`) never reads as an error.
+   */
+  @Test
+  fun `a good read clears an error slot that already held a pointer`() =
+    withHandle(BrokenList()) { handle ->
+      val stale: COpaquePointer = NugetHandles.retain("a stale error")
+      try {
+        val read: COpaquePointer? = memScoped {
+          val slot: COpaquePointerVar = alloc<COpaquePointerVar>()
+          slot.value = stale
+          val element: COpaquePointer? = export_nuget_list_get(handle, 0, slot.ptr)
+          assertNull(slot.value, "expected a good read to clear the error slot")
+          element
+        }
+        NugetHandles.release(assertNotNull(read))
+      } finally {
+        NugetHandles.release(stale)
+      }
+    }
+
   /** A library's own exception, mapped only by its module's rows. */
   private class Spilt : Exception("Mylo spilt the kibble")
 

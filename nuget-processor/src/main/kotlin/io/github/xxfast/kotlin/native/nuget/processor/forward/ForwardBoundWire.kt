@@ -73,17 +73,27 @@ internal val BoundWire.callbackSegment: String
 
 /**
  * The reason and hint a C# implementer bridge refuses a slot with when it awaits or emits a value
- * on this wire that it cannot carry erased (ADR-245 slice 5: only a GCHandle interface with no mint
- * bridge, see [isErasable]; every COM type is erasable, so its arm is never reached). Per wire, so
- * a WinRT runtime class is never called a C# interface.
+ * on this wire that it cannot carry erased (ADR-245 slice 5): a value class over one ([valueClass],
+ * which has no box pair yet, on either wire), or a GCHandle interface with no mint bridge (see
+ * [isErasable]). Per wire, so a WinRT runtime class is never called a C# interface.
  */
-internal fun BoundWire.asyncSlotRefusal(): Pair<String, String> = when (this) {
-  BoundWire.GcHandle ->
-    "awaits or emits a bound C# interface, which is not marshalled yet" to
-      "return the bound interface from a synchronous member instead"
-  is BoundWire.Com ->
-    "awaits or emits a WinRT object, which is not carried at this position yet" to
-      "return the WinRT object from a synchronous member instead"
+internal fun BoundWire.asyncSlotRefusal(valueClass: String? = null): Pair<String, String> {
+  val noun: String = when (this) {
+    BoundWire.GcHandle -> "bound C# interface"
+    is BoundWire.Com -> "WinRT object"
+  }
+  if (valueClass != null) {
+    return "awaits or emits `$valueClass`, a value class over a $noun, which has no box pair " +
+      "at this position yet" to "expose the $noun itself from that member instead"
+  }
+  return when (this) {
+    BoundWire.GcHandle ->
+      "awaits or emits a bound C# interface, which is not marshalled yet" to
+        "return the bound interface from a synchronous member instead"
+    is BoundWire.Com ->
+      "awaits or emits a WinRT object, which is not carried at this position yet" to
+        "return the WinRT object from a synchronous member instead"
+  }
 }
 
 /**
@@ -139,15 +149,6 @@ internal val BoundWire.erasedUnboxTable: ErasedUnboxTable
     BoundWire.GcHandle -> ErasedUnboxTable.BOUND_UNBOXERS
     is BoundWire.Com -> ErasedUnboxTable.COM_UNBOXERS
   }
-
-/**
- * Whether this wire's erased box and unbox exports report a throw through an error slot rather
- * than letting it out of a `@CName` export, which aborts the host. An interface's box queries the
- * object C# gave for the interface, which a C# object CsWinRT exposes without it fails
- * (`E_NOINTERFACE`), and its unbox builds a CCW. One predicate, so a later wire joins by widening it.
- */
-internal val BoundWire.erasedBoxReportsErrors: Boolean
-  get() = this is BoundWire.Com && kind == ComKind.INTERFACE
 
 /**
  * Whether C# spelling this wire only compiles where the Windows Runtime projection does: every
@@ -439,6 +440,57 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
     }
   }
 
+/**
+ * Whether this wire's erased box and unbox exports can throw, and so report through an error slot
+ * rather than letting the throw out of `@CName`, which aborts the host. Both run lazily, outside
+ * any route's `try`: the unbox takes a COM pointer, which throws for a reference Kotlin already
+ * closed (#631 review 1); the box adopts what C# gave, and for an interface that is a
+ * QueryInterface a C# object CsWinRT exposes without the interface fails with `E_NOINTERFACE`
+ * (review of #632). A GCHandle read cannot throw and keeps its one-parameter shape.
+ */
+internal val BoundWire.boxPairReportsFailure: Boolean
+  get() = when (this) {
+    BoundWire.GcHandle -> false
+    is BoundWire.Com -> true
+  }
+
+/**
+ * Kotlin: the body of an export handing out [pointer], a throw written to its `errorOut` slot as
+ * the ADR-107 envelope instead of escaping `@CName`. The slot is written on success too, so C#
+ * never reads a stale value (#631 review 1).
+ */
+internal fun kotlinPointerOrFail(pointer: String): String = listOf(
+  "return try {",
+  "  ($pointer).also { errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value = null }",
+  "} catch (e: Throwable) {",
+  "  errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value =",
+  "    NugetHandles.retain(buildError(e, ::nugetMappedType))",
+  "  null",
+  "}",
+).joinToString("\n", postfix = "\n")
+
+/**
+ * C#: a box or unbox import's parameter list, [parameter] (`gcHandle` or `handle`) then an error
+ * slot where [boxPairReportsFailure].
+ */
+internal fun BoundWire.csharpBoxPairParameters(parameter: String): String =
+  if (boxPairReportsFailure) "IntPtr $parameter, out IntPtr error" else "IntPtr $parameter"
+
+/**
+ * C#: [import] called on [argument], its error slot (where [boxPairReportsFailure]) checked by
+ * `NugetMarshal.Reported`, which throws Kotlin's exception before any pointer is used.
+ */
+internal fun BoundWire.csharpBoxPairCall(import: String, argument: String): String =
+  if (boxPairReportsFailure) "Reported($import($argument, out IntPtr error), error)"
+  else "$import($argument)"
+
+/** C#: `NugetMarshal.Reported`, the check [csharpBoxPairCall] makes. */
+internal val CSHARP_REPORTED: List<String> = listOf(
+  "        private static IntPtr Reported(IntPtr pointer, IntPtr error) =>",
+  "            error == IntPtr.Zero ? pointer : throw NugetErrorNative.BuildException(error);",
+  "",
+)
+
 /** Kotlin: [handleOutExpression] for a nullable [invocation], null handing out the null pointer. */
 internal fun BridgeType.BoundInterface.nullableHandleOutExpression(invocation: String): String =
   "$invocation?.let { ${handleOutExpression("it")} }"
@@ -596,10 +648,17 @@ internal fun kotlinWinRTAdoptAny(
 
 /**
  * C#: ADR-245 decision 5 (out), `ReadAny`'s first arm: a Kotlin box over a WinRT object releases
- * the box and adopts the owned pointer [tryUnbox] hands out, as the object's own C# type.
+ * the box and adopts the owned pointer [tryUnbox] hands out, as the object's own C# type. A null
+ * pointer still means "not a WinRT object", so a throw (a closed reference, #631 review 1) is read
+ * from the error slot, and releases the box before it is rethrown.
  */
 internal fun csharpWinRTReadAnyArm(tryUnbox: String, dispose: String): List<String> = listOf(
-  "            IntPtr winrt = $tryUnbox(handle);",
+  "            IntPtr winrt = $tryUnbox(handle, out IntPtr winrtError);",
+  "            if (winrtError != IntPtr.Zero)",
+  "            {",
+  "                $dispose(handle);",
+  "                throw NugetErrorNative.BuildException(winrtError);",
+  "            }",
   "            if (winrt != IntPtr.Zero)",
   "            {",
   "                $dispose(handle);",
