@@ -28,9 +28,12 @@ class NugetWinRTPublicTypesTest {
     val packages = File("build/winrt-reference-packages").absoluteFile
     File(dir, "global.json").writeText(HERMETIC_GLOBAL_JSON)
     val config = File(dir, "NuGet.config").apply { writeText(hermeticNugetConfig()) }
-    val downloads: String = WINRT_REFERENCE_PACKAGES.joinToString("\n") { (id, version) ->
-      """    <PackageDownload Include="$id" Version="[$version]" />"""
-    }
+    // One item per package, every pinned version in it: a second item with the same id replaces
+    // the first.
+    val downloads: String = WINRT_REFERENCE_PACKAGES.groupBy({ it.first }, { it.second })
+      .entries.joinToString("\n") { (id, versions) ->
+        """    <PackageDownload Include="$id" Version="${versions.joinToString(";") { "[$it]" }}" />"""
+      }
     val restore = File(dir, "references.csproj")
     restore.writeText(
       """
@@ -82,13 +85,15 @@ class NugetWinRTPublicTypesTest {
     )
   }
 
-  // stdout alone is the reader's output.
+  // stdout alone is the reader's output; a failure also carries stderr.
   private fun run(command: List<String>, dir: File): Pair<Int, String> {
+    val errors: File = File.createTempFile("nuget-run-", ".err", dir)
     val process: Process = ProcessBuilder(command).directory(dir)
-      .redirectError(ProcessBuilder.Redirect.DISCARD)
+      .redirectError(errors)
       .start()
     val output: String = process.inputStream.bufferedReader().readText()
     process.waitFor(10, TimeUnit.MINUTES)
-    return process.exitValue() to output
+    val exit: Int = process.exitValue()
+    return exit to if (exit == 0) output else output + errors.readText()
   }
 }
