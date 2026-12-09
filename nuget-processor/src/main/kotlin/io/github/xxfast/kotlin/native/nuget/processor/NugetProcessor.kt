@@ -32,11 +32,13 @@ import com.squareup.kotlinpoet.KModifier
 import com.squareup.kotlinpoet.PropertySpec
 import com.squareup.kotlinpoet.ksp.writeTo
 import io.github.xxfast.kotlin.native.nuget.processor.cir.CirFile
+import io.github.xxfast.kotlin.native.nuget.processor.cir.CirMarshalHelper
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KOTLIN_EXCEPTION_TYPES
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionRow
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withMethodTypeParameterConstraints
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutRegionMarkers
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withWinRTMembers
+import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutUnboundWinRTEnums
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTAnyExports
@@ -3310,6 +3312,12 @@ internal class NugetProcessor(
       .replace(RENDERED_ENTRY_POINT) { match ->
         "EntryPoint = \"${match.groupValues[1].asCSymbol()}\""
       }
+      // ADR-245 decision 7: an enum's erased rows only with a member that names it.
+      .withoutUnboundWinRTEnums(
+        cirFile.namespaces.flatMap { namespace -> namespace.declarations }
+          .filterIsInstance<CirMarshalHelper>()
+          .flatMap { helper -> helper.winrtEnums },
+      )
       // ADR-245 decision 12 / ADR-246 rule (a): the identity for a module with no WinRT member.
       .withWinRTMembers(forwardClassifier.winrtSpellings, context.rootNamespace)
     // ADR-246: the contracts below always read the unmarked text; only the written file carries

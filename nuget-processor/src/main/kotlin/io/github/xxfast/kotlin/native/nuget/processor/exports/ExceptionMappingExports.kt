@@ -44,7 +44,7 @@ internal const val INSTALL_MODULE_MAPPED_TYPE: String = "nugetInstallMappedType(
  * C# `NugetErrorNative.MapExported` switches on is the FQN this same run emitted here.
  *
  * ADR-245 decision 7: in a `kotlin-winrt` module ([winrtHResult]) a `WinRTRuntimeException` with
- * an `HRESULT` is keyed by it (`winrt:hresult:<decimal>`), after the exported classes and before
+ * a failure `HRESULT` is keyed by it (`winrt:hresult:<decimal>`), after the exported classes and before
  * the rows, so C# builds the exception CsWinRT gives a C# caller of the same API. A
  * `WinRTObjectDisposedException` with none (a reference Kotlin itself released) is `RO_E_CLOSED`,
  * the code the same failure inside WinRT carries.
@@ -61,12 +61,15 @@ internal fun nugetMappedTypeFunction(
       .indent()
     exported.forEach { fqn -> arms.add("t is %L -> %S\n", fqn, fqn) }
     if (winrtHResult) {
+      // Only a failure code: `HResult(0)` is legal, and a success is no WinRT failure at all.
+      val closed: String = KotlinWinRTContract.RO_E_CLOSED.toString()
       arms.add(
-        "t is %L && (t.hResult != null || t is %L) ->\n⇥%S + (t.hResult?.value ?: %L)\n⇤",
+        "t is %L &&\n⇥(t.hResult?.value ?: if (t is %L) %L else 0) < 0 ->\n%S + (t.hResult?.value ?: %L)\n⇤",
         KotlinWinRTContract.RUNTIME_EXCEPTION,
         KotlinWinRTContract.OBJECT_DISPOSED_EXCEPTION,
+        closed,
         KotlinWinRTContract.HRESULT_KEY,
-        KotlinWinRTContract.RO_E_CLOSED.toString(),
+        closed,
       )
     }
     arms.add("else -> nugetRowType(t)\n")
