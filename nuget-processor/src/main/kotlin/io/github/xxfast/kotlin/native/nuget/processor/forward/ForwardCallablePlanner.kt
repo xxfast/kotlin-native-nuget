@@ -3949,8 +3949,13 @@ internal class ForwardCallablePlanner(
     // bare `ObjectHandle` receiver, so this function stays receiver-agnostic.
     // ADR-164: then widened once, so every check below sees the public (possibly nullable) type.
     // A lambda is per-call only (ADR-160), so it widens only where it cannot be stored.
+    // ADR-245 decision 10: a `kotlin-winrt` delegate crosses at the origins whose input Kotlin may
+    // keep, as its lambda handle; at every other origin it stays the classifier's named refusal.
+    val delegates: Boolean = origin in WINRT_DELEGATE_ORIGINS
     val widening: ForwardWidening = widen(
-      parameters.map { (name, type) -> name to type.sealedAsHandle() },
+      parameters.map { (name, type) ->
+        name to (if (delegates) type.winrtDelegateOrSelf() else type).sealedAsHandle()
+      },
       defaults,
       presence = origin !in STORED_CALLBACK_ORIGINS,
       receiver = (receiver as? ForwardReceiver.Value)?.let { value -> value.name to value.type },
@@ -4068,9 +4073,13 @@ internal class ForwardCallablePlanner(
     // re-emitted, so the member was dropped with no C# member and no diagnostic. Scope (d) applies
     // the same rewrite to the parameters above.
     // ADR-235: a WIRE value class result is planned as its underlying, like its parameters.
-    val declaredView: ForwardValueClassView? = result.sealedAsHandle().valueClassViewOrNull()
-    val plannedResult: BridgeType = declaredView?.planned ?: result.sealedAsHandle()
+    val declaredResult: BridgeType =
+      (if (delegates) result.winrtDelegateOrSelf() else result).sealedAsHandle()
+    val declaredView: ForwardValueClassView? = declaredResult.valueClassViewOrNull()
+    val plannedResult: BridgeType = declaredView?.planned ?: declaredResult
+    // ADR-245 decision 10: a `Result` of a delegate is the delegate, once `getOrThrow()` unwrapped it.
     val declaredPayload: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
+      ?.let { payload -> if (delegates) payload.winrtDelegateOrSelf() else payload }
     // ADR-245 decision 9: a `Result` of a WinRT struct is planned as the struct's bytes, the view
     // applied to the payload once `getOrThrow()` has unwrapped it.
     val payloadView: ForwardValueClassView? = declaredPayload?.winrtStructViewOrNull()
@@ -4427,8 +4436,11 @@ internal class ForwardCallablePlanner(
     )
 
     // ADR-147: a `T` parameter rides the identical boxed StableRef wire a handle does.
+    // ADR-245 decision 10: and so does the function minted over a WinRT delegate, borrowed for
+    // the call from the temporary C# wrapper that owns it.
     is BridgeType.ObjectHandle, is BridgeType.DataValue, is BridgeType.Interface,
-    is BridgeType.TypeParameter -> listOf(
+    is BridgeType.TypeParameter,
+    is BridgeType.ReturnedLambda -> listOf(
       ForwardAbiParameter(
         name = name,
         wireType = ForwardAbiWireType.POINTER,
@@ -4575,7 +4587,8 @@ internal class ForwardCallablePlanner(
 
       // ADR-147: `T?` rides the null pointer on the same slot, ADR-083's shape.
       is BridgeType.ObjectHandle, is BridgeType.DataValue, is BridgeType.Interface,
-      is BridgeType.TypeParameter -> listOf(
+      is BridgeType.TypeParameter,
+      is BridgeType.ReturnedLambda -> listOf(
         ForwardAbiParameter(
           name = name,
           wireType = ForwardAbiWireType.POINTER,
@@ -4768,7 +4781,6 @@ internal class ForwardCallablePlanner(
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
       is BridgeType.FlowSource,
-      is BridgeType.ReturnedLambda,
       is BridgeType.SpecializedProtocol,
       is BridgeType.RawKSType,
       is BridgeType.Unsupported,
@@ -4792,7 +4804,6 @@ internal class ForwardCallablePlanner(
 
     BridgeType.Unit,
     BridgeType.Instant,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,
@@ -5649,17 +5660,24 @@ internal class ForwardCallablePlanner(
         if (inner.isRefusedAnywhere()) requireNotNull(inner.skipReason())
         else ForwardPlanSkipReason.NULLABLE
 
+      // ADR-245 decision 10: a nullable WinRT delegate rides the null handle.
+      is BridgeType.ReturnedLambda ->
+        if (inner.delegate != null) null else ForwardPlanSkipReason.NULLABLE
+
       BridgeType.Unit,
       is BridgeType.Nullable,
-      is BridgeType.ReturnedLambda,
       is BridgeType.RawKSType,
       is BridgeType.RawCollection,
         -> ForwardPlanSkipReason.NULLABLE
     }
 
+    // ADR-245 decision 10: a WinRT delegate is the one lambda handle C# hands IN at a parameter,
+    // a Kotlin function minted over the delegate that Kotlin may keep. A plain lambda parameter
+    // is a per-call `Callback`, never this.
+    is BridgeType.ReturnedLambda -> if (delegate != null) null else skipReason()
+
     BridgeType.Unit,
     is BridgeType.Primitive,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,
@@ -7034,6 +7052,14 @@ private val ASYNC_CALLBACK_ORIGINS: Set<ForwardCallableOrigin> = setOf(
   ForwardCallableOrigin.COMPANION,
   ForwardCallableOrigin.CONSTRUCTOR,
 )
+
+/**
+ * ADR-245 decision 10: the origins a `kotlin-winrt` delegate crosses at, the ones a suspend lambda
+ * binds at, for the same reason: the function Kotlin is handed may outlive the call, and these are
+ * the routes whose export may keep it. A data-class `copy`, an enum member and a value class
+ * member keep the named skip.
+ */
+private val WINRT_DELEGATE_ORIGINS: Set<ForwardCallableOrigin> = ASYNC_CALLBACK_ORIGINS
 
 private val STORED_CALLBACK_ORIGINS: Set<ForwardCallableOrigin> = setOf(
   ForwardCallableOrigin.CONSTRUCTOR,

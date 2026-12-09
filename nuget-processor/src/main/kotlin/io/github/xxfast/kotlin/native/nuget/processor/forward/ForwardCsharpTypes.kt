@@ -77,8 +77,9 @@ internal fun BridgeType.forwardPublicCsharpType(): String = when (this) {
       if (nullable) "?" else ""
   // ADR-239: a lambda handed out of Kotlin (a result or a property, ADR-236) is the BCL delegate a
   // C# lambda converts to, bound to the `KotlinFunc` wrapper that owns the handle. Only reached
-  // once [unnameableTypeArgument] found nothing.
-  is BridgeType.ReturnedLambda -> lambdaDelegateCsharpType()
+  // once [unnameableTypeArgument] found nothing. ADR-245 decision 10: a `kotlin-winrt` delegate
+  // is the CsWinRT delegate instead.
+  is BridgeType.ReturnedLambda -> delegate?.csharpType ?: lambdaDelegateCsharpType()
 
   // ADR-147 amendment: a nullable-bounded bare `T` is `T`, not `T?`; the instantiation says
   // whether it holds null.
@@ -262,6 +263,8 @@ internal fun BridgeType.isKotlinHandleWire(): Boolean =
   when (val type: BridgeType = if (this is BridgeType.Nullable) this.type else this) {
     is BridgeType.ObjectHandle, is BridgeType.DataValue -> true
     is BridgeType.ValueClass -> type.underlying is BridgeType.ObjectHandle
+    // ADR-245 decision 10: a delegate's argument is the minted wrapper's own handle.
+    is BridgeType.ReturnedLambda -> type.delegate != null
     BridgeType.Unit,
     is BridgeType.Primitive,
     BridgeType.Char,
@@ -279,7 +282,6 @@ internal fun BridgeType.isKotlinHandleWire(): Boolean =
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,
@@ -315,11 +317,13 @@ internal fun PrimitiveKind.forwardPublicCsharpType(): String = when (this) {
  * a `KotlinFunc` whose `FromHandle<T>` has no arm for it.
  */
 internal fun BridgeType.ReturnedLambda.unnameableTypeArgument(): String? =
-  typeArguments.indices
-    .firstOrNull { index ->
-      !typeArguments[index].isLambdaTypeArgument(isResult = index == typeArguments.lastIndex)
-    }
-    ?.let { index -> kotlinTypeArguments[index] }
+  unnameableTypeArgumentIndex()?.let { index -> kotlinTypeArguments[index] }
+
+/** [unnameableTypeArgument]'s position: a parameter's index, or the last index for the result. */
+internal fun BridgeType.ReturnedLambda.unnameableTypeArgumentIndex(): Int? =
+  typeArguments.indices.firstOrNull { index ->
+    !typeArguments[index].isLambdaTypeArgument(isResult = index == typeArguments.lastIndex)
+  }
 
 private fun BridgeType.isLambdaTypeArgument(isResult: Boolean): Boolean =
   if (this == BridgeType.Unit) isResult else isErasedBoxable()
@@ -472,8 +476,11 @@ internal fun BridgeType.ReturnedLambda.lambdaInvokeMethod(): String =
  * ADR-239: the delegate over an OWNED lambda handle [pointer], bound to the wrapper that releases
  * it when the delegate is collected: `new KotlinFunc<A, R>(h).Invoke`.
  */
-internal fun BridgeType.ReturnedLambda.lambdaDelegateRead(pointer: String): String =
-  "new ${lambdaWrapperCsharpType()}($pointer).${lambdaInvokeMethod()}"
+internal fun BridgeType.ReturnedLambda.lambdaDelegateRead(pointer: String): String {
+  val bound = "new ${lambdaWrapperCsharpType()}($pointer).${lambdaInvokeMethod()}"
+  // ADR-245 decision 10: the CsWinRT delegate, built over the wrapper's bound `Invoke`.
+  return delegate?.let { delegate -> "new ${delegate.csharpType}($bound!)" } ?: bound
+}
 
 /** ADR-239: whether this erased type is, or holds, a `Throwable`. */
 internal fun BridgeType.boxesThrowable(): Boolean {

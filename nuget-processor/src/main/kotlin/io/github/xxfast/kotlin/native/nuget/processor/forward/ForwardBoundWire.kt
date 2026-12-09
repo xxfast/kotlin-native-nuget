@@ -605,6 +605,8 @@ internal fun BoundWire.valueClassRefusal(rendered: String): BridgeType.Unsupport
  */
 internal fun BridgeType.erasedBoundRefusal(rendered: String): BridgeType.Unsupported? {
   val type: BridgeType = unwrapNullable()
+  // ADR-245 decision 10: a WinRT delegate crosses at no erased position, under its own sentence.
+  if (type is BridgeType.Unsupported && type.winrtDelegate != null) return type
   if (type is BridgeType.ValueClass) {
     val held: BridgeType.BoundInterface =
       type.boundInterfaceComponents().firstOrNull() ?: return null

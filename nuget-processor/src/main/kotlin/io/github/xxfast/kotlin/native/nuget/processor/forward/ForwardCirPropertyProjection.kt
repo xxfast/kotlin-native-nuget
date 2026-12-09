@@ -487,7 +487,7 @@ internal object ForwardCirPropertyProjection {
         // wrapper that owns the lambda handle.
         is BridgeType.ReturnedLambda -> append(
           "            return nativeResult == IntPtr.Zero ? null : " +
-              "new ${inner.lambdaWrapperCsharpType()}(nativeResult).${inner.lambdaInvokeMethod()};",
+              "${inner.lambdaDelegateRead("nativeResult")};",
         )
         // ADR-083/147: `FromHandle<T>` answers `default!` for the null pointer itself.
         is BridgeType.TypeParameter ->
@@ -559,7 +559,7 @@ internal object ForwardCirPropertyProjection {
         append("            return ${value.handle.handleReconstruction()};")
       // ADR-236: a delegate bound to the `KotlinFunc` (or sibling) that owns the lambda handle.
       is BridgeType.ReturnedLambda -> append(
-        "            return new ${value.lambdaWrapperCsharpType()}(nativeResult).${value.lambdaInvokeMethod()};",
+        "            return ${value.lambdaDelegateRead("nativeResult")};",
       )
       // ADR-147: read the box back and dispose it, whatever `T` was instantiated to.
       is BridgeType.TypeParameter ->
@@ -1034,7 +1034,10 @@ internal object ForwardCirPropertyProjection {
       // mints a Kotlin lambda over any other delegate.
       is BridgeType.ReturnedLambda -> {
         val wrapper: String = value.lambdaWrapperCsharpType()
-        if (this is BridgeType.Nullable) "(($wrapper?)$name)?._handle ?? NugetKotlinHandle.Null"
+        // ADR-245 decision 10: a delegate has no conversion of its own; its `Invoke` is minted.
+        if (value.delegate != null) {
+          value.csharpDelegateHandle(name, nullable = this is BridgeType.Nullable && !nonNull)
+        } else if (this is BridgeType.Nullable) "(($wrapper?)$name)?._handle ?? NugetKotlinHandle.Null"
         else "(($wrapper)$name)._handle"
       }
       // ADR-040 sub-decision B: the setter's static parameter type is `IFoo`, so extraction goes

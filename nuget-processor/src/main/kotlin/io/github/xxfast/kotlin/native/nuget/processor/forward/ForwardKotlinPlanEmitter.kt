@@ -205,7 +205,8 @@ internal fun FileSpec.Builder.addForwardKotlinPlanExport(
       // per-element boxes carry the underlying rather than the value class.
       val boxed: String =
         if (result is BridgeType.Collection) collectionResultProjection(invocation, result)
-        else invocation
+        // ADR-245 decision 10: a delegate hands out its `invoke`.
+        else result.kotlinFunctionOf(invocation)
       builder.returns(cOpaquePointer.copy(nullable = true))
       builder.addCode(
         handleResultBody(boxed, error.name), nugetHandles, cOpaquePointerVar, nugetHandles,
@@ -524,7 +525,8 @@ internal fun FileSpec.Builder.addForwardValueClassPlanExport(plan: ForwardCallab
       // ADR-081: same projected-copy boxing as the ordinary result route above.
       val boxed: String =
         if (result is BridgeType.Collection) collectionResultProjection(invocation, result)
-        else invocation
+        // ADR-245 decision 10: a delegate hands out its `invoke`.
+        else result.kotlinFunctionOf(invocation)
       builder.returns(cOpaquePointer.copy(nullable = true))
       if (error != null) {
         builder.addCode(
@@ -1106,7 +1108,7 @@ private fun addNullableResult(
         if (type is BridgeType.Collection) {
           collectionResultProjection(invocation, type, nullable = true)
         } else {
-          invocation
+          BridgeType.Nullable(type).kotlinFunctionOf(invocation)
         }
       builder.returns(cOpaquePointer.copy(nullable = true))
       builder.addCode(
@@ -2197,7 +2199,9 @@ private fun kotlinInputType(type: BridgeType, wireType: ForwardAbiWireType): Typ
   // ADR-151: the handle `NugetMarshal.CreateBytes` minted.
   is BridgeType.ObjectHandle, is BridgeType.DataValue, is BridgeType.Interface,
   is BridgeType.Collection,
-  BridgeType.ByteArray, is BridgeType.TypeParameter -> cOpaquePointer
+  BridgeType.ByteArray, is BridgeType.TypeParameter,
+  // ADR-245 decision 10: the function handle minted over a WinRT delegate.
+  is BridgeType.ReturnedLambda -> cOpaquePointer
   // ADR-088: the transfer GCHandle the C# wrapper allocated.
   is BridgeType.BoundInterface -> cOpaquePointer
   // ADR-210: every slot of a suspend lambda is an opaque address or key.
@@ -2218,7 +2222,8 @@ private fun kotlinInputType(type: BridgeType, wireType: ForwardAbiWireType): Typ
     is BridgeType.Collection,
     BridgeType.ByteArray, is BridgeType.TypeParameter,
     // ADR-238: the transfer GCHandle, or the null pointer for a null `IFeedable?`.
-    is BridgeType.BoundInterface -> cOpaquePointer.copy(nullable = true)
+    is BridgeType.BoundInterface,
+    is BridgeType.ReturnedLambda -> cOpaquePointer.copy(nullable = true)
 
     // ADR-077 sub-item 3: the underlying (String today) with the outer nullability re-applied.
     is BridgeType.ValueClass ->
@@ -2234,7 +2239,6 @@ private fun kotlinInputType(type: BridgeType, wireType: ForwardAbiWireType): Typ
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,
@@ -2243,7 +2247,6 @@ private fun kotlinInputType(type: BridgeType, wireType: ForwardAbiWireType): Typ
   }
 
   BridgeType.Unit,
-  is BridgeType.ReturnedLambda,
   is BridgeType.SpecializedProtocol,
   is BridgeType.RawKSType,
   is BridgeType.Unsupported,
@@ -2468,6 +2471,10 @@ private fun underlyingArgument(parameter: ForwardPublicParameter): String =
     // buffer, so the lowering is the plain handle read an object parameter uses.
     BridgeType.ByteArray -> "${parameter.ref}.asStableRef<kotlin.ByteArray>().get()"
 
+    // ADR-245 decision 10: the function C# minted over a WinRT delegate, behind the delegate's
+    // SAM constructor. The only `ReturnedLambda` the planner admits at a parameter.
+    is BridgeType.ReturnedLambda -> type.kotlinDelegateOf(kotlinFunctionRead(parameter.ref))
+
     // ADR-077: re-wrap the underlying wire value (re-running the value class's own `init`), with
     // the underlying's own lowering composed inside the constructor call (sub-item 4).
     // ADR-226: a nullable primitive underlying arrives as the has-value pair.
@@ -2520,6 +2527,10 @@ private fun underlyingArgument(parameter: ForwardPublicParameter): String =
       // ADR-151: `IntPtr.Zero` arrives as a Kotlin null pointer and stays null.
       BridgeType.ByteArray -> "${parameter.ref}?.asStableRef<kotlin.ByteArray>()?.get()"
 
+      // ADR-245 decision 10: a C# null delegate arrives as the null pointer.
+      is BridgeType.ReturnedLambda ->
+        "${parameter.ref}?.let { nugetHandle -> ${inner.kotlinDelegateOf(kotlinFunctionRead("nugetHandle"))} }"
+
       // ADR-077 sub-items 3/4: `?.let` re-wraps only a non-null wire value, so a C# null arrives
       // as a genuine Kotlin null rather than a value class wrapping a default.
       // ADR-079: a Primitive/Enum underlying arrives as the adjacent HasValue pair instead, so the
@@ -2541,7 +2552,6 @@ private fun underlyingArgument(parameter: ForwardPublicParameter): String =
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
       is BridgeType.FlowSource,
-      is BridgeType.ReturnedLambda,
       is BridgeType.SpecializedProtocol,
       is BridgeType.RawKSType,
       is BridgeType.Unsupported,
@@ -2550,7 +2560,6 @@ private fun underlyingArgument(parameter: ForwardPublicParameter): String =
     }
 
     BridgeType.Unit,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,

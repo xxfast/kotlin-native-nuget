@@ -1404,12 +1404,15 @@ internal object ForwardCirPlanProjection {
         // ADR-238: the transfer GCHandle [boundInterfacePrelude] allocated, or the null pointer.
         is BridgeType.BoundInterface -> listOf("${parameter.csharpLocal}Handle")
 
+        // ADR-245 decision 10: a null delegate is the null handle.
+        is BridgeType.ReturnedLambda ->
+          listOf(inner.csharpDelegateHandle(parameter.csharpName, nullable = true))
+
         BridgeType.Unit,
         is BridgeType.Nullable,
         is BridgeType.Callback,
         is BridgeType.AsyncCallback,
         is BridgeType.FlowSource,
-        is BridgeType.ReturnedLambda,
         is BridgeType.SpecializedProtocol,
         is BridgeType.RawKSType,
         is BridgeType.Unsupported,
@@ -1417,8 +1420,13 @@ internal object ForwardCirPlanProjection {
           -> error("Forward CIR plan projection has no call argument for nullable $inner")
       }
 
+      // ADR-245 decision 10: the Kotlin function minted over a WinRT delegate, the only
+      // `ReturnedLambda` the planner admits at a parameter. Its temporary wrapper owns the handle
+      // for the call; Kotlin's adapter keeps the function after it.
+      is BridgeType.ReturnedLambda ->
+        listOf(type.csharpDelegateHandle(parameter.csharpName, nullable = false, named = named))
+
       BridgeType.Unit,
-      is BridgeType.ReturnedLambda,
       is BridgeType.SpecializedProtocol,
       is BridgeType.RawKSType,
       is BridgeType.Unsupported,
@@ -2733,6 +2741,8 @@ internal object ForwardCirPlanProjection {
     // ADR-210: a `Func<>` over a `Task`, a delegate type like the one above.
     is BridgeType.AsyncCallback -> true
     is BridgeType.FlowSource -> true
+    // ADR-245 decision 10: a WinRT delegate parameter, a delegate type as well.
+    is BridgeType.ReturnedLambda -> true
     // ADR-076: DateTimeOffset is a C# value type, same as Enum/ValueClass.
     // ADR-103: so is TimeSpan.
     // ADR-106: Guid is a C# value type too, so `Uuid?` renders Nullable<Guid> ("Guid?").
@@ -2742,7 +2752,6 @@ internal object ForwardCirPlanProjection {
     BridgeType.Duration, BridgeType.Uuid, is BridgeType.TypeParameter,
     is BridgeType.Enum, is BridgeType.ValueClass -> false
 
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,
