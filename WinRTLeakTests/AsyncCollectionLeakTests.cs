@@ -222,7 +222,8 @@ public class AsyncCollectionLeakTests
         using var playlist = new Playlist();
         for (int i = 0; i < Crossings; i++)
         {
-            await Assert.ThrowsAnyAsync<ArgumentNullException>(() => playlist.PairAsync(oreo, null!));
+            await Assert.ThrowsAnyAsync<ArgumentNullException>(
+                () => playlist.PairAsync(oreo, null!));
         }
         Assert.True(await playlist.PairAsync(oreo, oreo));
     }
@@ -454,7 +455,8 @@ public class AsyncCollectionLeakTests
 
     // Kotlin handles: a flow cancelled mid-emission.
     [Fact]
-    public Task CancelledFlow_ReturnsLiveHandlesToBaseline() => AssertNoHandleLeakAsync(Interrupted);
+    public Task CancelledFlow_ReturnsLiveHandlesToBaseline() =>
+        AssertNoHandleLeakAsync(Interrupted);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task Interrupted()
