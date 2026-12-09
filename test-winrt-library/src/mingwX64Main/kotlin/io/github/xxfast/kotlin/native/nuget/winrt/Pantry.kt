@@ -72,6 +72,9 @@ class Pantry(capacity: Int) {
   /** `Any` out: a Kotlin implementation is no WinRT object, so C# gets a Kotlin object. */
   fun asAny(): Any = bowl
 
+  /** `Any` in: whether what C# hands back is Kotlin's own bowl. */
+  fun isOwnBowlAny(candidate: Any): Boolean = candidate === bowl
+
   /** `Any` out: a projected object, which C# gets as its projected class. */
   fun systemAsAny(capacity: Int): Any = Buffer(capacity.toUInt())
 

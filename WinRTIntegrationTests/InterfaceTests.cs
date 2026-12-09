@@ -136,6 +136,8 @@ public class InterfaceTests
 
         object any = pantry.AsAny();
         Assert.IsNotAssignableFrom<IBuffer>(any);
+        Assert.IsType<KotlinObject>(any);
+        Assert.True(pantry.IsOwnBowlAny(any));
         Assert.IsType<Windows.Storage.Streams.Buffer>(pantry.SystemAsAny(24));
         Assert.Equal(24u, ((IBuffer)pantry.SystemAsAny(24)).Capacity);
     }
