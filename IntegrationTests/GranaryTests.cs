@@ -7,9 +7,10 @@ namespace IntegrationTests;
 /// <summary>
 /// ADR-245 slice 5 on the GCHandle wire: a bound C# interface (<c>Test.Menagerie.IFeedable</c>,
 /// ADR-088) at the async, collection and <c>Result</c> positions, and at the interface members and
-/// lambdas that carry it. A C# goat Kotlin housed is found again by <c>Granary.IsHoused</c> when
-/// the same object crosses a second time, and comes back out as that same C# object; Billy, the
-/// Kotlin-implemented goat, comes out as a minted bridge.
+/// lambdas that carry it. A C# goat Kotlin housed is found again by name (<c>Granary.IsHoused</c>)
+/// when the same object crosses a second time, as each crossing is a fresh Kotlin proxy, and comes
+/// back out as that same C# object; Billy, the Kotlin-implemented goat, comes out as a minted
+/// bridge.
 /// </summary>
 public class GranaryTests
 {
@@ -122,7 +123,8 @@ public class GranaryTests
         Assert.Null(maybe[0]);
         Assert.Same(mylo, granary.Newest.Value);
         Assert.Equal(3, (await Collect(granary.Endless(), limit: 3)).Count);
-        Assert.Equal(1, await granary.CountHousedAsync(Async<IFeedable>(oreo, Mylo())));
+        BarnCat stray = new("Stray");
+        Assert.Equal(1, await granary.CountHousedAsync(Async<IFeedable>(oreo, stray)));
     }
 
     [Trait("Direction", "Reverse")]

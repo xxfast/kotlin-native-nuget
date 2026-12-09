@@ -133,17 +133,22 @@ class Stable {
 /** How long [Granary.late] keeps going after a cancellation reached it. */
 private const val LATE_MILLIS: Long = 300
 
+/** Whether this goat answers to [other]'s name: the one identity a crossing keeps. */
+private fun IFeedable.isNamed(other: IFeedable): Boolean = describe() == other.describe()
+
 /**
  * ADR-245 slice 5: [IFeedable] at the async, collection and `Result` positions on the GCHandle
- * wire. A C# goat that crosses in and is housed must be found again, by identity, when the same C#
- * object crosses a second time; Billy comes out as a minted bridge.
+ * wire. A C# goat that crosses in and is housed is found again when the same C# object crosses a
+ * second time, by name: each crossing is a fresh reverse proxy, with no Kotlin identity or
+ * equality of its own (`===` and `==` tell two crossings of one goat apart). Billy comes out as a
+ * minted bridge.
  */
 class Granary {
   private val residents: MutableList<IFeedable> = mutableListOf()
   private val latest: MutableStateFlow<IFeedable?> = MutableStateFlow(null)
 
-  /** Whether this exact goat is housed. */
-  fun isHoused(feedable: IFeedable): Boolean = residents.any { it === feedable }
+  /** Whether a goat of this name is housed. */
+  fun isHoused(feedable: IFeedable): Boolean = residents.any { it.isNamed(feedable) }
 
   fun size(): Int = residents.size
 
@@ -170,14 +175,16 @@ class Granary {
 
   fun flock(): Set<IFeedable> = residents.toSet()
 
-  /** Whether [flock] contains [feedable]: a `Set` element compared by Kotlin equality. */
-  fun isFlocked(flock: Set<IFeedable>, feedable: IFeedable): Boolean = feedable in flock
+  /** Whether [flock] holds a goat named as [feedable]: a `Set` crossed live, element by element. */
+  fun isFlocked(flock: Set<IFeedable>, feedable: IFeedable): Boolean =
+    flock.any { it.isNamed(feedable) }
 
   fun stalls(): Map<String, IFeedable> =
     residents.withIndex().associate { (position, feedable) -> "$position" to feedable }
 
-  /** [feedable]'s tag in [tags]: a `Map` key looked up by Kotlin equality. */
-  fun tagOf(tags: Map<IFeedable, String>, feedable: IFeedable): String? = tags[feedable]
+  /** [feedable]'s tag in [tags], its key found by name: a `Map` key crossed live. */
+  fun tagOf(tags: Map<IFeedable, String>, feedable: IFeedable): String? =
+    tags.entries.firstOrNull { (key, _) -> key.isNamed(feedable) }?.value
 
   fun nameTags(): Map<IFeedable, String> =
     residents.withIndex().associate { (position, feedable) -> feedable to "$position" }
