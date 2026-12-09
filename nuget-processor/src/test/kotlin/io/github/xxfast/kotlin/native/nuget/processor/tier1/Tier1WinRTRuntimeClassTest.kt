@@ -543,7 +543,7 @@ class Tier1WinRTRuntimeClassTest {
     assertTrue(
       result.kspWarnings.any { warning ->
         "[nuget:SKIPPED_WINRT_HIDDEN_FROM_CSHARP]" in warning &&
-          "tier1.winrthidden.Hall.link:" in warning && "`Windows.Foundation.Uri`" in warning
+          "tier1.winrthidden.Hall.link:" in warning && "`windows.foundation.Uri`" in warning
       },
       "expected `link` skipped as hidden from C#; kspWarnings=${result.kspWarnings}",
     )

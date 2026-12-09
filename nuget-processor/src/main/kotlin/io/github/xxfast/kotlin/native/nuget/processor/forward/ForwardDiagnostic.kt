@@ -276,9 +276,9 @@ internal enum class ForwardDiagnosticKind(
    *  `net10.0-windows10.0.<B>.0` consumer gets, whose C# projection no package declares. */
   SKIPPED_WINRT_UNDECLARED_PROJECTION(ForwardDiagnosticSeverity.WARNING),
 
-  /** Review of #632: a WinRT interface a runtime class activates through, which the consumer's
-   *  C# projection may make internal (`IAppInfoStatics` for 26100 and in CsWinRT 3). */
-  SKIPPED_WINRT_ACTIVATION_INTERFACE(ForwardDiagnosticSeverity.WARNING),
+  /** Review of #632: a WinRT type the consumer's C# projection cannot name, which the name table
+   *  marks whatever its kind (an activation interface: `IAppInfoStatics` for 26100). */
+  SKIPPED_WINRT_HIDDEN_FROM_CSHARP(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-084: the forward twin of [SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE]. A reachable Kotlin
    *  interface with a member outside the bridge's slot vocabulary (a `var`, a `suspend` or `Flow`
@@ -726,8 +726,8 @@ internal fun ForwardPlanSkipReason.toDiagnosticKind(
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     ForwardDiagnosticKind.SKIPPED_WINRT_UNDECLARED_PROJECTION
 
-  ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
-    ForwardDiagnosticKind.SKIPPED_WINRT_ACTIVATION_INTERFACE
+  ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
+    ForwardDiagnosticKind.SKIPPED_WINRT_HIDDEN_FROM_CSHARP
 
   ForwardPlanSkipReason.CHAR,
   ForwardPlanSkipReason.ENUM,
@@ -1091,9 +1091,9 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
     ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
       "no C# projection is declared for the WinRT type ${detail?.let { "`$it`" } ?: "it uses"}"
 
-    ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
-      "${detail?.let { "`$it`" } ?: "its WinRT interface"} is a runtime class's activation " +
-        "interface, which a consumer's C# projection may not make public"
+    ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
+      "the consumer's C# projection cannot name the WinRT type " +
+        (detail?.let { "`$it`" } ?: "it uses")
 
     // The type is what failed, so the sentence names it. Without this arm the author read
     // "its UNSUPPORTED type combination is not supported", which names a reason constant and no
@@ -1668,10 +1668,10 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +
         "net10.0-windows consumer; expose a Windows SDK type instead"
 
-  ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
-    "a runtime class's statics or factory interface is internal in some CsWinRT projections " +
-        "(IAppInfoStatics for 26100 and in CsWinRT 3), so a consumer may not be able to name " +
-        "it; call it in Kotlin and expose the result, or the runtime class itself, instead"
+  ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
+    "the kotlin-winrt name table marks it hidden from C# (a runtime class's statics or factory " +
+        "interface, internal in some CsWinRT projections: IAppInfoStatics for 26100 and in " +
+        "CsWinRT 3); call it in Kotlin and expose the result, or the runtime class, instead"
 
   ForwardPlanSkipReason.SHADOWED_BY_MEMBER ->
     "rename the extension property so the member no longer shadows it, or expose a top-level " +

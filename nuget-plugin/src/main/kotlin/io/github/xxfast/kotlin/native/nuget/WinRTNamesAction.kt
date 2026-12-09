@@ -25,8 +25,9 @@ import java.util.zip.ZipFile
  *   carrying both `@WindowsRuntimeType` and a companion `TYPE_NAME` constant.
  * - `KIND` is the `guidSignature` prefix: `rc(` `RUNTIME_CLASS`, `enum(` `ENUM`, `struct(`
  *   `STRUCT`, `delegate(` `DELEGATE`, `{` `INTERFACE`. A signature of any other shape is left out.
- * - An interface a runtime class names as its statics or factory interface is
- *   `ACTIVATION_INTERFACE` instead: CsWinRT may make it internal (`IAppInfoStatics` on 26100).
+ * - A row the consumer's C# projection cannot name carries a fourth field, the reason token
+ *   (review of #632), whatever its kind. `ACTIVATION`: an interface a runtime class names as its
+ *   statics or factory interface, which CsWinRT may make internal (`IAppInfoStatics` on 26100).
  */
 public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters> {
   public interface Parameters : WorkParameters {
@@ -45,7 +46,10 @@ public abstract class WinRTNamesAction : WorkAction<WinRTNamesAction.Parameters>
     }
     val output: File = parameters.namesFile.get().asFile
     output.parentFile.mkdirs()
-    output.writeText(winrtNameTable(read, activation), Charsets.UTF_8)
+    output.writeText(
+      winrtNameTable(read, hidden = activation.associateWith { ACTIVATION_REASON }),
+      Charsets.UTF_8,
+    )
   }
 
   /**
@@ -179,10 +183,11 @@ internal const val WINRT_NAMES_READER_VERSION: String = "0.0.6"
 /** Where a klib's module header sits, `/`-separated as a zip entry names it. */
 private const val KLIB_MODULE: String = "linkdata/module"
 
-private const val INTERFACE_KIND: String = "INTERFACE"
-
-/** An interface a runtime class activates through, which a consumer's C# may not make public. */
-private const val ACTIVATION_INTERFACE_KIND: String = "ACTIVATION_INTERFACE"
+/**
+ * The reason token of an interface a runtime class activates through, which a consumer's C# may
+ * not make public. The processor's `KotlinWinRTContract.HIDDEN_REASONS` lists every token.
+ */
+private const val ACTIVATION_REASON: String = "ACTIVATION"
 
 /** One table row: a Kotlin FQN to its `KIND` and WinRT name. */
 internal typealias WinRTNameRow = Pair<String, Pair<String, String>>
@@ -199,12 +204,12 @@ internal fun klibModuleRoot(klib: File): File = klib.walkTopDown()
 /**
  * The table text from every klib's rows, in read order. One Kotlin FQN defined the same way twice
  * (one klib on two paths) is one row; defined two ways, the build fails naming both, since the
- * table cannot say which the generated C# should spell. An `INTERFACE` row whose WinRT name is in
- * [activation] (a runtime class's statics or factory interface) is written `ACTIVATION_INTERFACE`.
+ * table cannot say which the generated C# should spell. A row whose WinRT name is in [hidden] gains
+ * that reason token as a fourth field (review of #632), whatever its kind.
  */
 internal fun winrtNameTable(
   read: List<Pair<File, WinRTNameRow>>,
-  activation: Set<String> = emptySet(),
+  hidden: Map<String, String> = emptyMap(),
 ): String {
   read.groupBy { (_, row) -> row.first }.forEach { (kotlin, definitions) ->
     val distinct: Map<Pair<String, String>, List<File>> =
@@ -224,9 +229,9 @@ internal fun winrtNameTable(
     append(WINRT_NAMES_HEADER).append('\n')
     rows.toSortedMap().forEach { (kotlin, row) ->
       val (kind: String, name: String) = row
-      val written: String =
-        if (kind == INTERFACE_KIND && name in activation) ACTIVATION_INTERFACE_KIND else kind
-      append(kotlin).append('\t').append(written).append('\t').append(name).append('\n')
+      append(kotlin).append('\t').append(kind).append('\t').append(name)
+      hidden[name]?.let { reason -> append('\t').append(reason) }
+      append('\n')
     }
   }
 }

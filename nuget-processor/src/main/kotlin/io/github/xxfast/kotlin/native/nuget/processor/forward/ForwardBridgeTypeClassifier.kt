@@ -825,7 +825,7 @@ internal class ForwardBridgeTypeClassifier(
         ?: (row?.kind == RUNTIME_CLASS)
     // Slice 6: an interface's signature is its IID alone, so only the table names it.
     val projectedInterface: Boolean = signature?.startsWith(KotlinWinRTContract.INTERFACE_PREFIX)
-      ?: (row?.kind == INTERFACE || row?.kind == ACTIVATION_INTERFACE)
+      ?: (row?.kind == INTERFACE)
     val crossable: Boolean = runtimeClass || projectedInterface
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
       return refuse(
@@ -836,13 +836,10 @@ internal class ForwardBridgeTypeClassifier(
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
-    // Review of #632: the table's kind, not the signature, says a runtime class activates through
-    // it; CsWinRT makes some such interfaces internal (`IAppInfoStatics` for 26100, CsWinRT 3).
-    if (row.kind == ACTIVATION_INTERFACE) {
-      return refuse(
-        ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE,
-        "`${row.name}` is a runtime class's activation interface",
-      )
+    // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
+    // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3). The table marks it, not the kind.
+    row.hiddenFromCSharp()?.let { why ->
+      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
     }
     val signed: String? = signature
       ?.takeIf { runtimeClass }
@@ -2467,9 +2464,6 @@ private const val RUNTIME_CLASS: String = "RUNTIME_CLASS"
 
 /** ADR-245 decision 1: the name table's kind for an interface (slice 6). */
 private const val INTERFACE: String = "INTERFACE"
-
-/** The name table's kind for an interface a runtime class activates through (review of #632). */
-private const val ACTIVATION_INTERFACE: String = "ACTIVATION_INTERFACE"
 
 /**
  * ADR-245 slice 6: whether this `kotlin-winrt` interface's companion declares every member the

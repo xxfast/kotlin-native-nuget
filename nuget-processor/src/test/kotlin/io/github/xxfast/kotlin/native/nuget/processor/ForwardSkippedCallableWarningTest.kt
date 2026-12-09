@@ -446,8 +446,8 @@ class ForwardSkippedCallableWarningTest {
         ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
         ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
-        // Review of #632: an activation interface, which no route carries either.
-        ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE,
+        // Review of #632: a type the consumer's C# cannot name, which no route carries either.
+        ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP,
       ),
       dropped,
     )
