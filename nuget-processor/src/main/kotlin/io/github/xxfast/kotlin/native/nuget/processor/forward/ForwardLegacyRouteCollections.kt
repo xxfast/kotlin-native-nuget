@@ -2273,11 +2273,17 @@ internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String 
       else -> 2
     }
   }
+  // Review of #632: the takes run one statement at a time, so each releases, if it throws, the
+  // pointers of the takes after it, which would otherwise never run.
+  val bound: List<Int> = ordered.filter { index -> shapes[index].takesBound() }
   ordered.forEach { index ->
     val parameter: String = parameters[index]
+    val pending: List<Pair<String, BridgeType>> = bound.dropWhile { it != index }.drop(1)
+      .map { later -> parameters[later].kotlinIdentifier().trim('`') to shapes[later].boundPlanned() }
     shapes[index]
       .legacyPrelude(
         parameter.kotlinIdentifier(), loweredLocals[index], asyncSlots[index], hasValueSlots[index],
+        pending,
       )
       ?.let { line -> appendLine(line) }
   }
@@ -2293,6 +2299,10 @@ internal fun ForwardLegacyNames.legacyPrelude(parameters: List<String>): String 
 /** Whether this parameter's prelude takes a bound argument C# gave ([legacyWireLowering]). */
 private fun ForwardLegacyParameterShape.takesBound(): Boolean =
   this is ForwardLegacyParameterShape.Wire && planned.unwrapNullable() is BridgeType.BoundInterface
+
+/** The planned type of a parameter [takesBound] is true for. */
+private fun ForwardLegacyParameterShape.boundPlanned(): BridgeType =
+  (this as ForwardLegacyParameterShape.Wire).planned
 
 /**
  * ADR-210 / ADR-231: the legacy route's [ForwardAsyncKind] for an asynchronous parameter's type. A
@@ -2361,6 +2371,8 @@ internal fun ForwardLegacyParameterShape.legacyPrelude(
   async: ForwardAsyncSlots? = null,
   // ADR-240: a fanned-out [ForwardLegacyParameterShape.Wire]'s has-value slot.
   hasValue: String? = null,
+  // Review of #632: the bound pointers a throwing take must release, its later takes'.
+  pending: List<Pair<String, BridgeType>> = emptyList(),
 ): String? = when (this) {
   // ADR-210: built on the calling thread, so Kotlin owns the C# key before the coroutine launches.
   // ADR-231: a plain callback is lowered at the call instead ([legacyArgument]).
@@ -2374,7 +2386,8 @@ internal fun ForwardLegacyParameterShape.legacyPrelude(
   is ForwardLegacyParameterShape.Handle ->
     legacyHandleStatement(parameter, requireNotNull(local), type, nullable)
   is ForwardLegacyParameterShape.Wire ->
-    "val ${requireNotNull(local)} = ${legacyWireLowering(parameter.trim('`'), planned, hasValue)}"
+    "val ${requireNotNull(local)} = " +
+      kotlinReleasingOnThrow(pending, legacyWireLowering(parameter.trim('`'), planned, hasValue))
   // ADR-214: the erased read only; the bound cast is [legacyArgument]'s, inside the launch.
   is ForwardLegacyParameterShape.Boxed ->
     "val ${requireNotNull(local)} = ${forwardBoundedRead(parameter, emptyList(), nullable = true)}"

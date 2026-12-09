@@ -413,6 +413,22 @@ internal fun kotlinReleasingStatement(
   return "try { $statement } finally { ${releases.joinToString("; ")} }"
 }
 
+/**
+ * Kotlin: [expression] with every received bound pointer in [pending] released if it throws, then
+ * rethrown. A legacy route takes its owned arguments one statement at a time, each releasing its
+ * own pointer, so a take that throws (an interface query a C# object fails) must also release the
+ * pointers of the takes that never ran (review of #632). [expression] unchanged when none is owed.
+ */
+internal fun kotlinReleasingOnThrow(
+  pending: List<Pair<String, BridgeType>>,
+  expression: String,
+): String {
+  val releases: List<String> = kotlinReleases(pending)
+  if (releases.isEmpty()) return expression
+  return "(try { $expression } catch (nugetFailure: Throwable) { " +
+    "${releases.joinToString("; ")}; throw nugetFailure })"
+}
+
 private fun kotlinReleases(received: List<Pair<String, BridgeType>>): List<String> =
   received.mapNotNull { (handle, type) ->
     val bound: BridgeType.BoundInterface =

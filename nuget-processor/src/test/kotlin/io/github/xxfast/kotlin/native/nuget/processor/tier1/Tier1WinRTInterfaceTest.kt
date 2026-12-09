@@ -166,6 +166,26 @@ class Tier1WinRTInterfaceTest {
   }
 
   /**
+   * Review of #632: a legacy `suspend` route takes its owned arguments one statement at a time. A
+   * first take that throws (a failed query) releases the later arguments' pointers before it
+   * rethrows; the last take owes nothing more.
+   */
+  @Test
+  fun `a throwing first take releases the later suspend arguments`() {
+    val both: String = export(shelf.generated, "_shelf_both_async")
+    val release = "io.github.composefluent.winrt.runtime.WinRTPlatformApi.releaseRaw("
+    val first: String = both.lines().single { line -> line.trimStart().startsWith("val firstArg") }
+    val second: String =
+      both.lines().single { line -> line.trimStart().startsWith("val secondArg") }
+    assertTrue(
+      "catch (nugetFailure: Throwable) { second?.let { " in first && "throw nugetFailure" in first,
+      "expected the first take to release the nullable second pointer on a throw:\n$first",
+    )
+    assertEquals(1, first.split(release).size - 2, "expected one extra release:\n$first")
+    assertTrue("nugetFailure" !in second, "expected the last take unchanged:\n$second")
+  }
+
+  /**
    * #631 review 5 for interfaces: two WinRT interfaces sharing a simple name in different
    * namespaces each get their own async End thunk, as two runtime classes do, rather than one name
    * minted twice aborting generation.
@@ -365,6 +385,7 @@ class Tier1WinRTInterfaceTest {
         fun stream(): IInputStream = error("none")
         fun custom(): ICustomProperty = error("none")
         fun statics(): IAppInfoStatics = error("none")
+        suspend fun both(first: IBuffer, second: IBuffer?): Int = 0
       }
 
       fun IBuffer.size(): Int = capacity.toInt()
