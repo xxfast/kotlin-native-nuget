@@ -109,21 +109,42 @@ public global::Windows.Security.Cryptography.Certificates.ChainValidationResult 
 return (global::Windows.Security.Cryptography.Certificates.ChainValidationResult)(nativeResult);
 ```
 
-A flags enum such as `FileAttributes` (`u4`) crosses as a `uint`-backed enum and keeps combined bits. A raw value with no name survives both ways: `checkup.FromRaw(99)` is `(ChainValidationResult)99`. A data class with an enum component stays an ordinary handle; only its enum member is Windows-only.
+A flags enum such as `FileAttributes` (`u4`) crosses as a `uint`-backed enum and keeps combined bits. A raw value with no name survives both ways: `checkup.FromRaw(99)` is `(ChainValidationResult)99`. A data class with an enum component stays an ordinary handle; only its enum member is Windows-only. A value class over an enum binds too. Bit 31 of a flags enum survives every position, `Any`, a list and a `Flow` included.
+
+`Any` carries a `kotlin-winrt` enum as the C# enum only where a bound member of the module names that enum; otherwise it arrives as an opaque Kotlin object. A runtime class or interface crosses `Any` as itself once the module reaches any WinRT type.
 
 Three enum shapes skip: an enum missing from the plugin's name table (`SKIPPED_WINRT_UNNAMED_TYPE`), one outside the Windows SDK projection such as `Microsoft.UI.Xaml.Visibility` (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one without an `Int` or `UInt` `abiValue` (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`; no Windows SDK enum has that shape). If the name table and the enum's own `@WindowsRuntimeType` signature disagree, the build fails with an error naming both names.
 
 ## WinRT failures
 
-On the Windows branch, a WinRT failure thrown in Kotlin reaches C# as the exception CsWinRT would throw for the same API, with the same `HResult`. This holds for a sync member, `suspend` and `Flow`. The Kotlin type and stack trace are in `Data["KotlinType"]` and `Data["KotlinStackTrace"]`.
+A WinRT failure thrown in Kotlin reaches C# as the exception CsWinRT gives a C# caller of the same API, on every branch, the plain `net10.0` floor included. The exception carries Kotlin's message (not the one CsWinRT would format), `HResult` set to the code, and the cause chain as inner exceptions; a mapped cause keeps the chain below it. The Kotlin type and stack trace are in `Data["KotlinType"]` and `Data["KotlinStackTrace"]`. This holds for a sync member, `suspend` and `Flow`. A stale restricted error info left on the thread is never consulted, and a non-failure code (0, 1) stays the generic `KotlinException`.
 
-| Kotlin failure | C# exception |
+A reference Kotlin released itself (`WinRTObjectDisposedException`, no code) is treated as `RO_E_CLOSED`. A WinRT failure as the cause of an `IllegalStateException` is a `KotlinInvalidOperationException` whose `InnerException` is the mapped one.
+
+| HRESULT | C# exception |
 |---|---|
-| `RO_E_CLOSED` (0x80000013), a stream closed by C# or Kotlin and used in Kotlin | `ObjectDisposedException` |
-| a reference Kotlin released itself (`WinRTObjectDisposedException`, no code) | `ObjectDisposedException` |
-| `E_BOUNDS` (0x8000000B) | `ArgumentOutOfRangeException` |
-| any unmapped code, such as 0x8007139F | `COMException`, code kept in `HResult` |
-| a WinRT failure as the cause of an `IllegalStateException` | `KotlinInvalidOperationException` whose `InnerException` is the mapped one |
+| `RO_E_CLOSED` 0x80000013 | `ObjectDisposedException` |
+| `E_BOUNDS` 0x8000000B | `ArgumentOutOfRangeException` |
+| 0x8000000C, 0x8000000D, 0x8000000E, 0x80000018, 0x80073D54, 0x80131509 | `InvalidOperationException` |
+| 0x80004003 | `NullReferenceException` |
+| 0x80004001 | `NotImplementedException` |
+| 0x80070005 | `UnauthorizedAccessException` |
+| 0x80070057 | `ArgumentException` |
+| 0x80004002 | `InvalidCastException` |
+| 0x8007000E | `OutOfMemoryException` |
+| 0x80070032 | `NotSupportedException` |
+| 0x80070216 | `ArithmeticException` |
+| 0x800700CE | `PathTooLongException` |
+| 0x80070002 | `FileNotFoundException` |
+| 0x80070026 | `EndOfStreamException` |
+| 0x80070003 | `DirectoryNotFoundException` |
+| 0x800703E9 | `StackOverflowException` |
+| 0x8007000B | `BadImageFormatException` |
+| 0x800704C7 | `OperationCanceledException` |
+| 0x800705B4 | `TimeoutException` |
+| any other failure code, such as 0x8007139F | `COMException`, code kept in `HResult` |
+
+The list follows CsWinRT's own mapping, minus its XAML-specific codes.
 
 ```C#
 var stream = new InMemoryRandomAccessStream();
@@ -131,8 +152,6 @@ stream.Dispose();
 var thrown = Assert.Throws<ObjectDisposedException>(() => Faults.SizeOf(stream));
 // thrown.HResult == 0x80000013
 ```
-
-Two limits. On the plain `net10.0` floor, with no Windows branch, a WinRT failure is still the generic `KotlinException`. And a mapped WinRT cause drops the cause chain below it. The CsWinRT 3.0 mapping compiles but has not run; the integration suite runs on 2.x.
 
 ## Ownership and identity
 
