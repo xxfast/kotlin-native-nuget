@@ -169,6 +169,8 @@ class Tier1WinRTRuntimeClassTest {
       "internal static IntPtr Give(object value)",
       "internal static IntPtr GiveNullable(object? value)",
       "ArgumentNullException.ThrowIfNull(value)",
+      // Qualified: a user type named `Func` in the root namespace must not capture it.
+      "internal static T Claim<T>(ref IntPtr slot, global::System.Func<IntPtr, T> read)",
     ).forEach { expected -> assertTrue(expected in helper, "expected `$expected`:\n$helper") }
 
     val branches: List<Pair<String, String>> =

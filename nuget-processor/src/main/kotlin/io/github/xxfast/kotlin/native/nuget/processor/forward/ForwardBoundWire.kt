@@ -286,7 +286,7 @@ internal fun csharpWinRTHelper(): List<String> = listOf(
   "        internal static IntPtr GiveNullable(object? value) => value is null ? IntPtr.Zero : " +
     "Give(value);",
   "",
-  "        internal static T Claim<T>(ref IntPtr slot, Func<IntPtr, T> read)",
+  "        internal static T Claim<T>(ref IntPtr slot, global::System.Func<IntPtr, T> read)",
   "        {",
   "            IntPtr claimed = slot;",
   "            slot = IntPtr.Zero;",
