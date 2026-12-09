@@ -339,6 +339,15 @@ The **generic** sites are not loud: `FromHandle<T>` and `Wrap<T>` look the type 
 
 **Typed `HRESULT`**: a generated arm in `nugetMappedType` (ADR-241's seam) maps `WinRTRuntimeException` and subclasses (`WinRTRuntimeException.kt:3-53`, **verified** by reading; `hResult: HResult?`) to a row carrying the `HRESULT`. Gated C# uses CsWinRT's mapping (`RO_E_CLOSED` to `ObjectDisposedException`); the **ungated** fallback is `System.Runtime.InteropServices.Marshal.GetExceptionForHR(hr)`, which a `net10.0` consumer always has. **Inferred**: CsWinRT's helper names and how ADR-177's row carries the `int`.
 
+**As built (slice 7), the enum mechanism.** The Kotlin side is ADR-014's value class unchanged, `ValueClass.csharpEnum = true`, and the C# spelling is `(T)v` over the `int` or `uint` wire, **verified** by the integration suite on CsWinRT 2.x. Departures from the text above:
+
+- The box and unbox exports are named by the Kotlin fully qualified name, not an index: `<lib>__winrt_enum_<FQN with dots as underscores>_box` and `_unbox`. The box takes the raw value and retains `E(value)`; the unbox reads the Kotlin handle and returns `abiValue`.
+- A `Flow` sends the value out as its raw number and takes it in boxed (`Wrap<E>`, the `Boxers` row, which Kotlin reads back as the enum). A `MutableStateFlow` write is boxed the same way.
+- An enum names itself in its `@WindowsRuntimeType` signature, so the name table is cross-checked as for a runtime class; a disagreement is a build error naming both.
+- An enum without an `Int` or `UInt` `abiValue` skips with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`. **Inferred**: no Windows SDK enum has that shape; no row pins it.
+- A data class with an enum component is not an all-scalar value (ADR-242): it stays a handle and only the enum member is gated.
+
+**Typed `HRESULT`, as built (slice 7).** Kotlin's `nugetMappedType` sends `winrt:hresult:<decimal>` for any `WinRTRuntimeException` with an HRESULT, after the exported classes and before the rows; a `WinRTObjectDisposedException` with none is `RO_E_CLOSED`. C# `NugetErrorNative.MapHResult`, in a Windows-only region, builds the exception with `WinRT.ExceptionHelpers.GetExceptionForHR` on CsWinRT 2.x and `RestrictedErrorInfoExceptionMarshaller.ConvertToManaged` (falling back to `Marshal.GetExceptionForHR`) under `CSWINRT3_0`; the Kotlin type and trace go into `Data["KotlinType"]` and `Data["KotlinStackTrace"]`. A cause with an HRESULT key maps the same way and drops the chain below it. **Verified** on 2.x: `RO_E_CLOSED` is `ObjectDisposedException` (sync, `suspend`, `Flow`), `E_BOUNDS` is `ArgumentOutOfRangeException`, `0x8007139F` is `COMException` with its code. **Not as designed:** the ungated `Marshal.GetExceptionForHR` fallback is not built, so the plain `net10.0` floor still throws `KotlinException` (an ungated fallback would make Windows and Linux producers differ outside the markers, ADR-246). **Unverified:** the 3.0 branch compiles against the real preview package but has never run.
 ### 8. Interfaces
 
 Named from decision 1's table. Mechanics:

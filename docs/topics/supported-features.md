@@ -217,6 +217,8 @@ Primitive types follow the standard [Kotlin/Native C interop mappings](https://k
 | `kotlin-winrt` runtime class (`MediaSource`) at a parameter, return, property, receiver or lambda position | → | the CsWinRT type, `Windows.Media.Core.MediaSource` | The same COM object, no annotation, `[Experimental]`; only a `-windows` consumer sees it. `suspend`, `Flow`, `Result` and collection positions skip, named. | [Windows Runtime objects](winrt.md) |
 | value class over a `kotlin-winrt` runtime class | → | `record struct` over the projected type | Crosses as the source's pointer, experimental; `default(Reel)` throws `ArgumentException`. Not in collections, `suspend`, `Flow` or `Result` yet. | [Windows Runtime objects](winrt.md) |
 | `kotlin-winrt` mapped class (`Windows.Foundation.Uri`) | → | `System.Uri` | Experimental, same positions as a runtime class; every crossing makes a new WinRT object, so compare by value. | [Windows Runtime objects](winrt.md) |
+| `kotlin-winrt` enum (`ChainValidationResult`, flags `FileAttributes`) at any position, erased ones included | → | the CsWinRT enum, a cast both ways | Experimental, `-windows` only; unknown raw values and combined flag bits survive. A data class with an enum component stays a handle. | [Windows Runtime objects](winrt.md) |
+| a WinRT failure thrown in Kotlin (`RO_E_CLOSED`, `E_BOUNDS`, any HRESULT) | → | the exception CsWinRT would throw (`ObjectDisposedException`, `ArgumentOutOfRangeException`, `COMException`) | Windows branch only; the plain `net10.0` floor still throws `KotlinException`. A mapped cause drops the chain below it. | [Windows Runtime objects](winrt.md) |
 
 ## Runtime and packaging
 

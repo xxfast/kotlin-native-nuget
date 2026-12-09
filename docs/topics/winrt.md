@@ -88,6 +88,52 @@ that only a `net10.0-windows10.0.<build>.0` consumer satisfies. `net10.0` on any
 ones. A WinRT member on a class the other targets also have (`expect`/`actual`) is gated alone;
 the rest of the class stays. See [`winrt { }`](nuget-dsl.md#winrt-superset).
 
+## Enums
+
+A `kotlin-winrt` enum crosses as the CsWinRT enum at every position, as a cast in both directions and never a wrapper. It is experimental and Windows-only like the rest. That covers properties, constructor parameters, parameters and returns, nullable ones, `List`, `Set` and `Map` (nullable elements too), `suspend`, `Flow` in and out, `StateFlow`, `MutableStateFlow`, `Result`, `Any`, lambdas both ways, and a stored listener.
+
+```kotlin
+class Checkup(var verdict: ChainValidationResult) {
+  var attributes: FileAttributes = FileAttributes.Normal
+
+  fun fromRaw(raw: Int): ChainValidationResult = ChainValidationResult(raw)
+  fun combine(first: FileAttributes, second: FileAttributes): FileAttributes = first or second
+  fun history(): List<ChainValidationResult> =
+    listOf(ChainValidationResult.Success, ChainValidationResult.Revoked, ChainValidationResult(99))
+}
+```
+
+```C#
+public global::Windows.Security.Cryptography.Certificates.ChainValidationResult FromRaw(int raw)
+// ... Native_FromRaw(...) then:
+return (global::Windows.Security.Cryptography.Certificates.ChainValidationResult)(nativeResult);
+```
+
+A flags enum such as `FileAttributes` (`u4`) crosses as a `uint`-backed enum and keeps combined bits. A raw value with no name survives both ways: `checkup.FromRaw(99)` is `(ChainValidationResult)99`. A data class with an enum component stays an ordinary handle; only its enum member is Windows-only.
+
+Three enum shapes skip: an enum missing from the plugin's name table (`SKIPPED_WINRT_UNNAMED_TYPE`), one outside the Windows SDK projection such as `Microsoft.UI.Xaml.Visibility` (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one without an `Int` or `UInt` `abiValue` (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`; no Windows SDK enum has that shape). If the name table and the enum's own `@WindowsRuntimeType` signature disagree, the build fails with an error naming both names.
+
+## WinRT failures
+
+On the Windows branch, a WinRT failure thrown in Kotlin reaches C# as the exception CsWinRT would throw for the same API, with the same `HResult`. This holds for a sync member, `suspend` and `Flow`. The Kotlin type and stack trace are in `Data["KotlinType"]` and `Data["KotlinStackTrace"]`.
+
+| Kotlin failure | C# exception |
+|---|---|
+| `RO_E_CLOSED` (0x80000013), a stream closed by C# or Kotlin and used in Kotlin | `ObjectDisposedException` |
+| a reference Kotlin released itself (`WinRTObjectDisposedException`, no code) | `ObjectDisposedException` |
+| `E_BOUNDS` (0x8000000B) | `ArgumentOutOfRangeException` |
+| any unmapped code, such as 0x8007139F | `COMException`, code kept in `HResult` |
+| a WinRT failure as the cause of an `IllegalStateException` | `KotlinInvalidOperationException` whose `InnerException` is the mapped one |
+
+```C#
+var stream = new InMemoryRandomAccessStream();
+stream.Dispose();
+var thrown = Assert.Throws<ObjectDisposedException>(() => Faults.SizeOf(stream));
+// thrown.HResult == 0x80000013
+```
+
+Two limits. On the plain `net10.0` floor, with no Windows branch, a WinRT failure is still the generic `KotlinException`. And a mapped WinRT cause drops the cause chain below it. The CsWinRT 3.0 mapping compiles but has not run; the integration suite runs on 2.x.
+
 ## Ownership and identity
 
 Each crossing hands over one reference and the receiving side releases it, also when a later
