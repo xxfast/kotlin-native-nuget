@@ -165,6 +165,41 @@ class Tier1WinRTInterfaceTest {
     ).forEach { expected -> assertTrue(expected.containsMatchIn(cs), "expected `$expected`:\n$cs") }
   }
 
+  /**
+   * #631 review 5 for interfaces: two WinRT interfaces sharing a simple name in different
+   * namespaces each get their own async End thunk, as two runtime classes do, rather than one name
+   * minted twice aborting generation.
+   */
+  @Test
+  fun `two namesake interfaces each get their own async End thunk`() {
+    val source: String =
+      """
+      package tier1.winrtnamesake
+
+      class Kitchen {
+        fun bake(make: suspend () -> windows.storage.streams.IBuffer): Boolean = true
+        fun grill(make: suspend () -> windows.devices.IBuffer): Boolean = true
+      }
+      """.trimIndent()
+    val table: List<Triple<String, String, String>> =
+      TABLE + Triple("windows.devices.IBuffer", "INTERFACE", "Windows.Devices.IBuffer")
+    val kitchen: Tier1Result = Tier1Harness.run(
+      sources = mapOf("Kitchen.kt" to source),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(table)),
+      libraries = listOf(winrtStubs),
+    )
+
+    assertTrue(kitchen.kspErrors.isEmpty(), "expected no error; kspErrors=${kitchen.kspErrors}")
+    val cs: String = code(kitchen.generatedCSharp)
+    listOf(
+      "public bool Bake(Func<$TOKEN, $TASK<$BUFFER>> make)",
+      "public bool Grill(Func<$TOKEN, $TASK<global::Windows.Devices.IBuffer>> make)",
+      "NugetAsyncBoundWindows_0Storage_0Streams_0IBufferEnd",
+      "NugetAsyncBoundWindows_0Devices_0IBufferEnd",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    assertTrue("NugetAsyncBoundIBufferEnd" !in cs, "expected no simple-name End thunk:\n$cs")
+  }
+
   @Test
   fun `the generated Kotlin and C# compile for both CsWinRT generations and the gate`() {
     assertTrue(shelf.compiledClean, "expected the Kotlin to compile: ${shelf.compileErrors}")
@@ -283,6 +318,8 @@ class Tier1WinRTInterfaceTest {
     const val BUFFER: String = "global::Windows.Storage.Streams.IBuffer"
     const val PLAYBACK: String = "global::Windows.Media.Playback.IMediaPlaybackSource"
     const val MEDIA: String = "global::Windows.Media.Core.MediaSource"
+    const val TOKEN: String = "global::System.Threading.CancellationToken"
+    const val TASK: String = "global::System.Threading.Tasks.Task"
 
     val source: String =
       """

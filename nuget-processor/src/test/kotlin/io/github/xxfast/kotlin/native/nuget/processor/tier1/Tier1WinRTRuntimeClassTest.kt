@@ -996,6 +996,12 @@ class Tier1WinRTRuntimeClassTest {
           "905a0fe0-bc53-11df-8c49-001e4fc686da",
           members = "val capacity: UInt\n          var length: UInt",
         ),
+        // A namesake of `IBuffer` in another namespace, named only by the End-thunk row's table.
+        "DevicesIBuffer.kt" to projectedInterface(
+          "windows.devices", "IBuffer", "Windows.Devices.IBuffer",
+          "2a1e8c3b-5d47-4f60-9b1e-7c3a0d9e6f21",
+          members = "val capacity: UInt",
+        ),
         // Missing from [TABLE] on purpose: an interface's signature carries no name.
         "IInputStream.kt" to projectedInterface(
           "windows.storage.streams", "IInputStream", "Windows.Storage.Streams.IInputStream",
