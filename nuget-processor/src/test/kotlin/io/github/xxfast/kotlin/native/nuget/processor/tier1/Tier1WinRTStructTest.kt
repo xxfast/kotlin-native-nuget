@@ -426,6 +426,58 @@ class Tier1WinRTStructTest {
   }
 
   /**
+   * A nullable struct refused for its own reason is refused for that reason, at a parameter, a
+   * return and a property, not as a nullable input: the same code and type its non-null twin gets.
+   * So is a nullable enum or interface refused for its own.
+   */
+  @Test
+  fun `a nullable refused struct keeps its own skip reason`() {
+    val size = "windows.graphics.SizeInt32"
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtnullablerefusal
+
+          class Booth {
+            fun title(): String = "Mylo"
+            fun take(entry: windows.storage.search.SortEntry?): Boolean = entry != null
+            fun give(): windows.storage.search.SortEntry? = null
+            var held: windows.storage.search.SortEntry? = null
+            fun pad(thickness: microsoft.ui.xaml.Thickness?): Boolean = thickness != null
+            fun window(size: $size?): Boolean = size != null
+            fun unnamed(state: windows.media.core.MediaSourceState?): Boolean = state != null
+            fun closable(closable: windows.foundation.IClosable?): Boolean = closable != null
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(
+          TABLE + Triple(size, "STRUCT", "Windows.Graphics.SizeInt32"),
+          hidden = mapOf(size to "ACTIVATION"),
+        ),
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    listOf(
+      Triple("take", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("give", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("held", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("pad", "SKIPPED_WINRT_UNDECLARED_PROJECTION", "Thickness"),
+      Triple("window", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "SizeInt32"),
+      // The other kinds: an unnamed enum and an interface with no projection to adopt it through.
+      Triple("unnamed", "SKIPPED_WINRT_UNNAMED_TYPE", "MediaSourceState"),
+      Triple("closable", "SKIPPED_WINRT_UNSUPPORTED_SHAPE", "IClosable"),
+    ).forEach { (member, code, type) ->
+      val warning: String? = result.kspWarnings.firstOrNull { "Booth.$member" in it }
+      assertTrue(
+        warning != null && "[nuget:$code]" in warning && type in warning,
+        "expected $code naming $type for Booth.$member; got: $warning",
+      )
+    }
+  }
+
+  /**
    * The base's async and collection shape matrix (`suspend`, `Flow` sources, nested and keyed
    * collections, `Result`, `Any`, `suspend` and collection lambdas, at a class, companion, object,
    * value class, interface, top level and extension) over a struct, mixed with a second one: every
