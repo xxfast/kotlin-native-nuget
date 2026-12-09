@@ -65,8 +65,8 @@ public class InterfaceLeakTests
     }
 
     // Leak row 7, the count half: Kotlin's own bowl handed out N times at every out position
-    // (a CCW pointer, owned, that `AdoptObject` releases) and N times back in (the interface
-    // marshaler finds Kotlin's object, and Kotlin releases the transferred pointer).
+    // (a CCW pointer, owned, that `AdoptObject` releases) and N times back in (`findObject`
+    // finds Kotlin's object, and Kotlin releases the transferred pointer).
     [Fact]
     public void KotlinImplementation_EveryPosition_ReturnsToBaseline()
     {
@@ -90,6 +90,38 @@ public class InterfaceLeakTests
             _ = pantry.CapacityFrom(() => bowl);
             _ = bowl.Portion();
         }
+    }
+
+    // Leak row 7, promptness: the CCW reference Kotlin makes to hand a bowl out is closed in the
+    // export (`use`), not left for Kotlin's collector. Only C#'s collector runs before the count.
+    [Fact]
+    public void KotlinImplementation_HandedOut_ReleasesItsTemporaryWithoutAKotlinCollection()
+    {
+        using var pantry = new Pantry(32);
+        IBuffer bowl = pantry.Bowl();
+        IntPtr probe = Com.Probe(bowl);
+        try
+        {
+            Com.Settle();
+            int baseline = Com.Count(probe);
+
+            HandOutKotlinBowl(pantry);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+
+            Assert.Equal(baseline, Com.Count(probe));
+        }
+        finally
+        {
+            Marshal.Release(probe);
+            GC.KeepAlive(bowl);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void HandOutKotlinBowl(Pantry pantry)
+    {
+        for (int i = 0; i < Crossings; i++) _ = pantry.Bowl();
     }
 
     // Leak row 7, the collection half: a Kotlin implementation C# adopted is collected once C#
@@ -119,7 +151,7 @@ public class InterfaceLeakTests
     }
 
     // C# to Kotlin: `Give` hands over one owned reference on the C# object's CCW, and Kotlin's
-    // marshaler takes its own before `releaseRaw` drops the transferred one.
+    // `wrap` takes its own before `releaseRaw` drops the transferred one.
     [Fact]
     public void CSharpImplementation_EveryPosition_ReturnsToBaseline()
     {

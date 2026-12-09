@@ -95,7 +95,7 @@ public class InterfaceTests
     }
 
     // A runtime class handed out as one of its interfaces is the same C# object, and read back at
-    // the interface position Kotlin sees its own source (the interface marshaler, not a proxy).
+    // the interface position Kotlin sees its own source (`findObject`, not a proxy).
     [Fact]
     public void RuntimeClass_AtItsInterface_IsTheSameObjectBothWays()
     {
