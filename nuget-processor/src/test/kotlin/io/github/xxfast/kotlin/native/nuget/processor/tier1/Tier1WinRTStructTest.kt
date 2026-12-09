@@ -377,6 +377,55 @@ class Tier1WinRTStructTest {
   }
 
   /**
+   * ADR-246 rule (a): the bytes machinery a struct alone needs is Windows-only, so the floor of a
+   * module whose only bytes use is a struct is the floor of the same module without it. An
+   * ordinary `ByteArray` member, or bytes at an erased position, keeps the machinery on the floor.
+   */
+  @Test
+  fun `the bytes machinery a struct alone needs stays off the floor`() {
+    fun floorOf(vararg members: String): String {
+      val result: Tier1Result = Tier1Harness.run(
+        sources = mapOf(
+          "Fixture.kt" to """
+            package tier1.winrtbytesfloor
+
+            import kotlinx.coroutines.flow.Flow
+            import kotlinx.coroutines.flow.emptyFlow
+            import windows.foundation.Point
+
+            class Desk {
+              fun title(): String = "Mylo"
+              ${members.joinToString("\n              ")}
+            }
+          """.trimIndent(),
+        ),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+      assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+      gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+        assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+      }
+      return floorText(result.generatedCSharp)
+    }
+    val point = "fun spot(): Point = Point(1f, 2f)"
+    val structOnly: String = floorOf(point)
+    listOf("ReadBytes", "CreateBytes", "NugetBytesNative", "typeof(byte[])", "is byte[]").forEach { token ->
+      assertTrue(token !in structOnly, "expected no `$token` on the floor:\n$structOnly")
+    }
+    assertTrue(structOnly == floorOf(), "expected the floor of the module without the struct")
+    val ordinary: String = floorOf(point, "fun raw(): ByteArray = byteArrayOf(1)")
+    listOf("ReadBytes", "NugetBytesNative").forEach { token ->
+      assertTrue(token in ordinary, "expected `$token` on the floor:\n$ordinary")
+    }
+    val erased: String = floorOf(point, "fun chunks(): Flow<ByteArray> = emptyFlow()")
+    assertTrue("typeof(byte[])" in erased, "expected the erased bytes arm on the floor:\n$erased")
+  }
+
+  /**
    * The base's async and collection shape matrix (`suspend`, `Flow` sources, nested and keyed
    * collections, `Result`, `Any`, `suspend` and collection lambdas, at a class, companion, object,
    * value class, interface, top level and extension) over a struct, mixed with a second one: every
