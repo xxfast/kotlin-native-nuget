@@ -189,6 +189,7 @@ class Tier1WinRTInterfaceTest {
       "closer" to "WINRT_UNSUPPORTED_SHAPE",
       "stream" to "WINRT_UNNAMED_TYPE",
       "custom" to "WINRT_UNDECLARED_PROJECTION",
+      "statics" to "WINRT_ACTIVATION_INTERFACE",
     ).forEach { (member, code) ->
       assertTrue(
         shelf.kspWarnings.any { warning ->
@@ -261,6 +262,7 @@ class Tier1WinRTInterfaceTest {
       package tier1.winrtiface
 
       import microsoft.ui.xaml.data.ICustomProperty
+      import windows.applicationmodel.IAppInfoStatics
       import windows.foundation.IClosable
       import windows.media.core.MediaSource
       import windows.media.playback.IMediaPlaybackSource
@@ -298,6 +300,7 @@ class Tier1WinRTInterfaceTest {
         fun closer(): IClosable = error("none")
         fun stream(): IInputStream = error("none")
         fun custom(): ICustomProperty = error("none")
+        fun statics(): IAppInfoStatics = error("none")
       }
 
       fun IBuffer.size(): Int = capacity.toInt()

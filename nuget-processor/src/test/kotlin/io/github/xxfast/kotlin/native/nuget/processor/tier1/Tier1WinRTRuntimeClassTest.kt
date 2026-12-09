@@ -784,6 +784,11 @@ class Tier1WinRTRuntimeClassTest {
         "INTERFACE",
         "Microsoft.UI.Xaml.Data.ICustomProperty",
       ),
+      Triple(
+        "windows.applicationmodel.IAppInfoStatics",
+        "ACTIVATION_INTERFACE",
+        "Windows.ApplicationModel.IAppInfoStatics",
+      ),
       // `windows.storage.streams.IInputStream` is annotated and missing here on purpose too.
       // `windows.media.core.MediaBinder` is annotated in the stubs and missing here on purpose.
       // `windows.foundation.Point` is missing as in the real table: structs have no TYPE_NAME.
@@ -1002,6 +1007,13 @@ class Tier1WinRTRuntimeClassTest {
           "microsoft.ui.xaml.data", "ICustomProperty", "Microsoft.UI.Xaml.Data.ICustomProperty",
           "30da92c0-23e8-42a0-ae7c-734a0e5d2782",
           members = "val name: String",
+        ),
+        // Public in kotlin-winrt but an activation interface: `AppInfo.StaticInterfaces` names it,
+        // and CsWinRT 2.x for 26100 and CsWinRT 3 make it internal.
+        "IAppInfoStatics.kt" to projectedInterface(
+          "windows.applicationmodel", "IAppInfoStatics", "Windows.ApplicationModel.IAppInfoStatics",
+          "cf7f59b3-6a03-4ad8-9cbd-bca6ab1d5d9c",
+          members = "fun ping(): Int",
         ),
         // As published: no `TYPE_HANDLE`, no `wrap`, and CsWinRT maps it to `IDisposable`.
         "IClosable.kt" to projectedInterface(
