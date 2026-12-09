@@ -1376,7 +1376,8 @@ internal object ForwardCirPlanProjection {
         // reads that dead value because HasValue is false.
         is BridgeType.ValueClass -> {
           if (inner.underlying.isHasValueUnderlying()) {
-            val unwrapped = inner.csharpUnderlyingAccess("${parameter.csharpName}.GetValueOrDefault()")
+            val unwrapped =
+              inner.csharpUnderlyingAccess("${parameter.csharpName}.GetValueOrDefault()")
             listOf(
               "${parameter.csharpName}.HasValue",
               if (inner.underlying is BridgeType.Enum) "(int)$unwrapped" else unwrapped,

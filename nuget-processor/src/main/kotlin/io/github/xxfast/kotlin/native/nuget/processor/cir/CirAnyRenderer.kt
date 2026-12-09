@@ -28,7 +28,10 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
     // ADR-245 decision 5: the WinRT `Any` exports, only where the projection compiles.
     region("        ", "helper:NugetMarshal.WinRTAny.imports", winrt = true) {
       appendLine("        [DllImport(\"$library\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${winrt.tryUnboxEntry}\")]")
-      appendLine("        private static extern IntPtr Native_winrt_try_unbox(IntPtr handle);")
+      appendLine(
+        "        private static extern IntPtr Native_winrt_try_unbox(" +
+          "IntPtr handle, out IntPtr error);",
+      )
       appendLine()
       appendLine("        [DllImport(\"$library\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${winrt.adoptEntry}\")]")
       appendLine("        private static extern IntPtr Native_winrt_adopt_any(IntPtr pointer);")

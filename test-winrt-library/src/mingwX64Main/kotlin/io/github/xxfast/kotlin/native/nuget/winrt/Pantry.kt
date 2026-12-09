@@ -36,6 +36,12 @@ class Pantry(capacity: Int) {
   /** True only for the very object [bowl] hands out: a round trip must give Kotlin its own. */
   fun isOwnBowl(candidate: IBuffer): Boolean = candidate === bowl
 
+  /**
+   * A Kotlin lambda C# calls with a buffer: its argument reaches Kotlin through the bound boxer
+   * (`Wrap<T>`), not through an export of its own.
+   */
+  fun checker(): (IBuffer) -> Boolean = { candidate -> candidate.capacity > 0u }
+
   /** Reads through the interface, in Kotlin: C#'s own implementation answers. */
   fun capacityOf(candidate: IBuffer): Int = candidate.capacity.toInt()
 
@@ -69,8 +75,18 @@ class Pantry(capacity: Int) {
 
   suspend fun bowlLater(): IBuffer = bowl
 
+  /**
+   * Two owned interface arguments on the legacy suspend route: a failed query on the first must
+   * not strand the second's reference.
+   */
+  suspend fun capacityOfBoth(first: IBuffer, second: IBuffer): Int =
+    first.capacity.toInt() + second.capacity.toInt()
+
   /** `Any` out: a Kotlin implementation is no WinRT object, so C# gets a Kotlin object. */
   fun asAny(): Any = bowl
+
+  /** `Any` in: whether what C# hands back is Kotlin's own bowl. */
+  fun isOwnBowlAny(candidate: Any): Boolean = candidate === bowl
 
   /** `Any` out: a projected object, which C# gets as its projected class. */
   fun systemAsAny(capacity: Int): Any = Buffer(capacity.toUInt())
@@ -92,6 +108,12 @@ class Pantry(capacity: Int) {
 
 /** An interface receiver: Kotlin reads C#'s implementation. */
 fun IBuffer.portion(): String = "a bowl for $capacity"
+
+/**
+ * An interface receiver read ahead of an owned interface argument on the legacy suspend route: a
+ * failed query on the receiver must not strand the argument's reference.
+ */
+suspend fun IBuffer.capacityWith(other: IBuffer): Int = capacity.toInt() + other.capacity.toInt()
 
 /**
  * The leak harness's view of interface values from Kotlin (`WinRTLeakTests`), the [Vet] of this

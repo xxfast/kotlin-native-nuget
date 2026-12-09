@@ -126,7 +126,10 @@ internal class ForwardBridgeTypeClassifier(
    * what the async End thunk names need: they are rendered mid-translation.
    */
   internal val boundAsyncEndNamesakes: Set<String> by lazy {
-    boundNamesakes(context.boundInterfaces.values.map { bound -> bound.csharpName })
+    // ADR-245: and every WinRT type the name table can resolve, which crosses on the COM wire
+    // through the same End thunks (`Windows.Media` and `Windows.Media.PlayTo` share a name).
+    val winrt: List<String> = context.winrtNames?.values?.map { name -> name.name }.orEmpty()
+    boundNamesakes(context.boundInterfaces.values.map { bound -> bound.csharpName } + winrt)
   }
 
   /** ADR-239: every bound C# interface a callback component or lambda type argument carries. */
@@ -830,8 +833,8 @@ internal class ForwardBridgeTypeClassifier(
       signature?.startsWith(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
         ?: (row?.kind == RUNTIME_CLASS)
     // Slice 6: an interface's signature is its IID alone, so only the table names it.
-    val projectedInterface: Boolean =
-      signature?.startsWith(KotlinWinRTContract.INTERFACE_PREFIX) ?: (row?.kind == INTERFACE)
+    val projectedInterface: Boolean = signature?.startsWith(KotlinWinRTContract.INTERFACE_PREFIX)
+      ?: (row?.kind == INTERFACE || row?.kind == ACTIVATION_INTERFACE)
     // Slice 7: an enum names itself in its signature, as a runtime class does.
     val projectedEnum: Boolean =
       signature?.startsWith(KotlinWinRTContract.ENUM_PREFIX) ?: (row?.kind == ENUM)
@@ -850,12 +853,21 @@ internal class ForwardBridgeTypeClassifier(
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
+    // Review of #632: the table's kind, not the signature, says a runtime class activates through
+    // it; CsWinRT makes some such interfaces internal (`IAppInfoStatics` for 26100, CsWinRT 3).
+    if (row.kind == ACTIVATION_INTERFACE) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE,
+        "`${row.name}` is a runtime class's activation interface",
+      )
+    }
     val prefix: String? = when {
       runtimeClass -> KotlinWinRTContract.RUNTIME_CLASS_PREFIX
       projectedEnum -> KotlinWinRTContract.ENUM_PREFIX
       else -> null
     }
-    val signed: String? = prefix?.let { named -> signature?.removePrefix(named)?.substringBefore(';') }
+    val signed: String? = prefix
+      ?.let { named -> signature?.removePrefix(named)?.substringBefore(';') }
     if (signed != null && signed != row.name) {
       winrtNameMismatches[qualifiedName] = row.name to signed
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table disagrees with it")
@@ -961,16 +973,21 @@ internal class ForwardBridgeTypeClassifier(
    * CsWinRT enum [name] in C#. Any raw value crosses: the public constructor takes one, and a C#
    * enum holds any value of its underlying type.
    */
-  private fun winrtEnum(declaration: KSClassDeclaration, qualifiedName: String, name: String): BridgeType {
+  private fun winrtEnum(
+    declaration: KSClassDeclaration,
+    qualifiedName: String,
+    name: String,
+  ): BridgeType {
     val parameter: KSValueParameter? = declaration.primaryConstructor?.parameters?.singleOrNull()
     val underlying: BridgeType? = parameter?.type?.resolve()?.let(::classify)
     val wide: Boolean = underlying == BridgeType.Primitive(PrimitiveKind.INT) ||
       underlying == BridgeType.Primitive(PrimitiveKind.UINT)
     val property: String? = parameter?.name?.asString()
-    if (!wide || property == null || underlying == null) {
+    if (!wide || property == null) {
       return BridgeType.Unsupported(
         rendered = qualifiedName,
-        reason = "kotlin-winrt projects `$name` without the `abiValue: Int` or `UInt` it crosses as",
+        reason = "kotlin-winrt projects `$name` without the `abiValue: Int` or `UInt` " +
+          "it crosses as",
         boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
       )
     }
@@ -1792,8 +1809,9 @@ internal class ForwardBridgeTypeClassifier(
     // ADR-215 lane C: a `T` element is read as an owned box (`CurrentBoxed()`).
     // ADR-245 slice 5: a bound element rides the same owned box, given by its `BoundBoxers` entry.
     val bound: BridgeType.BoundInterface? = element.unwrapNullable() as? BridgeType.BoundInterface
-    val readable: Boolean = element == BridgeType.String || element is BridgeType.Primitive ||
-      element.isAsyncBoxed() || bound?.isErasable() == true
+    val readsAsScalar: Boolean = element == BridgeType.String || element is BridgeType.Primitive
+    val readsAsBox: Boolean = element.isAsyncBoxed() || bound?.isErasable() == true
+    val readable: Boolean = readsAsScalar || readsAsBox
     if (bound != null && readable) boundInterfaces += bound
     if (!readable) return null
     return BridgeType.FlowSource(element, nullable).also { minted -> flowSources += minted }
@@ -2570,14 +2588,19 @@ private const val INTERFACE: String = "INTERFACE"
 /** ADR-245 decision 1: the name table's kind for an enum (slice 7). */
 private const val ENUM: String = "ENUM"
 
+/** The name table's kind for an interface a runtime class activates through (review of #632). */
+private const val ACTIVATION_INTERFACE: String = "ACTIVATION_INTERFACE"
+
 /**
  * ADR-245 slice 6: whether this `kotlin-winrt` interface's companion declares every member the
  * wire reads it through ([KotlinWinRTContract.INTERFACE_MEMBERS]); `IClosable`'s does not.
  */
 private fun KSClassDeclaration.hasInterfaceProjection(): Boolean {
-  val companion: KSClassDeclaration = declarations.filterIsInstance<KSClassDeclaration>()
+  val companion: KSClassDeclaration = declarations
+    .filterIsInstance<KSClassDeclaration>()
     .firstOrNull { nested -> nested.isCompanionObject } ?: return false
-  val members: Set<String> = companion.declarations.map { member -> member.simpleName.asString() }
+  val members: Set<String> = companion.declarations
+    .map { member -> member.simpleName.asString() }
     .toSet()
   return KotlinWinRTContract.INTERFACE_MEMBERS.all { member -> member in members }
 }

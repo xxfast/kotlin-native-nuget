@@ -94,6 +94,35 @@ public class EnumTests
         Assert.Equal(unchecked((long)0x80000000u), checkup.BitsOf((StorageFileAttributes)0x80000000u));
     }
 
+    private const StorageFileAttributes High = (StorageFileAttributes)0x80000001u;
+
+    [Fact]
+    public void Flags_KeepBit31_ThroughAny()
+    {
+        using var checkup = new Checkup(ChainValidationResult.Success);
+
+        Assert.Equal(High, Assert.IsType<StorageFileAttributes>(checkup.HighBoxed()));
+        Assert.Equal(0x80000001L, checkup.BitsOfBoxed(High));
+    }
+
+    [Fact]
+    public void Flags_KeepBit31_ThroughAList()
+    {
+        using var checkup = new Checkup(ChainValidationResult.Success);
+
+        Assert.Equal([High], checkup.HighMasks());
+        Assert.Equal(0x80000001L, checkup.BitsOfAll([High]));
+    }
+
+    [Fact]
+    public async Task Flags_KeepBit31_ThroughAFlow()
+    {
+        using var checkup = new Checkup(ChainValidationResult.Success);
+
+        Assert.Equal([High], await Collect(checkup.HighStream()));
+        Assert.Equal(0x80000001L, await checkup.BitsOfStreamAsync(Async(High)));
+    }
+
     [Fact]
     public void Nullable_CarriesNullAndAValue()
     {

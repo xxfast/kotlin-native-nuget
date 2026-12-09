@@ -792,6 +792,11 @@ class Tier1WinRTRuntimeClassTest {
         "INTERFACE",
         "Microsoft.UI.Xaml.Data.ICustomProperty",
       ),
+      Triple(
+        "windows.applicationmodel.IAppInfoStatics",
+        "ACTIVATION_INTERFACE",
+        "Windows.ApplicationModel.IAppInfoStatics",
+      ),
       // `windows.storage.streams.IInputStream` is annotated and missing here on purpose too.
       // `windows.media.core.MediaBinder` is annotated in the stubs and missing here on purpose.
       // `windows.foundation.Point` is missing as in the real table: structs have no TYPE_NAME.
@@ -839,7 +844,7 @@ class Tier1WinRTRuntimeClassTest {
       fun MediaSource.label(): String = "reel"
       """.trimIndent()
 
-    private const val RUNTIME: String =
+    internal const val RUNTIME: String =
       """
       package io.github.composefluent.winrt.runtime
 
@@ -865,7 +870,14 @@ class Tier1WinRTRuntimeClassTest {
         val nativeObject: ComObjectReference
       }
 
-      open class IUnknownReference : ComObjectReference()
+      open class IUnknownReference(
+        pointer: RawComPtr = RawComPtr(0L),
+        preventReleaseOnDispose: Boolean = false,
+      ) : ComObjectReference()
+
+      object PlatformAbi {
+        fun toRawComPtr(pointer: RawAddress): RawComPtr = RawComPtr(pointer.value)
+      }
 
       open class IInspectableReference : IUnknownReference()
 
@@ -887,7 +899,10 @@ class Tier1WinRTRuntimeClassTest {
       object ComWrappersSupport {
         fun createRcwForOwnedComObject(pointer: RawAddress, tryUseCache: Boolean = true): Any? = null
 
-        fun <T : Any> findObject(pointer: RawAddress, expectedType: kotlin.reflect.KClass<T>): T? = null
+        fun <T : Any> findObject(
+          pointer: RawAddress,
+          expectedType: kotlin.reflect.KClass<T>,
+        ): T? = null
 
         fun createCCWForObject(
           value: Any,
@@ -999,7 +1014,10 @@ class Tier1WinRTRuntimeClassTest {
 
             val IID: Guid = Guid("$iid")
             ${if (complete) "val TYPE_HANDLE: WinRTTypeHandle = WinRTTypeHandle()" else ""}
-            ${if (complete) "fun wrap(instance: IUnknownReference): $name = error(\"stub\")" else ""}
+            ${
+              if (complete) "fun wrap(instance: IUnknownReference): $name = error(\"stub\")"
+              else ""
+            }
           }
         }
         """.trimIndent()
@@ -1020,6 +1038,12 @@ class Tier1WinRTRuntimeClassTest {
           "905a0fe0-bc53-11df-8c49-001e4fc686da",
           members = "val capacity: UInt\n          var length: UInt",
         ),
+        // A namesake of `IBuffer` in another namespace, named only by the End-thunk row's table.
+        "DevicesIBuffer.kt" to projectedInterface(
+          "windows.devices", "IBuffer", "Windows.Devices.IBuffer",
+          "2a1e8c3b-5d47-4f60-9b1e-7c3a0d9e6f21",
+          members = "val capacity: UInt",
+        ),
         // Missing from [TABLE] on purpose: an interface's signature carries no name.
         "IInputStream.kt" to projectedInterface(
           "windows.storage.streams", "IInputStream", "Windows.Storage.Streams.IInputStream",
@@ -1031,6 +1055,13 @@ class Tier1WinRTRuntimeClassTest {
           "microsoft.ui.xaml.data", "ICustomProperty", "Microsoft.UI.Xaml.Data.ICustomProperty",
           "30da92c0-23e8-42a0-ae7c-734a0e5d2782",
           members = "val name: String",
+        ),
+        // Public in kotlin-winrt but an activation interface: `AppInfo.StaticInterfaces` names it,
+        // and CsWinRT 2.x for 26100 and CsWinRT 3 make it internal.
+        "IAppInfoStatics.kt" to projectedInterface(
+          "windows.applicationmodel", "IAppInfoStatics", "Windows.ApplicationModel.IAppInfoStatics",
+          "cf7f59b3-6a03-4ad8-9cbd-bca6ab1d5d9c",
+          members = "fun ping(): Int",
         ),
         // As published: no `TYPE_HANDLE`, no `wrap`, and CsWinRT maps it to `IDisposable`.
         "IClosable.kt" to projectedInterface(
@@ -1148,7 +1179,8 @@ class Tier1WinRTRuntimeClassTest {
           @JvmInline
           ${type("enum(Windows.Storage.FileAttributes;u4)")}
           value class FileAttributes(override val abiValue: UInt) : WinRTUInt32EnumValue {
-            infix fun or(other: FileAttributes): FileAttributes = FileAttributes(abiValue or other.abiValue)
+            infix fun or(other: FileAttributes): FileAttributes =
+              FileAttributes(abiValue or other.abiValue)
 
             companion object Metadata {
               const val TYPE_NAME: String = "Windows.Storage.FileAttributes"
@@ -1221,30 +1253,35 @@ class Tier1WinRTRuntimeClassTest {
       """.trimIndent()
     }
 
-    /** An `i4` enum as `kotlin-winrt` 0.1.0 projects `ChainValidationResult`, its entries included. */
+    /** An `i4` enum as `kotlin-winrt` 0.1.0 projects `ChainValidationResult`, entries included. */
     private fun int32Enum(
       pkg: String,
       name: String,
       winrt: String,
       vararg entries: Pair<String, Int>,
       annotated: Boolean = true,
-    ): String =
-      """
+    ): String {
+      val annotation: String =
+        if (annotated) "@WindowsRuntimeType(guidSignature = \"enum($winrt;i4)\")" else ""
+      val members: String = entries
+        .joinToString("\n          ") { (entry, value) -> "val $entry: $name = $name($value)" }
+      return """
       package $pkg
 
       import io.github.composefluent.winrt.runtime.WinRTInt32EnumValue
       import io.github.composefluent.winrt.runtime.WindowsRuntimeType
 
       @JvmInline
-      ${if (annotated) "@WindowsRuntimeType(guidSignature = \"enum($winrt;i4)\")" else ""}
+      $annotation
       value class $name(override val abiValue: Int) : WinRTInt32EnumValue {
         companion object Metadata {
           const val TYPE_NAME: String = "$winrt"
 
-          ${entries.joinToString("\n          ") { (entry, value) -> "val $entry: $name = $name($value)" }}
+          $members
         }
       }
       """.trimIndent()
+    }
 
     /**
      * The C# half of the stubs: the projected classes and the two CsWinRT marshalling entry points

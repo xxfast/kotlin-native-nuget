@@ -30,7 +30,7 @@ class Tier1WinRTInterfaceTest {
     assertTrue(shelf.kspErrors.isEmpty(), "expected no error; kspErrors=${shelf.kspErrors}")
     val skipped: List<String> = shelf.kspWarnings.filter { warning ->
       "[nuget:SKIPPED_" in warning && "tier1.winrtiface." in warning &&
-        listOf("closer", "stream", "custom").none { name -> ".$name:" in warning }
+        listOf("closer", "stream", "custom", "statics").none { name -> ".$name:" in warning }
     }
     assertTrue(skipped.isEmpty(), "expected every other member to bind: $skipped")
     val cs: String = code(shelf.generatedCSharp)
@@ -96,11 +96,33 @@ class Tier1WinRTInterfaceTest {
     val sizeOf: String = export(shelf.generated, "_shelf_sizeOf")
     val find = "io.github.composefluent.winrt.runtime.ComWrappersSupport.findObject(" +
       "io.github.composefluent.winrt.runtime.RawAddress("
-    assertEquals(1, sizeOf.split(find).size - 1, "expected one lookup of Kotlin's own object:\n$sizeOf")
+    assertEquals(
+      1,
+      sizeOf.split(find).size - 1,
+      "expected one lookup of Kotlin's own object:\n$sizeOf",
+    )
     val wrap = "windows.storage.streams.IBuffer.wrap(" +
       "io.github.composefluent.winrt.runtime.acquireInterfaceReference("
-    assertEquals(1, sizeOf.split(wrap).size - 1, "expected one wrap of a queried reference:\n$sizeOf")
-    assertTrue("windows.storage.streams.IBuffer.IID" in sizeOf, "expected the query for IBuffer:\n$sizeOf")
+    assertEquals(
+      1,
+      sizeOf.split(wrap).size - 1,
+      "expected one wrap of a queried reference:\n$sizeOf",
+    )
+    assertTrue(
+      "windows.storage.streams.IBuffer.IID" in sizeOf,
+      "expected the query for IBuffer:\n$sizeOf",
+    )
+    // The query is off a borrowed reference: an owned inspectable one would hold the C# object
+    // until Kotlin's collector ran, one more reference per crossing (counted in WinRTLeakTests).
+    val borrowed = "io.github.composefluent.winrt.runtime.IUnknownReference(" +
+      "io.github.composefluent.winrt.runtime.PlatformAbi.toRawComPtr(" +
+      "io.github.composefluent.winrt.runtime.RawAddress(candidate.toLong())), " +
+      "preventReleaseOnDispose = true)"
+    assertTrue(borrowed in sizeOf, "expected the query off a borrowed reference:\n$sizeOf")
+    assertTrue(
+      "acquireBorrowedInspectableReference" !in sizeOf,
+      "expected no owned inspectable temporary on the interface read:\n$sizeOf",
+    )
     assertEquals(
       1,
       sizeOf.split("WinRTPlatformApi.releaseRaw(").size - 1,
@@ -116,6 +138,117 @@ class Tier1WinRTInterfaceTest {
     )
   }
 
+  /**
+   * Review of #632: an interface's erased box queries what C# gave, which a C# object CsWinRT
+   * exposes without the interface fails. Its box and unbox report a throw through an error slot C#
+   * checks.
+   */
+  @Test
+  fun `an interface's erased box and unbox report a failed query through an error slot`() {
+    val kotlin: String = shelf.generated
+    listOf("IBuffer_box", "IBuffer_unbox").forEach { suffix ->
+      val exported: String = export(kotlin, suffix)
+      assertTrue(
+        "errorOut: COpaquePointer?" in exported && "buildError(e, ::nugetMappedType)" in exported,
+        "expected `$suffix` to write a throw to its error slot:\n$exported",
+      )
+    }
+    val cs: String = code(shelf.generatedCSharp)
+    listOf(
+      Regex("""IBuffer_box"\)]\s+private static extern IntPtr \w+\(IntPtr gcHandle, out IntPtr error\);"""),
+      Regex("""IBuffer_unbox"\)]\s+private static extern IntPtr \w+\(IntPtr handle, out IntPtr error\);"""),
+      Regex(
+        """\[typeof\(${Regex.escape(BUFFER)}\)] = static value => """ +
+          """Reported\(\w+\(NugetWinRT\.Give\(value\), out IntPtr error\), error\)""",
+      ),
+      Regex("""AdoptObject<${Regex.escape(BUFFER)}>\(Reported\(\w+\(handle, out IntPtr error\), error\)\)"""),
+    ).forEach { expected -> assertTrue(expected.containsMatchIn(cs), "expected `$expected`:\n$cs") }
+  }
+
+  /**
+   * Review of #632: a legacy `suspend` route takes its owned arguments one statement at a time. A
+   * first take that throws (a failed query) releases the later arguments' pointers before it
+   * rethrows; the last take owes nothing more.
+   */
+  @Test
+  fun `a throwing first take releases the later suspend arguments`() {
+    val both: String = export(shelf.generated, "_shelf_both_async")
+    val release = "io.github.composefluent.winrt.runtime.WinRTPlatformApi.releaseRaw("
+    val first: String = both.lines().single { line -> line.trimStart().startsWith("val firstArg") }
+    val second: String =
+      both.lines().single { line -> line.trimStart().startsWith("val secondArg") }
+    assertTrue(
+      "catch (nugetFailure: Throwable) { second?.let { " in first && "throw nugetFailure" in first,
+      "expected the first take to release the nullable second pointer on a throw:\n$first",
+    )
+    assertEquals(1, first.split(release).size - 2, "expected one extra release:\n$first")
+    assertTrue("nugetFailure" !in second, "expected the last take unchanged:\n$second")
+  }
+
+  /**
+   * Review of #632: an interface receiver on a legacy `suspend` or `Flow` extension is its own take
+   * ahead of the parameters' (ADR-240). A failed query on it releases every argument pointer too,
+   * and on a flow export it runs inside the guarded prelude, not ahead of the `try` where its throw
+   * left `@CName` and aborted the host.
+   */
+  @Test
+  fun `a throwing receiver take releases the suspend and flow arguments`() {
+    val kotlin: String = shelf.generated
+    val receiverTake = "val obj = (try { (receiver).let { nugetTaken ->"
+    listOf("_ibuffer_sum_async", "_ibuffer_watch_collect", "_ibuffer_watch_flow").forEach { name ->
+      val exported: String = export(kotlin, name)
+      val guard: Int = exported.indexOf("try {")
+      val take: Int = exported.indexOf(receiverTake)
+      assertTrue(guard in 0 until take, "expected `$name`'s receiver take inside its try:\n$exported")
+    }
+    val takes: List<String> = kotlin.lines()
+      .filter { line -> line.trimStart().startsWith(receiverTake) }
+    assertEquals(3, takes.size, "expected the sum, collect and flow receiver takes:\n$kotlin")
+    takes.forEach { take ->
+      assertTrue(
+        "catch (nugetFailure: Throwable) { " +
+          "io.github.composefluent.winrt.runtime.WinRTPlatformApi.releaseRaw(" +
+          "io.github.composefluent.winrt.runtime.RawAddress(other.toLong()))" in take,
+        "expected the receiver take to release `other` on a throw:\n$take",
+      )
+    }
+  }
+
+  /**
+   * #631 review 5 for interfaces: two WinRT interfaces sharing a simple name in different
+   * namespaces each get their own async End thunk, as two runtime classes do, rather than one name
+   * minted twice aborting generation.
+   */
+  @Test
+  fun `two namesake interfaces each get their own async End thunk`() {
+    val source: String =
+      """
+      package tier1.winrtnamesake
+
+      class Kitchen {
+        fun bake(make: suspend () -> windows.storage.streams.IBuffer): Boolean = true
+        fun grill(make: suspend () -> windows.devices.IBuffer): Boolean = true
+      }
+      """.trimIndent()
+    val table: List<Triple<String, String, String>> =
+      TABLE + Triple("windows.devices.IBuffer", "INTERFACE", "Windows.Devices.IBuffer")
+    val kitchen: Tier1Result = Tier1Harness.run(
+      sources = mapOf("Kitchen.kt" to source),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(table)),
+      libraries = listOf(winrtStubs),
+    )
+
+    assertTrue(kitchen.kspErrors.isEmpty(), "expected no error; kspErrors=${kitchen.kspErrors}")
+    val cs: String = code(kitchen.generatedCSharp)
+    listOf(
+      "public bool Bake(Func<$TOKEN, $TASK<$BUFFER>> make)",
+      "public bool Grill(Func<$TOKEN, $TASK<global::Windows.Devices.IBuffer>> make)",
+      "NugetAsyncBoundWindows_0Storage_0Streams_0IBufferEnd",
+      "NugetAsyncBoundWindows_0Devices_0IBufferEnd",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    assertTrue("NugetAsyncBoundIBufferEnd" !in cs, "expected no simple-name End thunk:\n$cs")
+  }
+
   @Test
   fun `the generated Kotlin and C# compile for both CsWinRT generations and the gate`() {
     assertTrue(shelf.compiledClean, "expected the Kotlin to compile: ${shelf.compileErrors}")
@@ -129,7 +262,7 @@ class Tier1WinRTInterfaceTest {
         "nuget.winrtNames" to nameTable(TABLE),
         "nuget.winrtSuperset" to "true",
       ),
-      libraries = listOf(winrtStubs),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
     )
     val floor: String = code(floorText(marked.generatedCSharp))
     listOf("Windows.Storage.Streams", "Windows.Media.Playback", "NugetWinRT").forEach { token ->
@@ -167,6 +300,7 @@ class Tier1WinRTInterfaceTest {
       "closer" to "WINRT_UNSUPPORTED_SHAPE",
       "stream" to "WINRT_UNNAMED_TYPE",
       "custom" to "WINRT_UNDECLARED_PROJECTION",
+      "statics" to "WINRT_ACTIVATION_INTERFACE",
     ).forEach { (member, code) ->
       assertTrue(
         shelf.kspWarnings.any { warning ->
@@ -233,12 +367,15 @@ class Tier1WinRTInterfaceTest {
     const val BUFFER: String = "global::Windows.Storage.Streams.IBuffer"
     const val PLAYBACK: String = "global::Windows.Media.Playback.IMediaPlaybackSource"
     const val MEDIA: String = "global::Windows.Media.Core.MediaSource"
+    const val TOKEN: String = "global::System.Threading.CancellationToken"
+    const val TASK: String = "global::System.Threading.Tasks.Task"
 
     val source: String =
       """
       package tier1.winrtiface
 
       import microsoft.ui.xaml.data.ICustomProperty
+      import windows.applicationmodel.IAppInfoStatics
       import windows.foundation.IClosable
       import windows.media.core.MediaSource
       import windows.media.playback.IMediaPlaybackSource
@@ -276,9 +413,14 @@ class Tier1WinRTInterfaceTest {
         fun closer(): IClosable = error("none")
         fun stream(): IInputStream = error("none")
         fun custom(): ICustomProperty = error("none")
+        fun statics(): IAppInfoStatics = error("none")
+        suspend fun both(first: IBuffer, second: IBuffer?): Int = 0
       }
 
       fun IBuffer.size(): Int = capacity.toInt()
+      suspend fun IBuffer.sum(other: IBuffer): Int = 0
+      fun IBuffer.watch(other: IBuffer): kotlinx.coroutines.flow.Flow<Int> =
+        kotlinx.coroutines.flow.emptyFlow()
 
       @JvmInline
       value class Page(val buffer: IBuffer) {
@@ -308,7 +450,7 @@ class Tier1WinRTInterfaceTest {
       Tier1Harness.run(
         sources = mapOf("Fixture.kt" to source),
         processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
-        libraries = listOf(winrtStubs),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
       )
     }
   }

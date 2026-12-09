@@ -27,6 +27,7 @@ import com.squareup.kotlinpoet.MemberName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardExtensionImportAlias
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyArgument
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyPrelude
+import io.github.xxfast.kotlin.native.nuget.processor.forward.takesBound
 
 /**
  * ADR-230: how a static flow member is reached. [stem] is the planner's export stem; [qualifier]
@@ -53,6 +54,8 @@ internal data class ForwardStaticFlowSlots(
   val scopeRoot: String,
   val scopeHandle: String,
   val receiverParameter: List<ParameterSpec>,
+  // Review of #632: a bound receiver's take, which the shared prelude runs inside the guard.
+  val receiverTake: ((List<Pair<String, BridgeType>>) -> String)? = null,
 )
 
 internal fun ForwardStaticFlowCall.slots(
@@ -100,13 +103,19 @@ internal fun ForwardStaticFlowCall.slots(
         receiver.type.kotlinName.takeIf { receiver.trampolineBounds.isNotEmpty() }
       "val ${names.obj} = ${forwardBoundedRead(slot, bounds, receiver.nullable, variable)}\n"
     }
-    is ForwardStaticSuspendReceiver.Wire -> receiver.wirePrelude(slot, names.obj) + "\n"
+    // Review of #632: a bound receiver is taken by the shared prelude, inside the guard.
+    is ForwardStaticSuspendReceiver.Wire ->
+      if (receiver.takesBound) "" else receiver.wirePrelude(slot, names.obj) + "\n"
     is ForwardStaticSuspendReceiver.Scalar, is ForwardStaticSuspendReceiver.Enum, null -> ""
     is ForwardStaticSuspendReceiver.Parameter -> receiverNames.legacyPrelude(listOf(slot))
   }
   val parameter: List<ParameterSpec> = when (val receiver = receiver) {
-    is ForwardStaticSuspendReceiver.Wire ->
-      return slotsOf(qualifiedName, names, read, prelude, receiver.wireParameters(slot))
+    is ForwardStaticSuspendReceiver.Wire -> return slotsOf(
+      qualifiedName, names, read, prelude, receiver.wireParameters(slot),
+    ).copy(
+      receiverTake = if (!receiver.takesBound) null
+      else ({ pending -> receiver.wirePrelude(slot, names.obj, pending) }),
+    )
     is ForwardStaticSuspendReceiver.Handle ->
       ParameterSpec.builder(slot, cOpaquePointer.copy(nullable = receiver.nullable)).build()
     is ForwardStaticSuspendReceiver.Scalar ->

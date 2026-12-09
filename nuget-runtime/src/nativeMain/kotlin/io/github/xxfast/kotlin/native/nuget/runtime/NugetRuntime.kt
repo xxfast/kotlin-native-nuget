@@ -173,16 +173,18 @@ public fun export_nuget_dispose(handle: COpaquePointer) {
  * ADR-245 slice 5: a collection read runs the library's own `size`, `get` or iterator, which can
  * throw. The throw is written to [errorOut] as an error envelope (the stdlib rows, or the
  * module's once it installed them) and [failed] is returned, so C# raises it as an exception
- * instead of the uncaught throw aborting the host.
+ * instead of the uncaught throw aborting the host. A good read writes null there, so the slot
+ * never depends on what the caller left in it.
  */
-private inline fun <T> nugetReadOrFail(errorOut: COpaquePointer?, failed: T, read: () -> T): T =
-  try {
-    read()
+private inline fun <T> nugetReadOrFail(errorOut: COpaquePointer?, failed: T, read: () -> T): T {
+  val slot: COpaquePointerVar? = errorOut?.reinterpret<COpaquePointerVar>()?.pointed
+  return try {
+    read().also { slot?.value = null }
   } catch (e: Throwable) {
-    errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value =
-      NugetHandles.retain(buildError(e, ::nugetRuntimeMappedType))
+    slot?.value = NugetHandles.retain(buildError(e, ::nugetRuntimeMappedType))
     failed
   }
+}
 
 /** [nugetReadOrFail] for one element, boxed as its own handle (null stays the null pointer). */
 private inline fun nugetElementOrFail(

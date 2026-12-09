@@ -176,6 +176,113 @@ public class InterfaceLeakTests
         }
     }
 
+    // C# to Kotlin, counted before Kotlin's collector runs: each crossing leaves exactly the
+    // reference Kotlin's `wrap` owns (Kotlin may keep the value, so only its collector can drop
+    // it), and nothing more; one Kotlin collection returns the count to the baseline.
+    [Fact]
+    public void CSharpImplementation_CrossingIn_HoldsOnlyTheWrapperReferenceUntilKotlinCollects()
+    {
+        using var pantry = new Pantry(32);
+        var tray = new Tray(40);
+        IntPtr probe = Com.Probe(tray);
+        try
+        {
+            Com.Settle();
+            int baseline = Com.Count(probe);
+
+            ReadCSharpTray(pantry, tray);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            int held = Com.Count(probe) - baseline;
+
+            Com.Settle();
+            Assert.Equal(baseline, Com.Count(probe));
+            Assert.Equal(Crossings, held);
+        }
+        finally
+        {
+            Marshal.Release(probe);
+            GC.KeepAlive(tray);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReadCSharpTray(Pantry pantry, Tray tray)
+    {
+        for (int i = 0; i < Crossings; i++) Assert.Equal(40, pantry.CapacityOf(tray));
+    }
+
+    /// <summary>A C# implementation CsWinRT exposes without <c>IBuffer</c> on its vtable.</summary>
+    [WinRT.WinRTExposedType]
+    private sealed class Pretender : IBuffer
+    {
+        public uint Capacity => 9;
+
+        public uint Length { get; set; }
+    }
+
+    // Review of #632: a failed interface query releases the reference C# handed over, at a direct
+    // argument and through the bound boxer a Kotlin lambda's argument and a list element go through.
+    [Fact]
+    public void FailedInterfaceQuery_EveryWayIn_ReturnsToBaseline()
+    {
+        using var pantry = new Pantry(32);
+        var pretender = new Pretender();
+        AssertBalanced(pretender, () => FailPretender(pantry, pretender));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailPretender(Pantry pantry, Pretender pretender)
+    {
+        Func<IBuffer, bool> check = pantry.Checker();
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.Throws<KotlinException>(() => pantry.CapacityOf(pretender));
+            Assert.Throws<KotlinException>(() => check(pretender));
+            Assert.Throws<KotlinException>(() => pantry.TotalCapacity([pretender]));
+        }
+    }
+
+    // Review of #632, B: the legacy suspend route reads its owned arguments one after another. A
+    // failed query on the first must still release the second argument's reference.
+    [Fact]
+    public void FailedInterfaceQuery_FirstOfTwoSuspendArguments_ReleasesTheSecond()
+    {
+        using var pantry = new Pantry(32);
+        var pretender = new Pretender();
+        var tray = new Tray(40);
+        AssertBalanced(tray, () => FailFirstOfTwo(pantry, pretender, tray));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailFirstOfTwo(Pantry pantry, Pretender pretender, Tray tray)
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.Throws<KotlinException>(
+                () => pantry.CapacityOfBothAsync(pretender, tray).GetAwaiter().GetResult());
+        }
+    }
+
+    // The receiver is read ahead of the arguments, so a failed query on it releases them too.
+    [Fact]
+    public void FailedInterfaceQuery_OnASuspendReceiver_ReleasesTheArgument()
+    {
+        var pretender = new Pretender();
+        var tray = new Tray(40);
+        AssertBalanced(tray, () => FailReceiver(pretender, tray));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailReceiver(Pretender pretender, Tray tray)
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.Throws<KotlinException>(
+                () => pretender.CapacityWithAsync(tray).GetAwaiter().GetResult());
+        }
+    }
+
     // While Kotlin holds a C# implementation it adds its reference; releasing returns to the
     // baseline, and the C# object is collected once Kotlin let go and C# keeps nothing.
     [Fact]

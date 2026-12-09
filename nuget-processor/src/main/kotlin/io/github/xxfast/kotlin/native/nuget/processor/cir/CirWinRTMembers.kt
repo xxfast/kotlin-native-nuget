@@ -39,6 +39,41 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
   }
 }
 
+/**
+ * ADR-245 decision 7: each of [enums]' erased rows (its `helper:winrtEnum.*` regions) only when a
+ * member this file renders names the enum. The classifier records an enum as it classifies it, so
+ * a member skipped for another of its types records one too, wherever the enum sits in it; its
+ * rows would name a type the consumer's projection may lack, for a member the consumer never got.
+ * So `Any` carries an enum only where a bound member names it. A skip remark names the skipped
+ * member's types by their Kotlin names, never this `global::` spelling, so it never counts.
+ * Decision 9: a struct's rows sit in the same regions and follow the same rule.
+ */
+internal fun String.withoutUnboundWinRTValues(enums: List<CirWinRTValue>): String {
+  if (enums.isEmpty()) return this
+  val keys: Set<String> = enums.map { enum -> enum.regionKey }.toSet()
+  val lines: List<String> = split('\n')
+  // The enum region each line sits in, or null outside every one. They hold no nested region.
+  var inside: String? = null
+  val owners: List<String?> = lines.map { line ->
+    val text: String = line.trim()
+    val opened: String? = text.takeIf { inside == null && it.startsWith("$REGION_OPEN ") }
+      ?.substringAfterLast(' ')
+      ?.takeIf { key -> key in keys }
+    if (opened != null) inside = opened
+    val owner: String? = inside
+    if (opened == null && text == REGION_CLOSE) inside = null
+    owner
+  }
+  val named: List<String> = lines.filterIndexed { index, _ -> owners[index] == null }
+  val bound: Set<String> = enums
+    .filter { enum -> named.any { line -> enum.csharpType.mentionedIn(line) } }
+    .map { enum -> enum.regionKey }
+    .toSet()
+  if (bound == keys) return this
+  return lines.filterIndexed { index, _ -> owners[index].let { it == null || it in bound } }
+    .joinToString("\n")
+}
+
 private fun String.pattern(): Regex = Regex(Regex.escape(this) + "(?!\\w)")
 
 private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchIn(line)
@@ -468,8 +503,9 @@ private class WinRTMemberPass(
   // (`helper:collection.<T>`).
   private fun mentions(start: Int, end: Int): Boolean = (start until end).any { index ->
     val line: String = lines[index]
-    !covered[index] && !isDoc(line) && !isMarker(line) &&
-      ("NugetWinRT." in line || patterns.any { it.containsMatchIn(line) })
+    val inCode: Boolean = !covered[index] && !isDoc(line) && !isMarker(line)
+    val namesWinRT: Boolean = "NugetWinRT." in line || patterns.any { it.containsMatchIn(line) }
+    inCode && namesWinRT
   }
 
   private fun isDoc(line: String): Boolean = line.trimStart().startsWith("///")

@@ -32,6 +32,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableEnvelopeE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.throwableFromTextExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTAdoptAny
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWinRTTryUnbox
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinPointerOrFail
+import io.github.xxfast.kotlin.native.nuget.processor.forward.boxPairReportsFailure
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtTryUnboxExport
 
@@ -88,8 +90,7 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
       FunSpec.builder("export_$box")
         .addAnnotation(cNameAnnotation(box, owner))
         .addParameter("gcHandle", cOpaquePointer)
-        .returns(cOpaquePointer)
-        .addCode("return NugetHandles.retain(${bound.kotlinTakeExpression("gcHandle")})\n")
+        .addBoxPairReturn(bound, "NugetHandles.retain(${bound.kotlinTakeExpression("gcHandle")})")
         .build(),
     )
     val unbox: String = symbols.boundUnboxExport(bound)
@@ -98,12 +99,29 @@ internal fun FileSpec.Builder.addBoundInterfaceBoxExports(
       FunSpec.builder("export_$unbox")
         .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "bound interface unbox")))
         .addParameter("handle", cOpaquePointer)
-        .returns(cOpaquePointer)
-        .addCode("return ${bound.handleOutExpression(unboxed)}\n")
+        .addBoxPairReturn(bound, bound.handleOutExpression(unboxed))
         .build(),
     )
   }
 }
+
+/**
+ * The bound box or unbox export's return of [pointer]. Where the wire [boxPairReportsFailure], a
+ * throw is written to an `errorOut` slot (#631 review 1: a closed reference; review of #632: a
+ * failed interface query in the box) instead of escaping `@CName`; a GCHandle read keeps its
+ * one-parameter shape.
+ */
+private fun FunSpec.Builder.addBoxPairReturn(
+  bound: BridgeType.BoundInterface,
+  pointer: String,
+): FunSpec.Builder =
+  if (bound.wire.boxPairReportsFailure) {
+    addParameter("errorOut", cOpaquePointer.copy(nullable = true))
+      .returns(cOpaquePointer.copy(nullable = true))
+      .addCode(kotlinPointerOrFail(pointer))
+  } else {
+    returns(cOpaquePointer).addCode("return $pointer\n")
+  }
 
 /**
  * ADR-239: the two exports a `Throwable` needs at an erased position (a lambda's type argument, a
@@ -156,8 +174,10 @@ internal fun FileSpec.Builder.addWinRTAnyExports(
     FunSpec.builder("export_$tryUnbox")
       .addAnnotation(cNameAnnotation(tryUnbox, owner))
       .addParameter("handle", cOpaquePointer)
+      .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addCode("return ${kotlinWinRTTryUnbox("handle")}\n")
+      // #631 review 1: taking the pointer throws for a closed reference.
+      .addCode(kotlinPointerOrFail(kotlinWinRTTryUnbox("handle")))
       .build(),
   )
   val adopt: String = symbols.winrtAdoptAnyExport()

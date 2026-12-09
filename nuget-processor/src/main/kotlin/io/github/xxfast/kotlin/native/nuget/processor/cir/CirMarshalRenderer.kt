@@ -6,9 +6,13 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpErasedTakeCa
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveCall
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembers
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpHelperMembersKey
+import io.github.xxfast.kotlin.native.nuget.processor.forward.CSHARP_REPORTED
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpTakeCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpBoxPairCall
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpBoxPairParameters
 import io.github.xxfast.kotlin.native.nuget.processor.forward.erasedUnboxTable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isWinRT
+import io.github.xxfast.kotlin.native.nuget.processor.forward.boxPairReportsFailure
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
 
 internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
@@ -246,10 +250,12 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   }
   helper.winrtValues.forEach { enum ->
     region("        ", enum.regionKey, winrt = true) {
-      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${enum.boxEntry}\")]")
+      val dllImport = "        [DllImport(\"${helper.libraryName}\", " +
+        "CallingConvention = CallingConvention.Cdecl, EntryPoint = "
+      appendLine("$dllImport\"${enum.boxEntry}\")]")
       appendLine("        private static extern IntPtr ${enum.boxName}(${enum.raw} value);")
       appendLine()
-      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${enum.unboxEntry}\")]")
+      appendLine("$dllImport\"${enum.unboxEntry}\")]")
       appendLine("        private static extern ${enum.raw} ${enum.unboxName}(IntPtr handle);")
       appendLine()
     }
@@ -261,13 +267,15 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // Kotlin handle, through the two generated exports per interface.
   // ADR-245: a COM box's regions are tagged `winrt`, since its type only compiles where the
   // projection does.
+  // #631 review 1 / review of #632: a wire whose box or unbox can throw reports through an error
+  // slot ([boxPairReportsFailure]), checked by `Reported` before any pointer is used.
   helper.boundBoxes.forEachIndexed { index, bound ->
     region("        ", boundKey(bound), winrt = bound.wire.isWinRT) {
       appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.boxEntry}\")]")
-      appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(IntPtr gcHandle);")
+      appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(${bound.wire.csharpBoxPairParameters("gcHandle")});")
       appendLine()
       appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.unboxEntry}\")]")
-      appendLine("        private static extern IntPtr ${boundUnboxName(helper, index, bound)}(IntPtr handle);")
+      appendLine("        private static extern IntPtr ${boundUnboxName(helper, index, bound)}(${bound.wire.csharpBoxPairParameters("handle")});")
       appendLine()
     }
   }
@@ -287,8 +295,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
     val given: String = bound.wire.csharpGiveCall("value", inMarshal = true)
+    val boxed: String = bound.wire.csharpBoxPairCall(boundBoxName(helper, index, bound), given)
     region("            ", boundKey(bound), winrt = bound.wire.isWinRT) {
-      appendLine("            [typeof(${bound.csharpType})] = static value => ${boundBoxName(helper, index, bound)}($given),")
+      appendLine("            [typeof(${bound.csharpType})] = static value => $boxed,")
     }
   }
   appendLine("        };")
@@ -316,12 +325,16 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       val adopted: String =
         bound.wire.csharpTakeCall(
           bound.csharpType,
-          "${boundUnboxName(helper, index, bound)}(handle)",
+          bound.wire.csharpBoxPairCall(boundUnboxName(helper, index, bound), "handle"),
         )
       appendLine("            [typeof(${bound.csharpType})] = static handle => $adopted,")
     }
     appendLine("        };")
     appendLine()
+    // The check every COM box and unbox call makes; the COM entries of `BoundBoxers` share it.
+    if (comBoxes.any { (_, bound) -> bound.wire.boxPairReportsFailure }) {
+      CSHARP_REPORTED.forEach(::appendLine)
+    }
   }
   // ADR-239: the closed collections an erased position carries, keyed by their static type. Indexer
   // initialisers, so two Kotlin spellings with one C# type (`List<String>` and `List<String?>`)
@@ -928,7 +941,12 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine("                int count = NugetMapNative.Count(handle);")
     appendLine("                for (int i = 0; i < count; i++)")
     appendLine("                {")
-    appendLine("                    result[readKey(NugetMapNative.KeyAt(handle, i))] = readValue(NugetMapNative.ValueAt(handle, i));")
+    // A key read before its value throws is in no collection the catch below releases.
+    appendLine("                    TKey key = readKey(NugetMapNative.KeyAt(handle, i));")
+    appendLine(
+      "                    try { result[key] = readValue(NugetMapNative.ValueAt(handle, i)); }",
+    )
+    appendLine("                    catch { ReleaseAbandoned(key); throw; }")
     appendLine("                }")
     appendLine("                return result;")
     appendLine("            }")
@@ -1192,7 +1210,9 @@ private fun StringBuilder.appendCheckedRead(
   appendLine()
   appendLine("        internal static $returns $name($parameters)")
   appendLine("        {")
-  appendLine("            $returns value = ${name}OrFail($arguments, out IntPtr error);")
+  // Zeroed here too, so `[module: SkipLocalsInit]` cannot leave a stale slot behind.
+  appendLine("            IntPtr error = IntPtr.Zero;")
+  appendLine("            $returns value = ${name}OrFail($arguments, out error);")
   appendLine("            if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);")
   appendLine("            NugetErrorNative.ClearManagedFault();")
   appendLine("            return value;")

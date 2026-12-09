@@ -118,4 +118,63 @@ class CollectionReadFailureTest {
       assertFailedWithMessage(failureOf { slot -> export_nuget_map_value_at(handle, 0, slot) })
       assertEquals(3, export_nuget_map_count(handle, null))
     }
+
+  /**
+   * PR #631 review 8: a good read clears the slot rather than leaving whatever it held, so a slot
+   * reused after a failure (or never zeroed, under C#'s `SkipLocalsInit`) never reads as an error.
+   */
+  @Test
+  fun `a good read clears an error slot that already held a pointer`() =
+    withHandle(BrokenList()) { handle ->
+      val stale: COpaquePointer = NugetHandles.retain("a stale error")
+      try {
+        val read: COpaquePointer? = memScoped {
+          val slot: COpaquePointerVar = alloc<COpaquePointerVar>()
+          slot.value = stale
+          val element: COpaquePointer? = export_nuget_list_get(handle, 0, slot.ptr)
+          assertNull(slot.value, "expected a good read to clear the error slot")
+          element
+        }
+        NugetHandles.release(assertNotNull(read))
+      } finally {
+        NugetHandles.release(stale)
+      }
+    }
+
+  /** A library's own exception, mapped only by its module's rows. */
+  private class Spilt : Exception("Mylo spilt the kibble")
+
+  /**
+   * Known limitation, pinned rather than intended: a collection read classifies with the module's
+   * rows only once a mint site installed them, and no collection export installs them. Before that
+   * a library's own exception has no mapped row, so C# sees it untyped.
+   */
+  @Test
+  fun `known limitation - a list read maps a library exception only once a classifier is in`() {
+    val installed: ((Throwable) -> String?)? = nugetModuleMappedType.value
+    val spilt: List<String> = object : AbstractList<String>() {
+      override val size: Int get() = 1
+      override fun get(index: Int): String = throw Spilt()
+    }
+    try {
+      nugetModuleMappedType.value = null
+      assertEquals("", mappedRowOf(spilt))
+      nugetInstallMappedType { t -> if (t is Spilt) "library.Spilt" else nugetStdlibMappedType(t) }
+      assertEquals("library.Spilt", mappedRowOf(spilt))
+    } finally {
+      nugetModuleMappedType.value = installed
+    }
+  }
+
+  /** The mapped row the first read of [list] reports. */
+  private fun mappedRowOf(list: List<String>): String {
+    var row = "unread"
+    withHandle(list) { handle ->
+      val error: COpaquePointer =
+        assertNotNull(failureOf { slot -> export_nuget_list_get(handle, 0, slot) })
+      row = export_nuget_error_cause_mapped_type(error, 0)
+      NugetHandles.release(error)
+    }
+    return row
+  }
 }

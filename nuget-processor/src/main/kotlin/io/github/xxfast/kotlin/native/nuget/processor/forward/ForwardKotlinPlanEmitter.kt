@@ -2630,11 +2630,7 @@ internal fun loweredCallbackExpression(
   // one can throw (a closed object). Beside another payload, every pointer is taken first into a
   // local, and a failure releases the ones already taken before `invoke` would have handed them
   // over.
-  val owned: Map<Int, String> = type.parameters.withIndex()
-    .filter { (_, component) -> (component as? BridgeType.BoundInterface)?.wire is BoundWire.Com }
-    .associate { (index, _) -> index to "${name}Owned$index" }
-    .takeIf { it.isNotEmpty() && type.parameters.size > 1 }
-    .orEmpty()
+  val owned: Map<Int, String> = ownedComPayloads(type.parameters, name)
   val arguments: String = (
       type.parameters.mapIndexed { index, component ->
         val argument: String = parameterNames[index]
@@ -2698,21 +2694,8 @@ internal fun loweredCallbackExpression(
     appendLine(
       "  val ${name}Fn = $ptrSlot.reinterpret<CFunction<($signature) -> $resultWire>>()"
     )
-    if (owned.isNotEmpty()) {
-      owned.values.forEach { local -> appendLine("  var $local: COpaquePointer? = null") }
-      appendLine("  try {")
-      owned.forEach { (index, local) ->
-        val component: BridgeType.BoundInterface = type.parameters[index] as BridgeType.BoundInterface
-        appendLine("    $local = ${component.handleOutExpression(parameterNames[index])}")
-      }
-      appendLine("  } catch (nugetFailure: Throwable) {")
-      owned.forEach { (index, local) ->
-        val component: BridgeType.BoundInterface = type.parameters[index] as BridgeType.BoundInterface
-        appendLine("    ${requireNotNull(component.kotlinReleaseReceived(local, nullable = true))}")
-      }
-      appendLine("    throw nugetFailure")
-      appendLine("  }")
-    }
+    ownedComPayloadTakes(type.parameters, owned, parameterNames, "COpaquePointer")
+      .forEach { line -> appendLine("  $line") }
     // ADR-161: the ADR-160 plan route's per-call callback goes through the same error channel as
     // the three legacy routes. The `!!` stays outside `nugetCallbackCall` so the managed exception
     // is read and thrown before a null result can become an NPE (ADR-104's check-before-deref
@@ -2810,6 +2793,48 @@ internal fun loweredCallbackExpression(
         -> error("Forward Kotlin plan emitter has no callback result lowering for $result")
     }
     append("}")
+  }
+}
+
+/**
+ * ADR-245 decision 4: the local each runtime-class payload of [parameters] is taken into, named
+ * from [name], by position. Each is an owned (`AddRef`'d) pointer, and taking one can throw (a
+ * closed object). Empty for a single payload, whose throw strands nothing.
+ */
+internal fun ownedComPayloads(parameters: List<BridgeType>, name: String): Map<Int, String> =
+  parameters.withIndex()
+    .filter { (_, component) -> (component as? BridgeType.BoundInterface)?.wire is BoundWire.Com }
+    .associate { (index, _) -> index to "${name}Owned$index" }
+    .takeIf { it.isNotEmpty() && parameters.size > 1 }
+    .orEmpty()
+
+/**
+ * The statements taking every [owned] payload (named [names] by position) into its local, typed
+ * [pointer], ahead of the call that hands them over: a failure releases the ones already taken.
+ * Every other payload is minted in the call's own arguments, after these, so none of them can be
+ * stranded by a failing take either. Shared by the plain callback and the `suspend` lambda's
+ * Begin (#631 review 3).
+ */
+internal fun ownedComPayloadTakes(
+  parameters: List<BridgeType>,
+  owned: Map<Int, String>,
+  names: List<String>,
+  pointer: String,
+): List<String> {
+  if (owned.isEmpty()) return emptyList()
+  fun bound(index: Int): BridgeType.BoundInterface = parameters[index] as BridgeType.BoundInterface
+  return buildList {
+    owned.values.forEach { local -> add("var $local: $pointer? = null") }
+    add("try {")
+    owned.forEach { (index, local) ->
+      add("  $local = ${bound(index).handleOutExpression(names[index])}")
+    }
+    add("} catch (nugetFailure: Throwable) {")
+    owned.forEach { (index, local) ->
+      add("  ${requireNotNull(bound(index).kotlinReleaseReceived(local, nullable = true))}")
+    }
+    add("  throw nugetFailure")
+    add("}")
   }
 }
 

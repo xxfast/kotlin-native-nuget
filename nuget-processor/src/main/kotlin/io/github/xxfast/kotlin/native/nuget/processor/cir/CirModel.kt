@@ -1035,9 +1035,6 @@ internal data class CirErrorHelper(
   // a Kotlin handle over one into its ADR-107 envelope (null when [exported] is empty).
   val exported: List<CirExportedException> = emptyList(),
   val envelopeEntry: String? = null,
-  // ADR-245 decision 7: `MapHResult` and its two call sites, Windows-only regions, rendered by
-  // the producer that sees the projection (the one whose Kotlin half keys WinRT failures).
-  val winrtHResult: Boolean = false,
 ) : CirDeclaration
 
 /**

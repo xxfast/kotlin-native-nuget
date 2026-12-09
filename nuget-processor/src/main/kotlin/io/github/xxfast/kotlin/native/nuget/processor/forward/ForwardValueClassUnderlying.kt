@@ -160,11 +160,6 @@ internal fun BridgeType.ValueClass.underlyingCs(struct: String, parameter: Strin
   return valueClassUnderlyingOrThrow(struct, property, structName, explicit)
 }
 
-
-/**
- * The C# value of this value class over its underlying's wire value [raw]: the record struct's
- * constructor, or (ADR-245 decision 7) a cast to the CsWinRT enum, which has none.
- */
 /**
  * ADR-245 decision 7: the C# read of the underlying of a non-null [access] that does not refuse
  * `default(V)`: a cast for a CsWinRT enum, its own wire value, else the struct's property.
@@ -173,12 +168,18 @@ internal fun BridgeType.ValueClass.underlyingCs(struct: String, parameter: Strin
 internal fun BridgeType.ValueClass.csharpUnderlyingAccess(
   access: String,
   nullable: Boolean = false,
-): String = if (csharpEnum) {
-  "(${underlying.forwardPublicCsharpType()}${if (nullable) "?" else ""})$access"
-} else {
-  "$access${if (nullable) "?" else ""}.${underlyingPropertyName.replaceFirstChar { it.uppercase() }}"
+): String {
+  val lift: String = if (nullable) "?" else ""
+  if (csharpEnum) return "(${underlying.forwardPublicCsharpType()}$lift)$access"
+  val property: String = underlyingPropertyName.replaceFirstChar { it.uppercase() }
+  return "$access$lift.$property"
 }
 
+/**
+ * The C# value of this value class over its underlying's wire value [raw]: the record struct's
+ * constructor, (ADR-245 decision 7) a cast to the CsWinRT enum, which has none, or (decision 9) a
+ * CsWinRT struct read from its ABI bytes.
+ */
 internal fun BridgeType.ValueClass.csharpConstruct(raw: String): String = when {
   csharpEnum -> "($csharpType)($raw)"
   // ADR-245 decision 9: a CsWinRT struct is read from its ABI bytes, never constructed: a mapped
@@ -287,7 +288,10 @@ internal data class ForwardValueClassView(val declared: BridgeType) {
       if (!isNullable) return "NugetWinRT.ToBytes($value$outer)"
       return "($value.HasValue ? NugetWinRT.ToBytes($value.Value$outer) : null)"
     }
-    val properties: String = chain.joinToString(".") { valueClass ->
+    // ADR-245 decision 7: a CsWinRT enum innermost has no property of its own; the struct around
+    // it unwraps to the enum, which is cast to its underlying.
+    val enum: BridgeType.ValueClass? = chain.last().takeIf { it.csharpEnum }
+    val properties: String = chain.filterNot { it.csharpEnum }.joinToString(".") { valueClass ->
       valueClass.underlyingPropertyName.replaceFirstChar { it.uppercase() }
     }
     val innermost: BridgeType = chain.last().underlying
@@ -295,7 +299,10 @@ internal data class ForwardValueClassView(val declared: BridgeType) {
     val handleLike: Boolean =
         innermost is BridgeType.Interface || innermost is BridgeType.BoundInterface
     val guarded: Boolean = arrayLike || handleLike
-    if (!guarded) return if (isNullable) "($value?.$properties)" else "$value.$properties"
+    if (!guarded) {
+      val read: String = if (isNullable) "($value?.$properties)" else "$value.$properties"
+      return enum?.csharpUnderlyingAccess(read, isNullable) ?: read
+    }
     val structName: String = chain.first().qualifiedName.substringAfterLast('.')
     if (!isNullable) return valueClassUnderlyingOrThrow(value, properties, structName, parameter)
     val present: String = valueClassUnderlyingOrThrow("$value.Value", properties, structName, parameter)

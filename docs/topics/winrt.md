@@ -41,13 +41,50 @@ A runtime class crosses wherever a Kotlin signature can carry it, nullable or no
 returns and constructor parameters, properties (class, `object`, top-level, data class, sealed,
 extension), interface members and C#-implemented interface slots, value class members and secondary
 constructors, defaulted parameters, extension receivers, lambda payloads and results, and
-companions. `Windows.Foundation.Uri` is the one mapped class: it crosses as `System.Uri`.
+companions. It also crosses as a `suspend` argument or result, a `suspend` lambda, a `Flow`,
+`StateFlow` or `SharedFlow` element, a `Flow` parameter, a `List`, `Set` or `Map` (nested, as a map key, in
+a lambda payload), a `Result<T>`, `Result<T?>` or `Result<List<T>>`, and as `Any`, in both directions.
+`Windows.Foundation.Uri` is the one mapped class: it crosses as `System.Uri`.
+
+```kotlin
+class Playlist {
+  private val queued: MutableList<MediaSource> = mutableListOf()
+
+  suspend fun fetch(url: String): MediaSource {
+    yield()
+    return add(url)
+  }
+
+  fun sources(): List<MediaSource> = queued.toList()
+
+  fun stream(): Flow<MediaSource> = flow { queued.toList().forEach { emit(it) } }
+
+  fun attempt(position: Int): Result<MediaSource> = runCatching { queued[position] }
+
+  fun anything(position: Int): Any = queued[position]
+}
+```
+
+```C#
+MediaSource premiere = await playlist.FetchAsync(url);   // Task<MediaSource>
+IReadOnlyList<MediaSource> sources = playlist.Sources();
+MediaSource first = playlist.Attempt(0);                 // throws when Kotlin's Result failed
+object any = playlist.Anything(0);                       // the projected MediaSource, not an opaque box
+```
+
+The awaited `AdaptiveMediaSource.createFromUriAsync` crosses this way (`Studio.OpenSourceAsync`), and
+cancelling the C# `CancellationToken` cancels the WinRT operation Kotlin is awaiting.
+
+A `Set` element or `Map` key that C# crosses twice matches by COM identity, so `Set.contains` and
+`Map.get` find it. A `null` element in a non-null list or set throws `ArgumentNullException` at the
+parameter, before anything is queued.
 
 A callback may carry two or more runtime-class payloads; each is released on every path, including
 a payload read that throws before the lambda runs.
 
 A value class over a runtime class binds as a `record struct` over the projected type, crossing as
-the source's pointer. The generated struct is experimental, and `default(Reel)` has no source, so
+the source's pointer, also inside a `List`. It does not yet cross at `suspend`, `Flow`, `Result`, `Any` or
+extension positions. The generated struct is experimental, and `default(Reel)` has no source, so
 it throws `ArgumentException` before anything crosses.
 
 ```kotlin
@@ -88,6 +125,71 @@ that only a `net10.0-windows10.0.<build>.0` consumer satisfies. `net10.0` on any
 ones. A WinRT member on a class the other targets also have (`expect`/`actual`) is gated alone;
 the rest of the class stays. See [`winrt { }`](nuget-dsl.md#winrt-superset).
 
+## Enums
+
+A `kotlin-winrt` enum crosses as the CsWinRT enum at every position, as a cast in both directions and never a wrapper. It is experimental and Windows-only like the rest. That covers properties, constructor parameters, parameters and returns, nullable ones, `List`, `Set` and `Map` (nullable elements too), `suspend`, `Flow` in and out, `StateFlow`, `MutableStateFlow`, `Result`, `Any`, lambdas both ways, and a stored listener.
+
+```kotlin
+class Checkup(var verdict: ChainValidationResult) {
+  var attributes: FileAttributes = FileAttributes.Normal
+
+  fun fromRaw(raw: Int): ChainValidationResult = ChainValidationResult(raw)
+  fun combine(first: FileAttributes, second: FileAttributes): FileAttributes = first or second
+  fun history(): List<ChainValidationResult> =
+    listOf(ChainValidationResult.Success, ChainValidationResult.Revoked, ChainValidationResult(99))
+}
+```
+
+```C#
+public global::Windows.Security.Cryptography.Certificates.ChainValidationResult FromRaw(int raw)
+// ... Native_FromRaw(...) then:
+return (global::Windows.Security.Cryptography.Certificates.ChainValidationResult)(nativeResult);
+```
+
+A flags enum such as `FileAttributes` (`u4`) crosses as a `uint`-backed enum and keeps combined bits. A raw value with no name survives both ways: `checkup.FromRaw(99)` is `(ChainValidationResult)99`. A data class with an enum component stays an ordinary handle; only its enum member is Windows-only. A value class over an enum binds too. Bit 31 of a flags enum survives every position, `Any`, a list and a `Flow` included.
+
+`Any` carries a `kotlin-winrt` enum as the C# enum only where a bound member of the module names that enum; otherwise it arrives as an opaque Kotlin object. A runtime class or interface crosses `Any` as itself once the module reaches any WinRT type.
+
+Three enum shapes skip: an enum missing from the plugin's name table (`SKIPPED_WINRT_UNNAMED_TYPE`), one outside the Windows SDK projection such as `Microsoft.UI.Xaml.Visibility` (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one without an `Int` or `UInt` `abiValue` (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`; no Windows SDK enum has that shape). If the name table and the enum's own `@WindowsRuntimeType` signature disagree, the build fails with an error naming both names.
+
+## WinRT failures
+
+A WinRT failure thrown in Kotlin reaches C# as the exception CsWinRT gives a C# caller of the same API, on every branch, the plain `net10.0` floor included. The exception carries Kotlin's message (not the one CsWinRT would format), `HResult` set to the code, and the cause chain as inner exceptions; a mapped cause keeps the chain below it. The Kotlin type and stack trace are in `Data["KotlinType"]` and `Data["KotlinStackTrace"]`. This holds for a sync member, `suspend` and `Flow`. A stale restricted error info left on the thread is never consulted, and a non-failure code (0, 1) stays the generic `KotlinException`.
+
+A reference Kotlin released itself (`WinRTObjectDisposedException`, no code) is treated as `RO_E_CLOSED`. A WinRT failure as the cause of an `IllegalStateException` is a `KotlinInvalidOperationException` whose `InnerException` is the mapped one.
+
+| HRESULT | C# exception |
+|---|---|
+| `RO_E_CLOSED` 0x80000013 | `ObjectDisposedException` |
+| `E_BOUNDS` 0x8000000B | `ArgumentOutOfRangeException` |
+| 0x8000000C, 0x8000000D, 0x8000000E, 0x80000018, 0x80073D54, 0x80131509 | `InvalidOperationException` |
+| 0x80004003 | `NullReferenceException` |
+| 0x80004001 | `NotImplementedException` |
+| 0x80070005 | `UnauthorizedAccessException` |
+| 0x80070057 | `ArgumentException` |
+| 0x80004002 | `InvalidCastException` |
+| 0x8007000E | `OutOfMemoryException` |
+| 0x80070032 | `NotSupportedException` |
+| 0x80070216 | `ArithmeticException` |
+| 0x800700CE | `PathTooLongException` |
+| 0x80070002 | `FileNotFoundException` |
+| 0x80070026 | `EndOfStreamException` |
+| 0x80070003 | `DirectoryNotFoundException` |
+| 0x800703E9 | `StackOverflowException` |
+| 0x8007000B | `BadImageFormatException` |
+| 0x800704C7 | `OperationCanceledException` |
+| 0x800705B4 | `TimeoutException` |
+| any other failure code, such as 0x8007139F | `COMException`, code kept in `HResult` |
+
+The list follows CsWinRT's own mapping, minus its XAML-specific codes.
+
+```C#
+var stream = new InMemoryRandomAccessStream();
+stream.Dispose();
+var thrown = Assert.Throws<ObjectDisposedException>(() => Faults.SizeOf(stream));
+// thrown.HResult == 0x80000013
+```
+
 ## Ownership and identity
 
 Each crossing hands over one reference and the receiving side releases it, also when a later
@@ -100,6 +202,72 @@ Kotlin.
 Each side owns its own reference. Disposing the Kotlin `Clip` releases Kotlin's hold and never
 closes the shared `MediaSource`.
 
+If Kotlin has already closed a WinRT object and hands it to C# (a returned or `Result` value, a
+`suspend` result, a `Flow` element, a collection element or `Any`), the call fails in C# with
+Kotlin's "disposed" exception instead of aborting the process. A `suspend` lambda that receives
+several WinRT payloads releases the ones it already took when a later payload cannot be read.
+
+A `Flow` of WinRT objects holds each queued element until you read it. Disposing the enumerator
+drops an element it queued but never handed out, so an unread object is not kept alive by a
+disposed enumerator.
+
+## Interfaces
+
+A non-generic `kotlin-winrt` interface (`IBuffer`, `IMediaPlaybackSource`) crosses at every position a runtime class does, as the CsWinRT projected interface over the same COM object. Its members are `[Experimental("KNNUGETWINRT001")]` and Windows-only, like a runtime class.
+
+```kotlin
+private class Bowl(override val capacity: UInt) : IBuffer {
+  override var length: UInt = 0u
+}
+
+class Pantry(capacity: Int) {
+  private val bowl: IBuffer = Bowl(capacity.toUInt())
+
+  fun bowl(): IBuffer = bowl
+  fun isOwnBowl(candidate: IBuffer): Boolean = candidate === bowl
+  fun capacityOf(candidate: IBuffer): Int = candidate.capacity.toInt()
+}
+```
+
+```C#
+public global::Windows.Storage.Streams.IBuffer Bowl()
+public bool IsOwnBowl(global::Windows.Storage.Streams.IBuffer candidate)
+```
+
+A Kotlin class that implements the interface can be returned or passed at an interface-typed position. C# gets a CsWinRT object that casts to the interface, the same C# object on every crossing of the same Kotlin object, and handing it back gives Kotlin its own instance (`===`). A projected runtime class at an interface position arrives as the real class: `Buffer` for `IBuffer`, `MediaSource` for `IMediaPlaybackSource`.
+
+A C# class that implements the projected interface can be passed into Kotlin. Kotlin reads and writes through it, and handing it back gives C# the very object. Declare it `partial`, as CsWinRT's source generator wants:
+
+```C#
+private sealed partial class Tray(uint capacity) : IBuffer
+{
+    public uint Capacity => capacity;
+    public uint Length { get; set; }
+}
+
+var tray = new Tray(40);
+pantry.CapacityOf(tray);          // 40, read by Kotlin through the interface
+Assert.Same(tray, pantry.Echo(tray));
+```
+
+Kotlin may keep a C# implementation it was given, so each crossing holds one COM reference, owned by the Kotlin wrapper, until Kotlin's garbage collector runs.
+
+At an `Any` position a Kotlin implementation arrives in C# as a Kotlin object, not as the interface, while a projected object arrives as its projected class.
+
+An exported Kotlin class that implements a WinRT interface stays an ordinary class whose C# wrapper does not implement the interface (`SKIPPED_UNEXPORTED_SUPERTYPE`). Expose the value typed as the interface instead.
+
+Three interface shapes skip:
+
+| Kotlin | Diagnostic |
+|---|---|
+| `IClosable` (`kotlin-winrt` projects it with no `TYPE_HANDLE` or `wrap`), and any generic WinRT interface | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| an interface the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
+| a non-`Windows.*` interface with no declared projection | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
+
+## First WinRT calls from several threads
+
+`kotlin-winrt` 0.1.0 fills its type registry from lazy initialization with no lock. If two threads make their first WinRT calls at the same time, the registry can be corrupted for the rest of the process: every later WinRT access then fails with "There was an error during file or class initialization" (`FileFailedToInitializeException`). Make the first WinRT calls from one thread. This is an upstream defect; it is not reported yet.
+
 ## What skips today
 
 A skipped member is absent from the C# surface, the build still succeeds, and the warning names the
@@ -107,23 +275,26 @@ Kotlin type.
 
 | Kotlin | Diagnostic |
 |---|---|
-| a runtime class, or a value class over one, as a `suspend` result or parameter, `Flow` element, `Result` or collection element | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
-| a collection of a runtime class in a lambda payload or result | `SKIPPED_UNSUPPORTED_INPUT` or `SKIPPED_UNSUPPORTED_RETURN` |
+| a value class over a runtime class as a `suspend` result or parameter, `Flow` element, `Result`, `Any`, or in a C#-implemented slot | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| a `Map` with a nullable runtime-class key (a .NET dictionary has no null key) | `SKIPPED_UNSUPPORTED_INPUT` or `SKIPPED_UNSUPPORTED_RETURN` |
+| `value class MaybeReel(val source: MediaSource?)`, a nullable handle underlying | `SKIPPED_UNSUPPORTED_TYPE` |
 | a top-level extension over a value class over a runtime class | `SKIPPED_UNSUPPORTED_TYPE` |
 | a class of yours that subclasses a runtime class or implements `IWinRTObject`, and a `kotlin-winrt` declaration an `include(...)` or `admit(...)` reaches | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a WinRT interface, enum, struct or delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
 | a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
-| a Kotlin interface C# implements, with a `suspend`, `Flow`, collection or value class slot over a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
+| a Kotlin interface C# implements, with a slot over a value class over a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
+
+A position that cannot cross is named by its wire: `SKIPPED_WINRT_UNSUPPORTED_SHAPE` for a WinRT type, and for a bound C# interface `SKIPPED_BOUND_TYPE_POSITION`, or `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE` when Kotlin cannot implement the interface so it cannot go out. The generic input, return and property codes stay only for a nullable map key and a nullable handle underlying.
 
 The warnings are listed in the [Forward overview](forward-overview.md#where-these-messages-appear).
 
 ## Limits
 
-- A runtime class at an `Any` position does not skip: the signature binds as `object`, and the value crosses as an opaque Kotlin object, not the projected type, until the `Any` position is carried.
 - `admit(...)` or `include(...)` of a `kotlin-winrt` package never wraps a WinRT type: the declaration is declined with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`, and it still crosses as its CsWinRT type. Drop the entry that names it.
 - A class of yours that subclasses a runtime class, or implements `IWinRTObject`, skips with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`. Expose the projected class or a plain Kotlin class instead.
-- A value class over a runtime class does not cross inside a collection, `suspend`, `Flow` or `Result` yet; the member skips.
+- A value class over a runtime class crosses inside a `List` but not at `suspend`, `Flow`, `Result` or `Any` yet; the member skips.
+- A bound C# interface on the GCHandle wire has no equality across crossings: a C# object that crosses into Kotlin twice is two unequal Kotlin proxies, so `Set.contains` and `Map.get` on a crossed key miss. Compare by a domain key, as `Granary.isHoused` does by name. The COM wire, where a `kotlin-winrt` object matches, is not affected. See [the bridgeable subset](bridgeable-subset.md#bound-interface-identity).
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty
   interface on the `net10.0` floor.
 - A projection substituted by an included build under another name yields unnamed types, so every

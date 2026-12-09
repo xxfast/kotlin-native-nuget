@@ -1444,8 +1444,6 @@ internal fun translate(
       // Every exception root's handle constructor reads a snapshot, arms or not.
       envelopeEntry = context.symbols.throwableEnvelopeExport()
         .takeIf { exceptionTypes.isNotEmpty() },
-      // ADR-245 decision 7: the producer that sees the projection maps its HRESULT keys.
-      winrtHResult = context.winrtNames != null,
     ),
   )
   if (tracker.needsFlow || hotFlows) {

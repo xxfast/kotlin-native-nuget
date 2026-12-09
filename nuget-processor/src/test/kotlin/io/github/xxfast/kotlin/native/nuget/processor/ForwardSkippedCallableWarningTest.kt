@@ -448,6 +448,8 @@ class ForwardSkippedCallableWarningTest {
         ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
         // Decision 9: a struct whose bytes C# does not read as its own.
         ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT,
+        // Review of #632: an activation interface, which no route carries either.
+        ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE,
       ),
       dropped,
     )

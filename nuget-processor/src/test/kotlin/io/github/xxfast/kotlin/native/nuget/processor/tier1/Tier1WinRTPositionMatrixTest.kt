@@ -614,7 +614,8 @@ class Tier1WinRTPositionMatrixTest {
    * included; a generic bridge's `BridgeState<T>.Create` call gates its caller, and the interface
    * keeps `INugetBridgeable<I>` on the Windows branch only; an overload beside a gated one
    * (`Open(string)` beside `Open(MediaSource)`) keeps its own callers ungated. A top-level
-   * extension over `Reel` skips by name and leaves no extension block on either branch. Read off
+   * extension over `Reel` skips by name and leaves no extension block on either branch, as does a
+   * suspend member extension over it. Read off
    * the real gate's `net10.0` text; the builds are the cell above.
    */
   @Test
@@ -658,7 +659,8 @@ class Tier1WinRTPositionMatrixTest {
         "<c>Reel</c>" in floorDocs && "<c>OuterReel</c>" in floorDocs && "<c>the shelf one</c>" in floorDocs,
       "expected the ungated docs to demote their gated crefs:\n$floorDocs",
     )
-    listOf(".title:", ".length:").forEach { name ->
+    // And a member extension on the legacy route (`Cutter.trim`).
+    listOf(".title:", ".length:", ".trim:").forEach { name ->
       assertTrue(
         review.kspWarnings.any { warning ->
           "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && name in warning
@@ -903,6 +905,7 @@ class Tier1WinRTPositionMatrixTest {
       }
       fun Reel.title(): String = ""
       val Reel.length: Int get() = 0
+      class Cutter { suspend fun Reel.trim(): String = "" }
       @JvmInline value class OuterReel(val inner: Reel)
       class Shelf { fun outer(): OuterReel = error("none") }
 

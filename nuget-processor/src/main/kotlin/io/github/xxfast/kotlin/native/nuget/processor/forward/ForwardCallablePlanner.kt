@@ -303,9 +303,10 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  `Metadata.TYPE_NAME` was read for it), so no C# spelling can be checked. */
   WINRT_UNNAMED_TYPE(droppedFromCSharp = true),
 
-  /** ADR-245 decisions 1 and 13: a `kotlin-winrt` kind or position this slice does not cross: an
-   *  interface, enum, struct, delegate or type-parameterised type, or a value class over a runtime
-   *  class at an erased or extension position. */
+  /** ADR-245 decisions 1 and 13: a `kotlin-winrt` kind or position that does not cross yet: a
+   *  struct, delegate or type-parameterised type, an interface with no `TYPE_HANDLE` or wrap, an
+   *  enum with no `Int` or `UInt` `abiValue`, or a value class over a runtime class at an erased
+   *  or extension position. */
   WINRT_UNSUPPORTED_SHAPE(droppedFromCSharp = true),
 
   /** ADR-245 decision 13 / ADR-246 decision 6: a `kotlin-winrt` type outside the Windows SDK
@@ -317,6 +318,12 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  struct: an `HSTRING`, `IReference`, object or `Char` field, or a nested `DateTime`, which C#
    *  widens to a `DateTimeOffset`. */
   WINRT_NON_BLITTABLE_STRUCT(droppedFromCSharp = true),
+
+  /** Review of #632: a `kotlin-winrt` interface a runtime class activates through (its
+   *  `StaticInterfaces` or `ActivationFactory` names it, as `AppInfo` names `IAppInfoStatics`).
+   *  CsWinRT makes such an interface internal in some SDK builds and generations, so a member
+   *  naming it breaks the consumer's build where it does. */
+  WINRT_ACTIVATION_INTERFACE(droppedFromCSharp = true),
 
   /** ADR-115: the member itself carries a `@RequiresOptIn` marker. Not a bridge limitation: the
    *  declaration is fully supported and is out of scope by the author's own signal, the same
@@ -5584,7 +5591,9 @@ internal class ForwardCallablePlanner(
         ) {
           null
         } else {
-          inner.valueClassBoundSkipReason() ?: ForwardPlanSkipReason.VALUE_CLASS
+          // No bound arm: a bound underlying is ordinary, and the declaration gate refuses a
+          // value class over a nullable one (`MediaSource?`) before any member is planned.
+          ForwardPlanSkipReason.VALUE_CLASS
         }
 
       // ROADMAP Phase 3: `Shape?` is not skipped *because* it is nullable -- a bare `Shape` is
