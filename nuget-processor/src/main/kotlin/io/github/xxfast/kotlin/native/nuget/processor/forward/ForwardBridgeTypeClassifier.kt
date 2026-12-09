@@ -125,7 +125,10 @@ internal class ForwardBridgeTypeClassifier(
    * what the async End thunk names need: they are rendered mid-translation.
    */
   internal val boundAsyncEndNamesakes: Set<String> by lazy {
-    boundNamesakes(context.boundInterfaces.values.map { bound -> bound.csharpName })
+    // ADR-245: and every WinRT type the name table can resolve, which crosses on the COM wire
+    // through the same End thunks (`Windows.Media` and `Windows.Media.PlayTo` share a name).
+    val winrt: List<String> = context.winrtNames?.values?.map { name -> name.name }.orEmpty()
+    boundNamesakes(context.boundInterfaces.values.map { bound -> bound.csharpName } + winrt)
   }
 
   /** ADR-239: every bound C# interface a callback component or lambda type argument carries. */
