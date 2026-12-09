@@ -218,6 +218,30 @@ public class GranaryLeakTests
         return new WeakReference(goat);
     }
 
+    // Release site: the `Bound` thunk's ctx miss, which frees the GCHandle payload of a lambda
+    // Kotlin kept past its call and invoked late (backlog
+    // `gchandle-lambda-payload-late-invocation-disposes-a-gchandle`).
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public Task LateLambdaPayload_FreesItsGCHandle() =>
+        AssertCollected(LateLambda, "a late-invoked lambda's GCHandle payload was never freed");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task<WeakReference> LateLambda()
+    {
+        var goat = new MarkedGoat();
+        using (var pen = new Pen())
+        {
+            pen.Adopt(goat);
+            pen.Keep(_ => 1);
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.Equal("missed", pen.InspectKept());
+            }
+        }
+        return Task.FromResult(new WeakReference(goat));
+    }
+
     // Release site: Billy's minted bridges at every erased result, a result after cancellation,
     // and a flow cancelled mid-emission.
     [Trait("Direction", "Reverse")]

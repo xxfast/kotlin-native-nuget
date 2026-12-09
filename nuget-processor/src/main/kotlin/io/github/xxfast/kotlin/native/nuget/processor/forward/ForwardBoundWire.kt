@@ -52,26 +52,15 @@ internal fun BoundWire.csharpReleaseUnsent(handle: String): String = when (this)
 
 /**
  * A per-call callback delegate's name segment for a payload on this wire (ADR-036: the name is a
- * function of the wire). A GCHandle payload keeps the shared `Object` segment it has always had.
- * A COM payload is an owned pointer no `StableRef` thunk may dispose, so it gets its own segment,
- * and with it its own thunk, whose ctx miss releases it ([csharpReleaseUnsent]).
+ * function of the wire). Neither payload is a `StableRef` box a shared `Object` thunk may dispose
+ * (a fresh GCHandle, an owned COM pointer), so each wire has its own segment, and with it its own
+ * thunk, whose ctx miss frees the payload by its wire ([csharpReleaseUnsent]). The delegate claims
+ * such a slot before its read, so a throw from an earlier read frees it the same way.
  */
 internal val BoundWire.callbackSegment: String
   get() = when (this) {
-    BoundWire.GcHandle -> "Object"
+    BoundWire.GcHandle -> "Bound"
     is BoundWire.Com -> "Com"
-  }
-
-/**
- * Whether a callback payload on this wire is freed by its own spelling ([csharpReleaseUnsent])
- * wherever the delegate does not read it: on a ctx miss (its thunk is its own, [callbackSegment]),
- * and on a throw from an earlier payload's read (the delegate claims its slots). A COM conversion
- * can throw. A GCHandle payload shares the `Object` thunk and its text.
- */
-internal val BoundWire.ownsCallbackSlot: Boolean
-  get() = when (this) {
-    BoundWire.GcHandle -> false
-    is BoundWire.Com -> true
   }
 
 /**

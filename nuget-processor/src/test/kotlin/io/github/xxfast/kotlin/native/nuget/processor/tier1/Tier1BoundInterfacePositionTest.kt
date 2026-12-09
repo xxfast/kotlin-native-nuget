@@ -4,6 +4,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticK
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -328,6 +329,53 @@ class Tier1BoundInterfacePositionTest {
   private fun assertCompiles(result: Tier1Result) {
     val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, consumerFeedable)
     assertTrue(build.exitCode == 0, "expected the generated C# to compile:\n${build.log}")
+  }
+
+  /**
+   * Backlog `gchandle-lambda-payload-late-invocation-disposes-a-gchandle`: a lambda payload on the
+   * GCHandle wire is a fresh GCHandle, not a `StableRef`, so it has its own delegate segment
+   * (`Bound`) and thunk, whose ctx miss frees the handle, never `NugetMarshal.Dispose`. Its
+   * delegate claims the slot before its read, as a COM payload's does. A suspend lambda's Begin
+   * thunk frees it the same way.
+   */
+  @Test
+  fun `a GCHandle lambda payload has its own thunk that frees it on a ctx miss`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundlate
+
+          import bound.menagerie.IFeedable
+
+          class Pen {
+            fun inspect(look: (IFeedable) -> Int): Int = 0
+            suspend fun inspectLater(look: suspend (IFeedable) -> Int): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+      libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    val cs: String = result.generatedCSharp
+    val free = "if (a0 != IntPtr.Zero) GCHandle.FromIntPtr(a0).Free();"
+    listOf(
+      "internal static int NugetBoundIntCallbackThunk(",
+      "internal static IntPtr NugetAsyncBoundBeginThunk(",
+    ).forEach { head ->
+      val miss: String = member(cs, head).substringAfter("if (target is null)")
+        .substringBefore("}")
+      assertTrue(free in miss, "expected the GCHandle freed on a miss:\n$miss")
+      assertFalse("NugetMarshal.Dispose(a0)" in miss, "expected no StableRef dispose:\n$miss")
+    }
+    assertTrue(
+      "nugetClaimed = a0; a0 = IntPtr.Zero; " +
+        "var nugetPayload0 = NugetMarshal.TakeGcHandle<global::Test.Menagerie.IFeedable>" +
+        "(nugetClaimed);" in cs,
+      "expected the GCHandle slot claimed before its read:\n$cs",
+    )
+    assertTrue(result.compileErrors.isEmpty(), "got: ${result.compileErrors}")
+    assertCompiles(result)
   }
 
   /** The text of the C# member that starts at [head], up to its closing brace at member depth. */

@@ -18,6 +18,24 @@ class Pen {
   /** Hands the resident to [look] as a payload. */
   fun inspect(look: (IFeedable) -> Int): Int = look(resident ?: error("adopt first"))
 
+  private var kept: ((IFeedable) -> Int)? = null
+
+  /** Keeps [look] past its call, for [inspectKept] to invoke after C# forgot it. */
+  fun keep(look: (IFeedable) -> Int) {
+    kept = look
+  }
+
+  /**
+   * Hands the resident to the lambda [keep] kept, after its call returned: C# answers with a ctx
+   * miss, which frees the payload's GCHandle and fails the invocation. "missed" when it did.
+   */
+  fun inspectKept(): String = try {
+    kept?.invoke(resident ?: error("adopt first"))
+    "answered"
+  } catch (e: Exception) {
+    "missed"
+  }
+
   /** Takes a resident from [make] as a result, and reads its legs. */
   fun fetch(make: () -> IFeedable): Int = make().legs
 

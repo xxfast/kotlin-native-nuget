@@ -33,9 +33,8 @@ private fun List<BridgeType>.slotReleases(): Map<Int, String> = withIndex()
   .mapNotNull { (index, parameter) -> parameter.ownedSlotWire()?.let { wire -> index to wire } }
   .associate { (index, wire) -> index to wire.csharpReleaseUnsent("a$index") }
 
-/** ADR-245: the wire of a payload whose slot its own wire frees ([ownsCallbackSlot]), or null. */
-private fun BridgeType.ownedSlotWire(): BoundWire? =
-  (this as? BridgeType.BoundInterface)?.wire?.takeIf { wire -> wire.ownsCallbackSlot }
+/** ADR-245: the wire of a payload that is no `StableRef` box, which frees it, or null. */
+private fun BridgeType.ownedSlotWire(): BoundWire? = (this as? BridgeType.BoundInterface)?.wire
 
 /** `Nuget{Arg}..{Result}Callback`, the shipped ADR-036 naming, minted off the wire. */
 internal fun BridgeType.Callback.forwardCallbackDelegateName(): String {
