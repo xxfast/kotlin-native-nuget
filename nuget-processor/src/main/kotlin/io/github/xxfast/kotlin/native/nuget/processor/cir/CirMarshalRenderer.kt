@@ -905,7 +905,10 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine("                int count = NugetMapNative.Count(handle);")
     appendLine("                for (int i = 0; i < count; i++)")
     appendLine("                {")
-    appendLine("                    result[readKey(NugetMapNative.KeyAt(handle, i))] = readValue(NugetMapNative.ValueAt(handle, i));")
+    // A key read before its value throws is in no collection the catch below releases.
+    appendLine("                    TKey key = readKey(NugetMapNative.KeyAt(handle, i));")
+    appendLine("                    try { result[key] = readValue(NugetMapNative.ValueAt(handle, i)); }")
+    appendLine("                    catch { ReleaseAbandoned(key); throw; }")
     appendLine("                }")
     appendLine("                return result;")
     appendLine("            }")
