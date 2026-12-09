@@ -58,8 +58,8 @@ class Tier1WinRTReviewFixTest {
    * Review item 5: two WinRT runtime classes share a simple name (`Windows.Media` and
    * `Windows.Media.PlayTo` both declare `PlaybackRateChangeRequestedEventArgs`). Every name keyed
    * by a bound type's simple name must tell them apart: the suspend-lambda End thunks are the only
-   * such names (the Begin, Current and delegate names are keyed by wire, the boxers by `typeof`, the
-   * box exports by the Kotlin name), so the fixture crosses each position once per type.
+   * such names (the Begin, Current and delegate names are keyed by wire, the boxers by `typeof`,
+   * the box exports by the Kotlin name), so the fixture crosses each position once per type.
    */
   @Test
   fun `two WinRT namesakes get distinct generated names`() {
