@@ -866,7 +866,9 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedExtensionReceiver(
 ): Pair<String, ForwardLegacyParameterShape.Refused>? {
   val receiver: KSType = function.extensionReceiver?.resolve() ?: return null
   val shape: ForwardLegacyParameterShape = legacyReceiverShape(receiver)
-  return if (shape is ForwardLegacyParameterShape.Refused) "receiver" to shape else null
+  return if (shape is ForwardLegacyParameterShape.Refused) {
+    "receiver" to namedByBound(shape, receiver)
+  } else null
 }
 
 /**
@@ -918,9 +920,23 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedParameterShape(
   parameters.firstNotNullOfOrNull { parameter ->
     val shape = legacyParameterShape(parameter)
     if (shape is ForwardLegacyParameterShape.Refused) {
-      (parameter.name?.asString() ?: "_") to shape
+      (parameter.name?.asString() ?: "_") to namedByBound(shape, parameter.type.resolve())
     } else null
   }
+
+/**
+ * ADR-245: a refusal with no sentence of its own, named by the bound value behind it when that
+ * value is the cause ([erasedBoundRefusal]), so the skip reads the wire's code, not the route's.
+ */
+private fun ForwardBridgeTypeClassifier.namedRefusal(
+  refusal: BridgeType.Unsupported?,
+  type: KSType?,
+): BridgeType.Unsupported? = refusal ?: type?.let { refused -> erasedBoundRefusal(refused) }
+
+private fun ForwardBridgeTypeClassifier.namedByBound(
+  shape: ForwardLegacyParameterShape.Refused,
+  type: KSType,
+): ForwardLegacyParameterShape.Refused = shape.copy(refusal = namedRefusal(shape.refusal, type))
 
 /**
  * ADR-119: the return-side twin of [ForwardLegacyParameterShape], for the suspend route only (the
@@ -1214,12 +1230,12 @@ internal fun ForwardBridgeTypeClassifier.legacyReturnShape(
   }
   // ADR-245 slice 5: a bound type at an awaited result crosses erased: Kotlin keeps a plain handle
   // and C# reads it through `FromHandle<T>` (its unboxer). Plain spelled it as a type nothing
-  // declares (CS0246); a GCHandle value with no mint bridge keeps the position refusal.
+  // declares (CS0246); a GCHandle value with no mint bridge is refused by name.
   if (classified is BridgeType.BoundInterface) {
     if (!classified.isErasable()) {
       return ForwardLegacyReturnShape.Refused(
         expanded.legacyDescription(),
-        expanded.boundInterfacePositionRefusal(),
+        classified.positionRefusal(expanded.legacyDescription()),
       )
     }
     recordSlotBoxed(classified)
@@ -1419,8 +1435,11 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedReturnShape(
 ): Pair<String, BridgeType.Unsupported?>? {
   val returnType: KSType? = func.returnType?.resolve()
   if (!func.modifiers.contains(Modifier.SUSPEND)) return legacyRefusedFlowElementShape(returnType)
-  val shape: ForwardLegacyReturnShape = legacyReturnShape(func.suspendAwaitedType())
-  return if (shape is ForwardLegacyReturnShape.Refused) shape.description to shape.refusal else null
+  val awaited: KSType? = func.suspendAwaitedType()
+  val shape: ForwardLegacyReturnShape = legacyReturnShape(awaited)
+  return if (shape is ForwardLegacyReturnShape.Refused) {
+    shape.description to namedRefusal(shape.refusal, awaited)
+  } else null
 }
 
 /**
@@ -1536,7 +1555,7 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
     if (!classified.isErasable()) {
       return ForwardLegacyFlowElementShape.Refused(
         expanded.legacyDescription(),
-        expanded.boundInterfacePositionRefusal(),
+        classified.positionRefusal(expanded.legacyDescription()),
       )
     }
     recordSlotBoxed(classified)
@@ -1661,8 +1680,9 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedFlowElementShape(
     val described: String = requireNotNull(type).expandAliases().legacyDescription()
     return "$described$THROWABLE_RUNTIME_PAIR_REFUSAL" to null
   }
-  return if (shape is ForwardLegacyFlowElementShape.Refused) shape.description to shape.refusal
-  else null
+  return if (shape is ForwardLegacyFlowElementShape.Refused) {
+    shape.description to namedRefusal(shape.refusal, element)
+  } else null
 }
 
 /** ADR-240: the wire element of a `Flow` member, or null for every other element. */
@@ -1873,30 +1893,14 @@ private fun BridgeType.Collection.isLegacyMarshallableInput(): Boolean = when {
 private fun KSType.legacyDescription(): String = kotlinSpelling()
 
 /**
- * ADR-245: the refusal behind a bound C# interface awaited or emitted by a legacy route, so the
- * skip reads SKIPPED_BOUND_TYPE_POSITION (the type is bridgeable, just not there) rather than
- * the generic legacy-route refusal.
- */
-private fun KSType.boundInterfacePositionRefusal(): BridgeType.Unsupported = BridgeType.Unsupported(
-  rendered = legacyDescription(),
-  reason = "a bound C# interface is not marshalled at this position",
-  isBoundInterfacePosition = true,
-)
-
-/**
  * ADR-245: the refusal for a value class over a bound type (`Reel` over a runtime class, `FeedBox`
  * over a bound C# interface) at a legacy position, which has no box pair to cross it; null for any
  * other type. Named by the wire it holds: a COM value as `WINRT_UNSUPPORTED_SHAPE`, a GCHandle one
  * as its bound position.
  */
-private fun BridgeType.valueClassBoundRefusal(expanded: KSType): BridgeType.Unsupported? {
-  val value: BridgeType.ValueClass = unwrapNullable() as? BridgeType.ValueClass ?: return null
-  val bound: BridgeType.BoundInterface =
-    value.boundInterfaceComponents().firstOrNull() ?: return null
-  return bound.wire.valueClassRefusal(expanded.legacyDescription()) {
-    expanded.boundInterfacePositionRefusal()
-  }
-}
+private fun BridgeType.valueClassBoundRefusal(expanded: KSType): BridgeType.Unsupported? =
+  if (unwrapNullable() is BridgeType.ValueClass) erasedBoundRefusal(expanded.legacyDescription())
+  else null
 
 /**
  * The generator names one legacy-route member derives from its parameters, minted once per member

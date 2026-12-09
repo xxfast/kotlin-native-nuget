@@ -32,6 +32,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedCallbackMember
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedInterfaceBridgePair
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.boundLambdaRefusal
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardLegacyParameterShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
@@ -189,6 +190,8 @@ internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
     // A `T` component included: the plan reads it boxed, and the stored route never spells it.
     val callback: BridgeType? = classifier.classify(param.type.resolve())
     if (callback is BridgeType.Callback) return@firstNotNullOfOrNull null
+    // ADR-245: a bound value the callback cannot carry is the cause, named by its wire.
+    classifier.boundLambdaRefusal(expanded)?.let { refusal -> return@firstNotNullOfOrNull refusal }
     val paramName: String = param.name?.asString() ?: "_"
     // Every argument, the last of which is the lambda's RETURN type: both positions are refused,
     // and they are dropped by separate lines of the route's own selector, so neither is redundant.

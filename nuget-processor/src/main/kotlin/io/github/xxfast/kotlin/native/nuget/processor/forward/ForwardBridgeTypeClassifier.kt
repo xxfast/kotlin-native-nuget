@@ -814,7 +814,7 @@ internal class ForwardBridgeTypeClassifier(
     if (signature == null && row == null) return null
 
     fun refuse(reason: ForwardPlanSkipReason, why: String): BridgeType =
-      BridgeType.Unsupported(rendered = qualifiedName, reason = why, winrtRefusal = reason)
+      BridgeType.Unsupported(rendered = qualifiedName, reason = why, boundRefusal = reason)
 
     val runtimeClass: Boolean =
       signature?.startsWith(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)

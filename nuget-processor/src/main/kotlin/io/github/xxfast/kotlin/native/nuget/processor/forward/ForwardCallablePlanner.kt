@@ -288,15 +288,15 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  message has to blame the position. */
   SEALED_POSITION(droppedFromCSharp = true),
 
-  /** ADR-088: a bound C# interface at a position not yet marshalled (a collection component,
-   *  since ADR-245 slice 2). Named rather than folded into the generic UNSUPPORTED
-   *  bucket: the type IS bridgeable, just not here, and the hint differs accordingly. */
+  /** ADR-088: a bound C# interface at a position not yet marshalled (a value class over one at
+   *  an erased position, since ADR-245 slice 5). Named rather than folded into the generic
+   *  UNSUPPORTED bucket: the type IS bridgeable, just not here, and the hint differs. */
   BOUND_INTERFACE_POSITION(droppedFromCSharp = true),
 
-  /** ADR-088: a bound C# interface at a RETURN position that the manifest flags as not
-   *  Kotlin-implementable (no `mint{Iface}Bridge`), so a plain Kotlin implementation of it cannot
-   *  be lowered to a C#-side bridge. Parameter positions of the same interface stay admissible:
-   *  they only need `nuget{Iface}Value`. */
+  /** ADR-088: a bound C# interface at a return or erased position that the manifest flags as
+   *  not Kotlin-implementable (no `mint{Iface}Bridge`), so a plain Kotlin implementation of it
+   *  cannot be lowered to a C#-side bridge. A plain parameter of the same interface stays
+   *  admissible: it only needs `nuget{Iface}Value`. */
   UNIMPLEMENTABLE_BOUND_INTERFACE(droppedFromCSharp = true),
 
   /** ADR-245 decision 1: a `kotlin-winrt` type with no row in the plugin's name table (no
@@ -304,8 +304,8 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
   WINRT_UNNAMED_TYPE(droppedFromCSharp = true),
 
   /** ADR-245 decisions 1 and 13: a `kotlin-winrt` kind or position this slice does not cross: an
-   *  interface, enum, struct, delegate or type-parameterised type, or a runtime class at a
-   *  collection, `suspend`, `Flow`, `Result` or `Any` position. */
+   *  interface, enum, struct, delegate or type-parameterised type, or a value class over a runtime
+   *  class at an erased or extension position. */
   WINRT_UNSUPPORTED_SHAPE(droppedFromCSharp = true),
 
   /** ADR-245 decision 13 / ADR-246 decision 6: a `kotlin-winrt` type outside the Windows SDK
@@ -513,6 +513,13 @@ internal fun ForwardCallableCatalogEntry.nameUnroutedPosition(
         (node as? KSFunctionDeclaration)?.typeParameters?.isNotEmpty() == true,
   )
 }
+
+/** ADR-245: the generic-coded drops a bound value behind them renames (`namedByBound`). */
+private val GENERIC_BOUND_CANDIDATES: Set<ForwardPlanSkipReason> = setOf(
+  ForwardPlanSkipReason.UNROUTED_POSITION,
+  ForwardPlanSkipReason.LAMBDA_TYPE_ARGUMENT,
+  ForwardPlanSkipReason.UNSUPPORTED,
+)
 
 /** The [ForwardPlanSkipReason.COMPANION_NO_CARRIER] detail that selects the interface sentence. */
 internal const val COMPANION_OWNER_INTERFACE: String = "interface"
@@ -1152,7 +1159,7 @@ internal class ForwardCallablePlanner(
       callableExports = callableExports,
     )
     return ForwardCallablePlanCatalog(
-      entries.map { entry -> entry.withLegacyDefaults() },
+      entries.map { entry -> entry.withLegacyDefaults().namedByBound() },
       propertyPlans, planner.droppedPropertySetters,
       planner.droppedProperties + carrierless.flatMap { companion -> companion.properties },
       planner.droppedExtensionReceivers,
@@ -1205,6 +1212,29 @@ internal class ForwardCallablePlanner(
    * the skip entry and both halves read them back through
    * [ForwardCallablePlanCatalog.legacyDefaultFlags].
    */
+  /**
+   * ADR-245: a drop under a generic code (an unrouted position, a lambda type argument, an
+   * unsupported type) whose type at the skipped position holds a bound value that is the cause
+   * ([erasedBoundRefusal]: a GCHandle value with no mint bridge, a value class over one), renamed
+   * to that wire's reason, so it reads the wire's code rather than the route's.
+   */
+  private fun ForwardCallableCatalogEntry.namedByBound(): ForwardCallableCatalogEntry {
+    if (this !is ForwardCallableCatalogEntry.Skipped) return this
+    if (reason !in GENERIC_BOUND_CANDIDATES || structural) return this
+    val function: KSFunctionDeclaration = node as? KSFunctionDeclaration ?: return this
+    val types: List<KSType> = when (position) {
+      ForwardSkipPosition.INPUT -> function.parameters
+        .filter { input -> parameter == null || input.name?.asString() == parameter }
+        .map { input -> input.type.resolve() } +
+        listOfNotNull(function.extensionReceiver?.resolve().takeIf { parameter == null })
+      ForwardSkipPosition.RETURN -> listOfNotNull(function.returnType?.resolve())
+    }
+    val refusal: BridgeType.Unsupported =
+      types.firstNotNullOfOrNull { type -> classifier.erasedBoundRefusal(type) } ?: return this
+    val named: ForwardPlanSkipReason = refusal.skipReason() ?: return this
+    return copy(reason = named, detail = refusal.skipDetail())
+  }
+
   private fun ForwardCallableCatalogEntry.withLegacyDefaults(): ForwardCallableCatalogEntry {
     if (this !is ForwardCallableCatalogEntry.Skipped) return this
     if (reason != ForwardPlanSkipReason.SUSPEND && reason != ForwardPlanSkipReason.FLOW_PROTOCOL) {
@@ -5490,7 +5520,9 @@ internal class ForwardCallablePlanner(
     // ADR-077: a value class crosses as its underlying wire value, so an ordinary parameter is
     // plannable exactly when that underlying is (String/primitive/enum/ObjectHandle, sub-item 4).
     is BridgeType.ValueClass ->
-      if (underlying.isOrdinaryValueClassUnderlying()) null else ForwardPlanSkipReason.VALUE_CLASS
+      if (underlying.isOrdinaryValueClassUnderlying()) null
+      // ADR-245: one over a bound value names the wire it holds.
+      else valueClassBoundSkipReason() ?: ForwardPlanSkipReason.VALUE_CLASS
 
     // ADR-075: a nullable collection input (e.g. a data class's `notes: List<String>?` primary
     // constructor parameter, mirroring `Visit.notes` as a *property*) shares exactly the same
@@ -5538,7 +5570,7 @@ internal class ForwardCallablePlanner(
         ) {
           null
         } else {
-          ForwardPlanSkipReason.VALUE_CLASS
+          inner.valueClassBoundSkipReason() ?: ForwardPlanSkipReason.VALUE_CLASS
         }
 
       // ROADMAP Phase 3: `Shape?` is not skipped *because* it is nullable -- a bare `Shape` is
@@ -6799,9 +6831,9 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
     // ADR-115: checked first -- a marked type is refused for a reason no scope change and no
     // move-to-top-level can repair, so it must not pick up any of the hints below.
     optInMarker != null -> ForwardPlanSkipReason.OPT_IN_MARKER_TYPE
-    // ADR-245: a `kotlin-winrt` type's own limit, ahead of every scope hint below, none of which an
-    // author can act on for a projected Windows type.
-    winrtRefusal != null -> winrtRefusal
+    // ADR-245: a bound or `kotlin-winrt` type's wire limit, ahead of every scope hint below, none
+    // of which an author can act on for a bound or projected Windows type.
+    boundRefusal != null -> boundRefusal
     isActualTypeAliasTarget -> ForwardPlanSkipReason.ACTUAL_TYPEALIAS_TARGET
     // The classifier sets exactly one of these two on an enum, and never both: a nested enum
     // (whichever module it lives in) is undeclarable rather than out of scope, so it must not
@@ -6815,7 +6847,6 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
     isUndeclaredValueClass -> ForwardPlanSkipReason.UNDECLARED_VALUE_CLASS
     // ADR-133: an `object` is declared (as a C# static class) but unusable at a member position.
     isObjectPosition -> ForwardPlanSkipReason.OBJECT_POSITION
-    isBoundInterfacePosition -> ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
     // The closure records WHY it refused a dependency declaration; each refusal wants a
     // different remedy, and only NOT_INCLUDED (or an unrecorded refusal, e.g. a module-local
     // type the closure never saw) wants the `include(...)` one.

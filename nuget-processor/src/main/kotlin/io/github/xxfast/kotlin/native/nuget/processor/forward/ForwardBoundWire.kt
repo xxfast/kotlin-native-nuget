@@ -1,5 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.forward
 
+import com.google.devtools.ksp.symbol.KSType
+import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.OWNED_POINTER
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RAW_ADDRESS
@@ -412,9 +414,10 @@ internal fun Collection<BoundWire>.kotlinImports(): List<String> = distinct().fl
 }.distinct()
 
 /**
- * ADR-245 decision 13: why a bound value skips at a position no route marshals, by wire. The
- * GCHandle wire names the position (or the missing mint bridge); a COM value at one is a shape no
- * route carries (a collection nested past one level, a WinRT type no `Any` arm reaches).
+ * ADR-245 decision 13: why a bound value skips at a position no route marshals, by wire. A
+ * GCHandle value with no mint bridge (ADR-085) cannot go out or erased at all; an implementable
+ * one, and a COM value, reach every slice-5 position, so what is left for them is the position
+ * itself (a value class over one, which has no box pair).
  */
 internal fun BridgeType.BoundInterface.positionSkipReason(): ForwardPlanSkipReason = when (wire) {
   BoundWire.GcHandle ->
@@ -424,20 +427,96 @@ internal fun BridgeType.BoundInterface.positionSkipReason(): ForwardPlanSkipReas
 }
 
 /**
- * ADR-245: the refusal for a value class over a bound type on this wire ([rendered]) at a legacy
- * position, which has no box pair to cross it. The GCHandle wire keeps its [position] refusal; a
- * COM value is a WinRT shape no route carries yet.
+ * ADR-245: the reasons a bound or WinRT type's wire refuses with, each read under its own code at
+ * every position, a property included, so no skip of one hides behind a generic code.
  */
-internal fun BoundWire.valueClassRefusal(
-  rendered: String,
-  position: () -> BridgeType.Unsupported,
-): BridgeType.Unsupported = when (this) {
-  BoundWire.GcHandle -> position()
-  is BoundWire.Com -> BridgeType.Unsupported(
+internal val BOUND_SKIP_REASONS: Set<ForwardPlanSkipReason> = setOf(
+  ForwardPlanSkipReason.BOUND_INTERFACE_POSITION,
+  ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE,
+  ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
+  ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+  ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+)
+
+/** The refusal of this bound value at [rendered]'s position, named by [positionSkipReason]. */
+internal fun BridgeType.BoundInterface.positionRefusal(rendered: String): BridgeType.Unsupported =
+  BridgeType.Unsupported(
     rendered = rendered,
-    reason = "a value class over a WinRT type has no box pair to cross this position yet",
-    winrtRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+    reason = "a bound C# interface is not marshalled at this position",
+    boundRefusal = positionSkipReason(),
   )
+
+/**
+ * ADR-245: why a value class over a bound type on this wire skips at a position it has no box pair
+ * or receiver lowering for. A GCHandle one names the position; a COM value is a WinRT shape no
+ * route carries yet.
+ */
+internal fun BoundWire.valueClassSkipReason(): ForwardPlanSkipReason = when (this) {
+  BoundWire.GcHandle -> ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
+  is BoundWire.Com -> ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE
+}
+
+/** [valueClassSkipReason] for [this] classified type, or null unless it is such a value class. */
+internal fun BridgeType.valueClassBoundSkipReason(): ForwardPlanSkipReason? =
+  (unwrapNullable() as? BridgeType.ValueClass)?.boundInterfaceComponents()?.firstOrNull()
+    ?.wire?.valueClassSkipReason()
+
+/** A value class over a bound type on this wire ([rendered]) refused at a legacy position. */
+internal fun BoundWire.valueClassRefusal(rendered: String): BridgeType.Unsupported =
+  BridgeType.Unsupported(
+    rendered = rendered,
+    reason = "a value class over a bound type has no box pair to cross this position yet",
+    boundRefusal = valueClassSkipReason(),
+  )
+
+/**
+ * ADR-245: why a member whose erased type ([this], classified) holds a bound value cannot cross,
+ * when that value is the cause: a value class over one (no box pair, whatever the wire), or one
+ * that cannot cross erased (a GCHandle value with no mint bridge). Null when every bound value it
+ * holds crosses erased, so a skip for another reason (a nullable map key) keeps its own code.
+ */
+internal fun BridgeType.erasedBoundRefusal(rendered: String): BridgeType.Unsupported? {
+  val type: BridgeType = unwrapNullable()
+  if (type is BridgeType.ValueClass) {
+    val held: BridgeType.BoundInterface =
+      type.boundInterfaceComponents().firstOrNull() ?: return null
+    return held.wire.valueClassRefusal(rendered)
+  }
+  return boundInterfaceComponents().firstOrNull { bound -> !bound.isErasable() }
+    ?.positionRefusal(rendered)
+}
+
+/**
+ * ADR-245: a hand-written route's refusal of a member whose lambda holds a bound value it cannot
+ * carry ([erasedBoundRefusal]), under that wire's own code, reason and hint.
+ */
+internal fun ForwardBridgeTypeClassifier.boundLambdaRefusal(
+  lambda: KSType,
+): LegacyRefusedInterfaceBridgePair? {
+  val refusal: BridgeType.Unsupported = erasedBoundRefusal(lambda) ?: return null
+  val reason: ForwardPlanSkipReason = refusal.skipReason() ?: return null
+  val detail: String? = refusal.skipDetail()
+  return LegacyRefusedInterfaceBridgePair(
+    kind = reason.toDiagnosticKind(ForwardSkipPosition.INPUT),
+    reason = reason.diagnosticReason(detail),
+    hint = reason.diagnosticHint(detail),
+  )
+}
+
+/**
+ * [erasedBoundRefusal] for the refused erased [type], read at every type argument of it (a `Flow`
+ * element, a lambda's payload or result, a collection component) and named by the first bound
+ * value that is the cause, as [type] spells it. Only the leaves are classified, so no `Flow` or
+ * lambda is minted by asking.
+ */
+internal fun ForwardBridgeTypeClassifier.erasedBoundRefusal(type: KSType): BridgeType.Unsupported? {
+  val expanded: KSType = type.expandAliases()
+  if (expanded.arguments.isEmpty()) {
+    return classify(expanded).erasedBoundRefusal(expanded.kotlinSpelling())
+  }
+  return expanded.arguments.firstNotNullOfOrNull { argument ->
+    argument.type?.resolve()?.let { component -> erasedBoundRefusal(component) }
+  }
 }
 
 /**

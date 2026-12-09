@@ -861,6 +861,9 @@ internal class ForwardPropertyPlanner(
           symbol = symbol,
           node = prop,
           receiverDescription = receiverType.diagnosticTypeName(),
+          // ADR-245: a value class over a bound type names the wire it holds.
+          reason = receiverType.valueClassBoundSkipReason(),
+          detail = receiverType.diagnosticTypeName(),
         ),
       )
       return null

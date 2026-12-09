@@ -508,12 +508,11 @@ internal sealed interface BridgeType {
      *  [reason] says why (an argument the erased wire cannot read, a projection). The skip
      *  sentence quotes [reason], which no other refusal surfaces. */
     val isGenericRefusal: kotlin.Boolean = false,
-    /** ADR-245: a `kotlin-winrt` type refused for a WinRT limit; one of the three `WINRT_*`
-     *  reasons, and [reason] says which type and why. */
-    val winrtRefusal: ForwardPlanSkipReason? = null,
-    /** ADR-245: [rendered] is a bound C# interface at a position no route marshals yet (a
-     *  `suspend` result, a `Flow` element), refused for the position and not the type. */
-    val isBoundInterfacePosition: kotlin.Boolean = false,
+    /** ADR-245: a bound C# interface or `kotlin-winrt` type refused for its wire's limit, not for
+     *  its scope: a `WINRT_*` reason, `BOUND_INTERFACE_POSITION` or
+     *  `UNIMPLEMENTABLE_BOUND_INTERFACE`, and [reason] says which type and why. Minted only in
+     *  `ForwardBoundWire.kt` and the classifier's WinRT refusal. */
+    val boundRefusal: ForwardPlanSkipReason? = null,
   ) : BridgeType
 
   /** A collection whose component type was lost during classification. */
