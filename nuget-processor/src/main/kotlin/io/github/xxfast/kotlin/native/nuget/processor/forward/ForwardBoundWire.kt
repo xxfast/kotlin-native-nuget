@@ -4,6 +4,8 @@ import com.google.devtools.ksp.symbol.KSType
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_INTERFACE
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.TO_COM_PTR
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.UNKNOWN_REFERENCE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.CREATE_CCW
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.FIND_OBJECT
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.IID
@@ -340,7 +342,9 @@ internal fun BridgeType.BoundInterface.valueExpression(handle: String): String =
     ComKind.INTERFACE ->
       "($FIND_OBJECT($RAW_ADDRESS($handle.toLong()), $qualifiedName::class) ?: " +
         "$qualifiedName.wrap($ACQUIRE_INTERFACE(" +
-        "$ACQUIRE_BORROWED($RAW_ADDRESS($handle.toLong()))!!, $qualifiedName.$IID)))"
+        "$UNKNOWN_REFERENCE($TO_COM_PTR($RAW_ADDRESS($handle.toLong())), " +
+        "preventReleaseOnDispose = true), " +
+        "$qualifiedName.$IID)))"
   }
 }
 

@@ -176,6 +176,42 @@ public class InterfaceLeakTests
         }
     }
 
+    // C# to Kotlin, counted before Kotlin's collector runs: each crossing leaves exactly the
+    // reference Kotlin's `wrap` owns (Kotlin may keep the value, so only its collector can drop
+    // it), and nothing more; one Kotlin collection returns the count to the baseline.
+    [Fact]
+    public void CSharpImplementation_CrossingIn_HoldsOnlyTheWrapperReferenceUntilKotlinCollects()
+    {
+        using var pantry = new Pantry(32);
+        var tray = new Tray(40);
+        IntPtr probe = Com.Probe(tray);
+        try
+        {
+            Com.Settle();
+            int baseline = Com.Count(probe);
+
+            ReadCSharpTray(pantry, tray);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            int held = Com.Count(probe) - baseline;
+
+            Com.Settle();
+            Assert.Equal(baseline, Com.Count(probe));
+            Assert.Equal(Crossings, held);
+        }
+        finally
+        {
+            Marshal.Release(probe);
+            GC.KeepAlive(tray);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReadCSharpTray(Pantry pantry, Tray tray)
+    {
+        for (int i = 0; i < Crossings; i++) Assert.Equal(40, pantry.CapacityOf(tray));
+    }
+
     // While Kotlin holds a C# implementation it adds its reference; releasing returns to the
     // baseline, and the C# object is collected once Kotlin let go and C# keeps nothing.
     [Fact]

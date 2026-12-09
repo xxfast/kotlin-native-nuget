@@ -53,8 +53,19 @@ internal object KotlinWinRTContract {
    */
   const val FIND_OBJECT: String = "$RUNTIME_PACKAGE.ComWrappersSupport.findObject"
 
-  /** Kotlin: an owned reference for an interface IID, queried off a borrowed inspectable one. */
+  /** Kotlin: an owned reference for an interface IID, queried off a borrowed [UNKNOWN_REFERENCE]. */
   const val ACQUIRE_INTERFACE: String = "$RUNTIME_PACKAGE.acquireInterfaceReference"
+
+  /**
+   * Kotlin: borrowed (`preventReleaseOnDispose = true`) over a received pointer, it takes no
+   * reference of its own. [ACQUIRE_BORROWED] queries an owned `IInspectable` that nothing closes (closing it would
+   * close the interface reference queried off it), so it held one more reference per crossing
+   * until Kotlin's collector ran (counted in slice 6: 100 for 50 crossings, now 50).
+   */
+  const val UNKNOWN_REFERENCE: String = "$RUNTIME_PACKAGE.IUnknownReference"
+
+  /** Kotlin: a received pointer as the `RawComPtr` [UNKNOWN_REFERENCE] takes. */
+  const val TO_COM_PTR: String = "$RUNTIME_PACKAGE.PlatformAbi.toRawComPtr"
 
   /** The companion members an interface needs to cross; `IClosable` has neither. */
   val INTERFACE_MEMBERS: List<String> = listOf("TYPE_HANDLE", "IID", "wrap")

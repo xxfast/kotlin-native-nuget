@@ -101,6 +101,17 @@ class Tier1WinRTInterfaceTest {
       "io.github.composefluent.winrt.runtime.acquireInterfaceReference("
     assertEquals(1, sizeOf.split(wrap).size - 1, "expected one wrap of a queried reference:\n$sizeOf")
     assertTrue("windows.storage.streams.IBuffer.IID" in sizeOf, "expected the query for IBuffer:\n$sizeOf")
+    // The query is off a borrowed reference: an owned inspectable one would hold the C# object
+    // until Kotlin's collector ran, one more reference per crossing (counted in WinRTLeakTests).
+    val borrowed = "io.github.composefluent.winrt.runtime.IUnknownReference(" +
+      "io.github.composefluent.winrt.runtime.PlatformAbi.toRawComPtr(" +
+      "io.github.composefluent.winrt.runtime.RawAddress(candidate.toLong())), " +
+      "preventReleaseOnDispose = true)"
+    assertTrue(borrowed in sizeOf, "expected the query off a borrowed reference:\n$sizeOf")
+    assertTrue(
+      "acquireBorrowedInspectableReference" !in sizeOf,
+      "expected no owned inspectable temporary on the interface read:\n$sizeOf",
+    )
     assertEquals(
       1,
       sizeOf.split("WinRTPlatformApi.releaseRaw(").size - 1,

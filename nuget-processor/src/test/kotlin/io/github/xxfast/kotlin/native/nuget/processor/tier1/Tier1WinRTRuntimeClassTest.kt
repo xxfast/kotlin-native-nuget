@@ -857,7 +857,14 @@ class Tier1WinRTRuntimeClassTest {
         val nativeObject: ComObjectReference
       }
 
-      open class IUnknownReference : ComObjectReference()
+      open class IUnknownReference(
+        pointer: RawComPtr = RawComPtr(0L),
+        preventReleaseOnDispose: Boolean = false,
+      ) : ComObjectReference()
+
+      object PlatformAbi {
+        fun toRawComPtr(pointer: RawAddress): RawComPtr = RawComPtr(pointer.value)
+      }
 
       open class IInspectableReference : IUnknownReference()
 
