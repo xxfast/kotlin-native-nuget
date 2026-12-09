@@ -267,7 +267,8 @@ public class GranaryLeakTests
 
     // Release site: a list whose second read throws. The error reaches C# through the read's error
     // slot (it used to abort the host), the error envelope is released, and so is the `Stable`
-    // the first read already wrapped (a wrapper has no finalizer: only the read can release it).
+    // the first read already wrapped. The count inside the crossing runs before any GC: a dropped
+    // wrapper's finalizer would release it during the settle and hide a read that never did.
     [Trait("Direction", "Reverse")]
     [Fact]
     public Task ListThatFailsPartWay_ReleasesWhatItRead() => AssertNoHandleLeak(BrokenStalls);
@@ -276,11 +277,13 @@ public class GranaryLeakTests
     private static Task BrokenStalls()
     {
         using var granary = new Granary();
+        long before = NugetMarshal.LiveHandles;
         for (int i = 0; i < 10; i++)
         {
             Exception thrown = Assert.ThrowsAny<Exception>(() => granary.BrokenStables());
             Assert.Contains("Billy kicked the second stall down", thrown.Message);
         }
+        Assert.Equal(before, NugetMarshal.LiveHandles);
         return Task.CompletedTask;
     }
 

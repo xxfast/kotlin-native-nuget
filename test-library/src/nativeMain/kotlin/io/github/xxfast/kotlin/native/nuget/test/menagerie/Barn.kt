@@ -191,7 +191,7 @@ class Granary {
 
   /**
    * A fresh [Stable] in every slot but the second, which throws on read, so C# fails part-way
-   * through. A [Stable] wrapper is released only by the read that built it, never by a cleaner.
+   * through. A [Stable] wrapper the read built is released by that read, not by a Kotlin cleaner.
    */
   fun brokenStables(): List<Stable> = object : AbstractList<Stable>() {
     override val size: Int get() = 3
