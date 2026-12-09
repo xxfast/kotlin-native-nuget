@@ -35,6 +35,26 @@ public class ExperimentalTests
         Assert.Equal(Id, DiagnosticId(typeof(Playbill).GetProperty(nameof(Playbill.Poster))!));
     }
 
+    // A generated type over a WinRT type is itself experimental, and so is every member naming it
+    // (ADR-246 rule (a), to a fixpoint), interface slots and a Kotlin object's methods included.
+    [Fact]
+    public void MembersNamingAGeneratedWinRTType_AreExperimental()
+    {
+        Assert.Equal(Id, DiagnosticId(typeof(Reel)));
+        Assert.Equal(Id, DiagnosticId(typeof(OuterReel)));
+        Assert.Equal(Id, DiagnosticId(typeof(Clip).GetMethod(nameof(Clip.Reel))!));
+        Assert.Equal(Id, DiagnosticId(typeof(Clip).GetMethod(nameof(Clip.IsOwnReel))!));
+        Assert.Equal(Id, DiagnosticId(typeof(IProjector).GetMethod(nameof(IProjector.Project))!));
+        Assert.Equal(Id, DiagnosticId(typeof(IProjector).GetMethod(nameof(IProjector.Spare))!));
+        Assert.Equal(Id, DiagnosticId(typeof(Projection).GetMethod(nameof(Projection.Screen))!));
+        Assert.Equal(Id, DiagnosticId(typeof(IArchive).GetMethod(nameof(IArchive.Current))!));
+        Assert.Equal(Id, DiagnosticId(typeof(ArchiveBase).GetMethod(nameof(ArchiveBase.Current))!));
+        Assert.Equal(Id, DiagnosticId(typeof(Shelf).GetMethod(nameof(Shelf.Outer))!));
+        Assert.Equal(Id, DiagnosticId(typeof(IGenericProjector<string>).GetMethod(nameof(IGenericProjector<string>.Project))!));
+        Assert.Null(DiagnosticId(typeof(IArchive).GetMethod(nameof(IArchive.Count))!));
+        Assert.Null(DiagnosticId(typeof(Vault).GetMethod(nameof(Vault.Open))!));
+    }
+
     [Fact]
     public void PlainMembers_AreNotExperimental()
     {

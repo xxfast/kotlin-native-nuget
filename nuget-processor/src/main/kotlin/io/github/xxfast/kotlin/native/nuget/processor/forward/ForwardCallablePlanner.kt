@@ -4028,10 +4028,13 @@ internal class ForwardCallablePlanner(
         plannedResult
       }
     val unwrapsKotlinResult: Boolean = effectiveResult !== plannedResult
-    // ADR-245 slice 5: a `Result` payload holding a bound type that cannot cross erased names that
-    // type's own skip, not the `Result` value class's.
+    // ADR-245 slice 5: a `Result` payload holding a bound type that cannot cross erased (one with
+    // no mint bridge, or a value class over one, which has no box pair yet) names that type's own
+    // skip, not the `Result` value class's.
     if (unwrappedResult != null && effectiveResult === plannedResult) {
-      unwrappedResult.boundInterfaceComponents().firstOrNull { bound -> !bound.isErasable() }
+      val viaValueClass: Boolean = unwrappedResult.unwrapNullable() is BridgeType.ValueClass
+      unwrappedResult.boundInterfaceComponents()
+        .firstOrNull { bound -> viaValueClass || !bound.isErasable() }
         ?.let { bound ->
           return ForwardCallableCatalogEntry.Skipped(
             symbol, bound.positionSkipReason(), node = node, detail = bound.qualifiedName,
@@ -6772,7 +6775,9 @@ internal fun BridgeType.skipReason(): ForwardPlanSkipReason? = when (this) {
   // skip instead (collections of bound interfaces are deferred).
   is BridgeType.BoundInterface -> positionSkipReason()
 
-  is BridgeType.ValueClass -> ForwardPlanSkipReason.VALUE_CLASS
+  // ADR-245: a value class over a bound interface skips for the interface's position.
+  is BridgeType.ValueClass ->
+    boundInterfaceComponents().firstOrNull()?.positionSkipReason() ?: ForwardPlanSkipReason.VALUE_CLASS
   is BridgeType.SpecializedProtocol -> when {
     // ADR-065: StateFlow shares the plain-Flow legacy route (both are named legacy exports in
     // exports/ClassExports.kt + cir/CirFlowRenderer.kt); it is a distinct SpecializedProtocol

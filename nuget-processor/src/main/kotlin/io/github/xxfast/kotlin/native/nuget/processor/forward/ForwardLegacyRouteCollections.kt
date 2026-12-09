@@ -270,6 +270,8 @@ internal fun BridgeType.ValueClass.hasErasedCrossing(): Boolean = underlying.isE
     // underlying's wire, as every ordinary parameter does, and its unbox returns it the same way.
     (qualifiedName != "kotlin.Result" &&
       underlying.valueClassUnderlyingRole() == ForwardValueClassUnderlying.WIRE &&
+      // ADR-245: a bound interface underlying (`Reel`, `FeedBox`) has no box pair to mint.
+      underlying.boundInterfaceComponents().isEmpty() &&
       legacyWireShape(this) != null)
 
 private fun BridgeType.isErasedUnderlying(): Boolean =
@@ -304,6 +306,11 @@ internal fun ForwardBridgeTypeClassifier.legacyParameterShape(
   // position: a sealed base crosses as the handle its arms do, and Kotlin discriminates. The
   // `viaDiscriminator` flag only matters for C# reconstruction, which a parameter never does.
   val classified: BridgeType = classify(type).sealedAsHandle()
+  // ADR-245: a value class over a bound type (`Reel`, `FeedBox`) has no legacy lowering; its
+  // underlying's own wire is the plan route's. Refused by the wire it holds, so it is named.
+  classified.valueClassBoundRefusal(expanded)?.let { refusal ->
+    return ForwardLegacyParameterShape.Refused(expanded.legacyDescription(), refusal)
+  }
 
   // ADR-232: an interface crosses as the handle `NugetMarshal.Wrap<I>` gives it, a C#
   // implementation's through its bridge factory, at any type arguments.
@@ -1218,6 +1225,11 @@ internal fun ForwardBridgeTypeClassifier.legacyReturnShape(
     recordSlotBoxed(classified)
     return ForwardLegacyReturnShape.Wire(classify(expanded))
   }
+  // ADR-245: a value class over a bound type (`Reel`, `FeedBox`) has no awaited-result wire yet:
+  // it has no box pair to cross erased. Plain spelled it as a type nothing declares (CS0246).
+  classified.valueClassBoundRefusal(expanded)?.let { refusal ->
+    return ForwardLegacyReturnShape.Refused(expanded.legacyDescription(), refusal)
+  }
 
   // ROADMAP Phase 4 / ADR-151: a bare `ByteArray` carries no type arguments, so it reached the
   // `Plain` early return below and the route spelled the awaited result `nestedCsName()` --
@@ -1529,6 +1541,11 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
     }
     recordSlotBoxed(classified)
     return ForwardLegacyFlowElementShape.Wire(classify(expanded))
+  }
+  // ADR-245: nor a Flow element in a value class; Plain spelled `global::Interop.IFeedable`
+  // (CS0234).
+  classified.valueClassBoundRefusal(expanded)?.let { refusal ->
+    return ForwardLegacyFlowElementShape.Refused(expanded.legacyDescription(), refusal)
   }
 
   // A sealed element with no discriminator (an ineligible sealed interface ADR-204 cannot admit,
@@ -1865,6 +1882,21 @@ private fun KSType.boundInterfacePositionRefusal(): BridgeType.Unsupported = Bri
   reason = "a bound C# interface is not marshalled at this position",
   isBoundInterfacePosition = true,
 )
+
+/**
+ * ADR-245: the refusal for a value class over a bound type (`Reel` over a runtime class, `FeedBox`
+ * over a bound C# interface) at a legacy position, which has no box pair to cross it; null for any
+ * other type. Named by the wire it holds: a COM value as `WINRT_UNSUPPORTED_SHAPE`, a GCHandle one
+ * as its bound position.
+ */
+private fun BridgeType.valueClassBoundRefusal(expanded: KSType): BridgeType.Unsupported? {
+  val value: BridgeType.ValueClass = unwrapNullable() as? BridgeType.ValueClass ?: return null
+  val bound: BridgeType.BoundInterface =
+    value.boundInterfaceComponents().firstOrNull() ?: return null
+  return bound.wire.valueClassRefusal(expanded.legacyDescription()) {
+    expanded.boundInterfacePositionRefusal()
+  }
+}
 
 /**
  * The generator names one legacy-route member derives from its parameters, minted once per member

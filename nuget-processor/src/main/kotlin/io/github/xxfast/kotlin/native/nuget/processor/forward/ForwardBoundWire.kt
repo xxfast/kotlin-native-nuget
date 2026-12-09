@@ -424,6 +424,23 @@ internal fun BridgeType.BoundInterface.positionSkipReason(): ForwardPlanSkipReas
 }
 
 /**
+ * ADR-245: the refusal for a value class over a bound type on this wire ([rendered]) at a legacy
+ * position, which has no box pair to cross it. The GCHandle wire keeps its [position] refusal; a
+ * COM value is a WinRT shape no route carries yet.
+ */
+internal fun BoundWire.valueClassRefusal(
+  rendered: String,
+  position: () -> BridgeType.Unsupported,
+): BridgeType.Unsupported = when (this) {
+  BoundWire.GcHandle -> position()
+  is BoundWire.Com -> BridgeType.Unsupported(
+    rendered = rendered,
+    reason = "a value class over a WinRT type has no box pair to cross this position yet",
+    winrtRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+  )
+}
+
+/**
  * ADR-245 slice 5: whether this bound type crosses erased (a collection element, a `suspend` or
  * `Flow` value), as a plain Kotlin handle its `BoundBoxers` entry gives and its unboxer takes. A
  * GCHandle value going out needs a mint bridge (ADR-085), so only an implementable one does.

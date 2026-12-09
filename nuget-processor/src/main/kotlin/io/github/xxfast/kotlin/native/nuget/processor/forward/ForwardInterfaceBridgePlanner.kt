@@ -286,10 +286,13 @@ private const val CARRIED_TYPES: String = "the types an ordinary class member ta
 private fun KSType.boundAsyncRefusal(
   classifier: ForwardBridgeTypeClassifier,
 ): Pair<String, String>? =
-  (classifier.classify(this).unwrapNullable() as? BridgeType.BoundInterface)
-    ?.takeUnless { bound -> bound.isErasable() }
-    ?.wire
-    ?.asyncSlotRefusal()
+  // ADR-245 slice 5: an erasable bound type crosses a C#-implemented slot erased, bare or in a
+  // collection. A value class over one (`Reel`, `FeedBox`) has no box pair yet, and a GCHandle
+  // type with no mint bridge cannot go out erased: both keep the named refusal.
+  classifier.classify(this).unwrapNullable().let { type ->
+    if (type is BridgeType.ValueClass) type.boundInterfaceComponents().firstOrNull()
+    else type.boundInterfaceComponents().firstOrNull { bound -> !bound.isErasable() }
+  }?.wire?.asyncSlotRefusal()
 
 /**
  * ADR-084 / ADR-064: the named skip for a reachable interface whose walk refused, naming every
@@ -1177,9 +1180,11 @@ internal fun BridgeType.isSlotBoxable(): Boolean = when (this) {
   is BridgeType.ObjectHandle, is BridgeType.DataValue,
   is BridgeType.Interface,
   is BridgeType.BoundInterface,
-  is BridgeType.ValueClass,
   BridgeType.ByteArray,
     -> true
+
+  // ADR-171: a value class boxes only with a box pair (none over a bound interface, ADR-245).
+  is BridgeType.ValueClass -> hasErasedCrossing()
 
   // A nullable map key is refused at every position (the plan names it), so no slot carries one.
   is BridgeType.Collection ->

@@ -488,6 +488,8 @@ internal fun BridgeType.boxesThrowable(): Boolean {
 internal fun BridgeType.boundInterfaceComponents(): List<BridgeType.BoundInterface> {
   val type: BridgeType = unwrapNullable()
   if (type is BridgeType.BoundInterface) return listOf(type)
+  // ADR-245: a value class over one (`Reel`) holds it on its underlying's wire.
+  if (type is BridgeType.ValueClass) return type.underlying.boundInterfaceComponents()
   val collection: BridgeType.Collection = type as? BridgeType.Collection ?: return emptyList()
   return listOfNotNull(collection.element, collection.key, collection.value)
     .flatMap { component -> component.boundInterfaceComponents() }

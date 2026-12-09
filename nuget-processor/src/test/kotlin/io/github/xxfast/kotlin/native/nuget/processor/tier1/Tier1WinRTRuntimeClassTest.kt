@@ -1,5 +1,11 @@
 package io.github.xxfast.kotlin.native.nuget.processor.tier1
 
+import io.github.xxfast.kotlin.native.nuget.InteropMarkers
+import io.github.xxfast.kotlin.native.nuget.InteropRegion
+import io.github.xxfast.kotlin.native.nuget.gatedGroups
+import io.github.xxfast.kotlin.native.nuget.interopMarkers
+import io.github.xxfast.kotlin.native.nuget.rewriteMarkers
+import io.github.xxfast.kotlin.native.nuget.winrtGateSymbol
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -164,6 +170,9 @@ class Tier1WinRTRuntimeClassTest {
       "internal static IntPtr GiveNullable(object? value)",
       "ArgumentNullException.ThrowIfNull(value)",
     ).forEach { expected -> assertTrue(expected in helper, "expected `$expected`:\n$helper") }
+    // ADR-245 slice 5: a payload is claimed by statements at its read, so the helper names no
+    // `Func` that a user type named `Func` in the root namespace could capture.
+    assertTrue("Func<" !in helper, "expected no `Func` in the helper:\n$helper")
 
     val branches: List<Pair<String, String>> =
       Regex("""#if CSWINRT3_0\n(.*?)\n\s*#else\n(.*?)\n\s*#endif""", RegexOption.DOT_MATCHES_ALL)
@@ -404,6 +413,106 @@ class Tier1WinRTRuntimeClassTest {
     )
   }
 
+  /**
+   * ADR-245 decision 1: `include(...)` and `admit(...)` never wrap a `kotlin-winrt` declaration.
+   * Reached through a member, `MediaSource` is declined by name and still crosses as its CsWinRT
+   * projected type; no generated `class MediaSource` shadows it.
+   */
+  @Test
+  fun `include and admit decline a kotlin-winrt declaration by name`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtadmit
+
+          import windows.media.core.MediaSource
+
+          class Clipper {
+            fun cut(source: MediaSource): MediaSource = source
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.includePackages" to "tier1.winrtadmit,windows",
+        "nuget.admit" to "windows.media.core.MediaSource",
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning &&
+          "windows.media.core.MediaSource:" in warning && "include(...) and admit(...)" in warning
+      },
+      "expected MediaSource declined by name; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    assertTrue(" class MediaSource" !in cs, "expected no wrapper for MediaSource:\n$cs")
+    val media = "global::Windows.Media.Core.MediaSource"
+    val member = "public $media Cut($media source)"
+    assertTrue(member in cs, "expected `Cut` on the COM wire:\n$cs")
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  /**
+   * A module's own `kotlin-winrt` object, a subclass of the runtime's base or an `IWinRTObject`
+   * implementer, has no projection to cross as: skipped by name, with no wrapper, and a member
+   * taking one skips too rather than breaking the build.
+   */
+  @Test
+  fun `a module's own kotlin-winrt object skips with WINRT_UNSUPPORTED_SHAPE`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtown
+
+          import io.github.composefluent.winrt.runtime.ComObjectReference
+          import io.github.composefluent.winrt.runtime.IWinRTObject
+          import io.github.composefluent.winrt.runtime.WinRTObjectBase
+
+          class Subclassed : WinRTObjectBase()
+
+          class Implemented : IWinRTObject {
+            override val nativeObject: ComObjectReference = ComObjectReference()
+          }
+
+          class Holder {
+            fun take(value: Subclassed): Int = 0
+            fun ping(): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    listOf("tier1.winrtown.Subclassed", "tier1.winrtown.Implemented").forEach { name ->
+      assertTrue(
+        result.kspWarnings.any { warning ->
+          "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "$name:" in warning
+        },
+        "expected $name skipped; kspWarnings=${result.kspWarnings}",
+      )
+    }
+    assertTrue(
+      result.kspWarnings.any { warning -> "[nuget:SKIPPED_" in warning && "Holder.take:" in warning },
+      "expected `take` skipped by name; kspWarnings=${result.kspWarnings}",
+    )
+    val cs: String = code(result.generatedCSharp)
+    listOf(" class Subclassed", " class Implemented", " Take(").forEach { absent ->
+      assertTrue(absent !in cs, "expected `$absent` absent:\n$cs")
+    }
+    assertTrue("public int Ping()" in cs, "expected the plain member to bind:\n$cs")
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, CSWINRT_STUBS)
+    assertTrue(build.succeeded, "expected the C# to compile: ${build.log}")
+  }
+
   @Test
   fun `a type-parameterised WinRT interface skips with WINRT_UNSUPPORTED_SHAPE`() {
     assertSkipped(
@@ -509,13 +618,13 @@ class Tier1WinRTRuntimeClassTest {
   }
 
   /**
-   * ADR-246 rule (a), the single-producer case: with every `winrt` region of the marked output
-   * dropped, which is what a consumer without the Windows projection compiles, the rest still
-   * compiles with no CsWinRT at all. A member left outside a region that calls a gated one, or a
-   * gated `[DllImport]` some ungated member still calls, fails here.
+   * ADR-246 rule (a), the single-producer case, through the plugin's real gate: the `net10.0`
+   * floor it leaves a consumer without the Windows projection has no WinRT name and compiles with
+   * no CsWinRT at all, and both Windows branches still build. A member left outside a region that
+   * calls a gated one, or a gated `[DllImport]` some ungated member still calls, fails here.
    */
   @Test
-  fun `the marked output compiles with every winrt region dropped and no projection`() {
+  fun `the marked output compiles on every gate branch and the floor drops every winrt region`() {
     val marked: Tier1Result = Tier1Harness.run(
       sources = mapOf("Fixture.kt" to clipSource),
       processorOptions = mapOf(
@@ -524,16 +633,14 @@ class Tier1WinRTRuntimeClassTest {
       ),
       libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
     )
-    val interop: String = marked.generatedFiles.keys.single { it.endsWith("Interop.cs") }
-    val dropped: String = withoutWinRTRegions(marked.generatedCSharp)
+    val floor: String = floorText(marked.generatedCSharp)
     listOf("Windows.Media.Core", "System.Uri", "NugetWinRT", "KNNUGETWINRT001").forEach { token ->
-      assertTrue(token !in code(dropped), "expected no `$token` once winrt regions drop:\n$dropped")
+      assertTrue(token !in code(floor), "expected no `$token` on the floor:\n$floor")
     }
-    assertTrue("public string Title" in dropped, "expected the plain member to stay:\n$dropped")
-    val view: Tier1Result =
-      marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
-    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(view, "")
-    assertTrue(build.succeeded, "expected the non-Windows view to compile: ${build.log}")
+    assertTrue("public string Title" in floor, "expected the plain member to stay:\n$floor")
+    gatedBranchBuilds(marked, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
   }
 
   private fun assertSkipped(code: String, member: String, csharp: String, source: String) {
@@ -856,33 +963,38 @@ class Tier1WinRTRuntimeClassTest {
   }
 }
 
+/** The gate symbol the single-producer staging row compiles against (Windows 10 build 19041). */
+internal val WINRT_GATE: String = winrtGateSymbol(19041)
+
 /**
- * What a consumer without the Windows projection compiles of a marked `Interop.cs` (ADR-246 rule
- * (a)): every `#region knnuget winrt` region dropped, nesting included, and each
- * `#region knnuget else` arm kept only when the region right before it was dropped.
+ * ADR-246 rule (a) through the real gate: [result]'s marked `Interop.cs` rewritten by the plugin's
+ * own `interopMarkers` / `gatedGroups` / `rewriteMarkers`, as the single-producer staging row
+ * ships it, then built on each branch. The Windows branch builds with [stubs] for both CsWinRT
+ * generations; the `net10.0` floor builds with [floor] only, no projection. Each builds its XML
+ * documentation as `nugetCompileInterop` does, so a cref to a gated type is CS1574.
+ *
+ * @return each branch's name to its build, so a failure names the branch.
  */
-internal fun withoutWinRTRegions(cs: String): String {
-  var depth = 0
-  var dropping = 0
-  // Whether the last region closed at each depth was dropped, for the `else` arm after it.
-  val droppedAt: MutableMap<Int, Boolean> = mutableMapOf()
-  return cs.lines().filter { line ->
-    val text: String = line.trim()
-    val opens: Boolean = text.startsWith("#region knnuget")
-    val closes: Boolean = text == "#endregion knnuget"
-    if (opens) {
-      val fallback: Boolean = text == "#region knnuget else"
-      val gated: Boolean = text.startsWith("#region knnuget winrt") ||
-        fallback && droppedAt[depth + 1] != true
-      depth++
-      if (dropping == 0 && gated) dropping = depth
-    }
-    val keep: Boolean = dropping == 0
-    if (closes) {
-      droppedAt[depth] = dropping == depth
-      if (dropping == depth) dropping = 0
-      depth--
-    }
-    keep
-  }.joinToString("\n")
+internal fun gatedBranchBuilds(
+  result: Tier1Result,
+  stubs: String,
+  floor: String = "",
+): Map<String, Tier1CSharpBuild> {
+  val cs: String = result.generatedCSharp
+  val interop: String = result.generatedFiles.keys.single { it.endsWith("Interop.cs") }
+  val markers: InteropMarkers = interopMarkers(cs)
+  val groups: List<List<InteropRegion>> = gatedGroups(cs, markers, null)
+  val gated: String = rewriteMarkers(cs, markers, groups, WINRT_GATE)
+  val view: Tier1Result = result.copy(generatedFiles = result.generatedFiles + (interop to gated))
+  return mapOf(
+    "windows" to Tier1CSharpCompile.compile(view, stubs, WINRT_GATE, documentationFile = true),
+    "windows CsWinRT 3" to Tier1CSharpCompile.compile(view, stubs, "$WINRT_GATE;CSWINRT3_0", documentationFile = true),
+    "net10.0" to Tier1CSharpCompile.compile(view, floor, "", documentationFile = true),
+  )
+}
+
+/** What the real gate leaves a consumer without the Windows projection: every gated group dropped. */
+internal fun floorText(cs: String): String {
+  val markers: InteropMarkers = interopMarkers(cs)
+  return rewriteMarkers(cs, markers, gatedGroups(cs, markers, null), gate = null)
 }

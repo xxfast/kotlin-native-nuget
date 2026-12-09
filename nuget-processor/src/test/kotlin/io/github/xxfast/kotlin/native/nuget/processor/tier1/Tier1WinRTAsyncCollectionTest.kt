@@ -50,7 +50,7 @@ class Tier1WinRTAsyncCollectionTest {
    */
   @Test
   fun `the floor view drops every WinRT member and keeps the shared helpers`() {
-    val floor: String = withoutWinRTRegions(com.generatedCSharp)
+    val floor: String = floorText(com.generatedCSharp)
     assertTrue("Windows.Media" !in floor, "expected no WinRT spelling in the floor view:\n$floor")
     listOf(
       "public static T FromHandle<T>(",

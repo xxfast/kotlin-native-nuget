@@ -488,7 +488,10 @@ private fun FileSpec.Builder.addSetter(
     plan.type.unwrapNullable() is BridgeType.BoundInterface -> {
       val taken: Set<String> = builder.parameters.map { it.name }.toSet() + plan.kotlinName
       val local: String = freshName("nugetBoundValue", taken)
-      "(${plan.valueExpression()}).let { $local -> $expression = $local }"
+      // Only the raw value is read first; a value class over it is wrapped at the assignment, after
+      // the receiver's read, so its `init` throwing cannot strand the receiver's handle.
+      val wrapped: String = plan.view?.kotlinWrap(local) ?: local
+      "(${inputLowering(plan.type, "value")}).let { $local -> $expression = $wrapped }"
     }
     else -> "$expression = ${plan.valueExpression()}"
   }

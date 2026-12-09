@@ -28,13 +28,13 @@ class Tier1WinRTPositionMatrixTest {
   }
 
   /**
-   * ADR-246 rule (a) over every position at once: the marked output with each `winrt` region
-   * dropped compiles with no projection. The cross-type references (the interface bridge factory
-   * calling `impl.Current`, the thunk pointers a callback passes) are what this covers that the
-   * single-class cell does not.
+   * ADR-246 rule (a) over every position at once, through the plugin's real gate: the `net10.0`
+   * floor has no WinRT name and compiles with no projection, and both Windows branches build. The
+   * cross-type references (the interface bridge factory calling `impl.Current`, the thunk pointers
+   * a callback passes) are what this covers that the single-class cell does not.
    */
   @Test
-  fun `the marked matrix compiles with every winrt region dropped and no projection`() {
+  fun `the marked matrix compiles on every gate branch and the floor drops every winrt region`() {
     val marked: Tier1Result = Tier1Harness.run(
       sources = mapOf("Fixture.kt" to source),
       processorOptions = mapOf(
@@ -43,18 +43,16 @@ class Tier1WinRTPositionMatrixTest {
       ),
       libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
     )
-    val interop: String = marked.generatedFiles.keys.single { it.endsWith("Interop.cs") }
-    val dropped: String = withoutWinRTRegions(marked.generatedCSharp)
+    val floor: String = floorText(marked.generatedCSharp)
     listOf("Windows.Media.Core", "System.Uri", "NugetWinRT", "ComUnboxers").forEach { token ->
-      assertTrue(token !in code(dropped), "expected no `$token` once winrt regions drop")
+      assertTrue(token !in code(floor), "expected no `$token` on the floor")
     }
     listOf("public Task<int> RestAsync(", "public string Title", "public Deck()").forEach { kept ->
-      assertTrue(kept in dropped, "expected `$kept` to stay outside every winrt region")
+      assertTrue(kept in floor, "expected `$kept` to stay outside every winrt region")
     }
-    val view: Tier1Result =
-      marked.copy(generatedFiles = marked.generatedFiles + (interop to dropped))
-    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(view, "")
-    assertTrue(build.succeeded, "expected the non-Windows view to compile: ${build.log}")
+    gatedBranchBuilds(marked, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
   }
 
   /**
@@ -267,11 +265,12 @@ class Tier1WinRTPositionMatrixTest {
     assertTrue(struct > 0 && experimental(lines, struct), "expected the Reel struct experimental")
     val heads: List<Int> = lines.indices.filter { index ->
       val line: String = lines[index].trim()
-      // An interface member has no modifier; it sits at type-member depth, a local deeper.
+      // An interface member has no modifier; it sits at type-member depth, a local deeper. Any
+      // return type: `Type Name(` or `Type Name {`, never a modifier, a statement or a call.
       val publicMember: Boolean = line.startsWith("public ")
       val memberDepth: Boolean =
         lines[index].startsWith(" ".repeat(8) + line) && lines[index].length - line.length == 8
-      val typedReturn: Boolean = Regex("""^(bool|void|$MEDIA_PATTERN)\b""").containsMatchIn(line)
+      val typedReturn: Boolean = INTERFACE_MEMBER.containsMatchIn(line)
       val member: Boolean = publicMember || memberDepth && typedReturn
       val declared: Boolean = " extern " !in line && !line.startsWith("public sealed class")
       val concrete: Boolean = declared && index !in struct..structEnd
@@ -282,6 +281,11 @@ class Tier1WinRTPositionMatrixTest {
     assertTrue(heads.size > 20, "expected the matrix's WinRT members; found ${heads.size}")
     heads.forEach { head ->
       assertTrue(experimental(lines, head), "not experimental: ${lines[head]}")
+    }
+    // The interface slots the filter must reach whatever their return type.
+    listOf("global::Interop.Reel Reel()", "global::System.Uri Origin()", "string Label(").forEach { slot ->
+      val head: Int = lines.indexOfFirst { line -> line.trim().startsWith(slot) }
+      assertTrue(head in heads, "expected the interface slot `$slot` among the checked members")
     }
     listOf("public string Tag", "public string MaybeTag").forEach { member ->
       val head: Int = lines.indexOfFirst { it.trim() == member }
@@ -303,6 +307,41 @@ class Tier1WinRTPositionMatrixTest {
       .map { index -> lines[index].trim() }
       .takeWhile { line -> line.startsWith("[") }
       .any { line -> "Experimental(\"KNNUGETWINRT001\"" in line }
+
+  /**
+   * The Kotlin half of the same delegate: taking an owned pointer (`getRefPointer()`) can throw (a
+   * closed or context-mismatched object), so beside another payload every pointer is taken into a
+   * local first and a failure releases the ones taken before `invoke` hands them over. A lone
+   * runtime-class payload keeps its inline read; nothing beside it can strand it.
+   */
+  @Test
+  fun `a multi-payload callback takes every owned pointer before it invokes`() {
+    val kotlin: String = matrix.generatedFiles.filterKeys { it.endsWith(".kt") }.values
+      .joinToString("\n").lines().joinToString("\n") { line -> line.trim() }
+    val release = "io.github.composefluent.winrt.runtime.WinRTPlatformApi.releaseRaw(" +
+      "io.github.composefluent.winrt.runtime.RawAddress(nugetReceived.toLong()))"
+    val taken: String = listOf(
+      "  var lookOwned0: COpaquePointer? = null",
+      "  var lookOwned1: COpaquePointer? = null",
+      "  try {",
+      "    lookOwned0 = (lookArg0).nativeObject.getRefPointer().value" +
+        ".toCPointer<kotlinx.cinterop.CPointed>()!!",
+      "    lookOwned1 = (lookArg1).nativeObject.getRefPointer().value" +
+        ".toCPointer<kotlinx.cinterop.CPointed>()!!",
+      "  } catch (nugetFailure: Throwable) {",
+      "    lookOwned0?.let { nugetReceived -> $release }",
+      "    lookOwned1?.let { nugetReceived -> $release }",
+      "    throw nugetFailure",
+      "  }",
+    ).joinToString("\n") { line -> line.trim() }
+    assertTrue(taken in kotlin, "expected both pointers taken first in `pair`:\n$kotlin")
+    assertTrue(
+      "lookFn.invoke(lookOwned0, lookOwned1, lookUserData, nugetErr)" in kotlin,
+      "expected `invoke` to pass the taken pointers:\n$kotlin",
+    )
+    // `mixed` has one runtime-class payload beside a string and a scalar: taken first too.
+    assertTrue("lookFn.invoke(NugetHandles.retain(lookArg0 as Any), lookOwned1, lookArg2" in kotlin)
+  }
 
   /**
    * ADR-245 decision 4 in a callback delegate: Kotlin hands over one owned pointer per runtime
@@ -476,6 +515,157 @@ class Tier1WinRTPositionMatrixTest {
     )
   }
 
+  /**
+   * Slice 4's review: a C#-implemented interface slot, a lambda and a `suspend`, `Flow`, `Result`
+   * or collection position reached through a value class over a runtime class (`Reel`) or over a
+   * bound C# interface (`FeedBox`), or through a collection of either, is a later slice's. Each
+   * skips by name, the C# implementer bridge is refused with its reason, and the marked output
+   * builds through the real gate on the Windows branch and on the `net10.0` floor.
+   */
+  @Test
+  fun `later-slice shapes through a value class or a collection skip by name and build`() {
+    assertTrue(review.kspErrors.isEmpty(), "expected no error; kspErrors=${review.kspErrors}")
+    assertTrue(review.compiledClean, "expected the Kotlin to compile: ${review.compileErrors}")
+    fun skipped(kind: String, declaration: String) = assertTrue(
+      review.kspWarnings.any { warning -> "[nuget:$kind]" in warning && "$declaration:" in warning },
+      "expected $kind for $declaration; kspWarnings=${review.kspWarnings}",
+    )
+    val winrt = "SKIPPED_WINRT_UNSUPPORTED_SHAPE"
+    val bound = "SKIPPED_BOUND_TYPE_POSITION"
+    fun bound(declaration: String) = assertTrue(
+      review.kspWarnings.none { warning -> "[nuget:" in warning && "$declaration:" in warning },
+      "expected $declaration to bind; kspWarnings=${review.kspWarnings}",
+    )
+    // Item 3: a value class over a bound type in a C#-implemented slot names its member, and the
+    // implementer is refused. Slice 5 carries a collection of either in a slot, so those bind.
+    mapOf(
+      "ReelScreen.nextReel" to winrt, "StreamScreen.stream" to winrt,
+      "BoxScreen.nextBox" to bound, "BoxScreen.takeBox" to bound, "BoxScreen.boxes" to bound,
+    ).forEach { (declaration, kind) -> skipped(kind, declaration) }
+    listOf("ReelScreen", "StreamScreen", "BoxScreen", "ReelSlotScreen", "BoxSlotScreen")
+      .forEach { screen -> skipped("SKIPPED_UNIMPLEMENTABLE_INTERFACE", "winrtreview.$screen") }
+    listOf("ListScreen.show", "BatchScreen.next", "FeedsScreen.feeds").forEach(::bound)
+    listOf("ListScreen", "BatchScreen", "FeedsScreen").forEach { screen ->
+      bound("tier1.winrtreview.$screen")
+    }
+    // Item 9: a value class over a runtime class at an async or `Result` position; slice 5 carries
+    // a list of one.
+    listOf("attempt", "stream", "open", "take").forEach { member ->
+      skipped(winrt, "Loader.$member")
+    }
+    bound("Loader.reels")
+    // The bound-interface twin: a suspend result or parameter and a Flow element.
+    listOf("next", "take", "stream").forEach { member -> skipped(bound, "BoxLoader.$member") }
+    // Item 4: slice 5 carries a collection payload and a returned lambda's collection result.
+    listOf("Batcher.batch", "Batcher.batches").forEach(::bound)
+    val cs: String = code(review.generatedCSharp)
+    // A Kotlin-backed `I...SlotScreen` still declares its viewed slot as the struct it returns.
+    listOf(
+      "global::Interop.Reel ShowReel(global::Interop.Reel reel);",
+      "public global::Interop.Reel ShowReel(global::Interop.Reel reel)",
+      "global::Interop.FeedBox Box(global::Interop.FeedBox box);",
+      "public int Ping()",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    gatedBranchBuilds(review, "$CSWINRT_STUBS\n$FEEDABLE", FEEDABLE).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the $branch branch to build: ${build.log}")
+    }
+  }
+
+  /**
+   * Slice 4's review item 1: a value class over a bound input (`CheckedFeed` on the GCHandle wire,
+   * `CheckedReel` on the COM wire) whose `init` throws must not strand an input beside it. Every
+   * export reads all its raw bound inputs before it re-wraps the value class: an argument beside
+   * one, a value-class receiver beside a bound argument, and an extension setter's value beside
+   * its bound receiver.
+   */
+  @Test
+  fun `every bound input is read before a value class over one is wrapped`() {
+    val kotlin: String = review.generatedFiles.filterKeys { it.endsWith(".kt") }.values
+      .joinToString("\n")
+    fun export(name: String): String {
+      val start: Int = kotlin.indexOf("@CName(\"$name\")")
+      assertTrue(start >= 0, "expected the `$name` export:\n$kotlin")
+      val end: Int = kotlin.indexOf("@CName(", start + 1).takeIf { it > 0 } ?: kotlin.length
+      return kotlin.substring(start, end)
+    }
+    val gcHandle = "nugetIFeedableValue("
+    val com = ".toLong()))!!"
+    mapOf(
+      "library_tier1_winrtreview__yard_pair" to (gcHandle to "CheckedFeed("),
+      "library_tier1_winrtreview__checkedfeed_combine" to (gcHandle to "CheckedFeed("),
+      "library_tier1_winrtreview__ifeedable_set_partner" to (gcHandle to "CheckedFeed("),
+      "library_tier1_winrtreview__splicer_pair" to (com to "CheckedReel("),
+      "library_tier1_winrtreview__checkedreel_combine" to (com to "CheckedReel("),
+    ).forEach { (name, marks) ->
+      val (read: String, wrap: String) = marks
+      val body: String = export(name)
+      val lastRead: Int = body.lastIndexOf(read)
+      val firstWrap: Int = body.indexOf(wrap)
+      assertTrue(
+        lastRead in 0 until firstWrap,
+        "expected every `$read` before the first `$wrap` in `$name`:\n$body",
+      )
+    }
+  }
+
+  /**
+   * ADR-246 rule (a) to a fixpoint: a generated type over a WinRT type (`Reel`, then `OuterReel`
+   * over it) is a WinRT type to every declaration naming it, an interface or abstract member
+   * included; a generic bridge's `BridgeState<T>.Create` call gates its caller, and the interface
+   * keeps `INugetBridgeable<I>` on the Windows branch only; an overload beside a gated one
+   * (`Open(string)` beside `Open(MediaSource)`) keeps its own callers ungated. A top-level
+   * extension over `Reel` skips by name and leaves no extension block on either branch. Read off
+   * the real gate's `net10.0` text; the builds are the cell above.
+   */
+  @Test
+  fun `a declaration naming a gated generated type gates with it, to a fixpoint`() {
+    val floor: String = code(floorText(review.generatedCSharp))
+    listOf(
+      "global::Interop.Reel Current()",
+      "public abstract global::Interop.Reel Current()",
+      "record struct OuterReel(",
+      "public global::Interop.OuterReel Outer()",
+      "GenericProjectorHandleOf",
+      "INugetBridgeable<IGenericProjector<T>>",
+      "bool Project(T item",
+      "Open(global::Windows.Media.Core.MediaSource source)",
+    ).forEach { gated -> assertTrue(gated !in floor, "expected `$gated` gated:\n$floor") }
+    listOf(
+      "public interface IArchive : IDisposable",
+      "public interface IGenericProjector<T> : IDisposable\n",
+      // The interface's own default `TryOpen`, unmodified, not the class's `public` one.
+      "\n        bool TryOpen(string url,",
+      "global::Interop.Clip Open(string url);",
+      "public int Base(global::Interop.ArchiveBase archive)",
+    ).forEach { kept -> assertTrue(kept in floor, "expected `$kept` on the floor:\n$floor") }
+    val lines: List<String> = code(review.generatedCSharp).lines()
+    listOf(
+      "global::Interop.Reel Current();",
+      "public global::Interop.OuterReel Outer()",
+      "public readonly record struct OuterReel(global::Interop.Reel Inner)",
+    ).forEach { member ->
+      val head: Int = lines.indexOfFirst { line -> line.trim().startsWith(member) }
+      assertTrue(head > 0 && experimental(lines, head), "expected `$member` experimental")
+    }
+    assertTrue(
+      lines.none { line -> "extension(global::Interop.Reel " in line },
+      "expected no extension block over Reel on either branch",
+    )
+    // A doc on an ungated declaration links a gated type as `<c>`, never a cref (CS1574).
+    val floorDocs: String = floorText(review.generatedCSharp)
+    assertTrue(
+      Regex("""cref="global::Interop\.(Outer)?Reel"""").find(floorDocs) == null &&
+        "<c>Reel</c>" in floorDocs && "<c>OuterReel</c>" in floorDocs && "<c>the shelf one</c>" in floorDocs,
+      "expected the ungated docs to demote their gated crefs:\n$floorDocs",
+    )
+    listOf(".title:", ".length:").forEach { name ->
+      assertTrue(
+        review.kspWarnings.any { warning -> "SKIPPED_" in warning && name in warning },
+        "expected `$name` to skip by name; kspWarnings=${review.kspWarnings}",
+      )
+    }
+  }
+
   /** The C# with every `///` line dropped: generated doc remarks name skipped types. */
   private fun code(cs: String): String =
     cs.lineSequence().filterNot { it.trimStart().startsWith("///") }.joinToString("\n")
@@ -483,6 +673,8 @@ class Tier1WinRTPositionMatrixTest {
   private companion object {
     const val MEDIA: String = "global::Windows.Media.Core.MediaSource"
     val MEDIA_PATTERN: String = Regex.escape(MEDIA)
+    val INTERFACE_MEMBER: Regex =
+      Regex("""^(?!(?:private|internal|protected|static|return|throw|new|var|await)\b)[\w:.?\[\]]+(?:<[^()]*>)?\??\s+\w+\s*[({]""")
 
     val source: String =
       """
@@ -525,6 +717,19 @@ class Tier1WinRTPositionMatrixTest {
         override fun play(source: MediaSource): Boolean = true
         override fun queue(source: MediaSource?, at: Int) {}
         fun drive(player: Player, source: MediaSource): Boolean = player.play(source)
+      }
+
+      // Interface slots of every return type, for the experimental filter (#630 review 13).
+      interface Gallery {
+        fun reel(): Reel
+        fun origin(): Uri
+        fun label(source: MediaSource): String
+      }
+
+      class Hall : Gallery {
+        override fun reel(): Reel = error("none")
+        override fun origin(): Uri = error("none")
+        override fun label(source: MediaSource): String = ""
       }
 
       @JvmInline
@@ -594,6 +799,148 @@ class Tier1WinRTPositionMatrixTest {
       fun MediaSource.clip(start: Int = 0, label: String = "Mylo"): String = label
       fun MediaSource.shadow(nugetBound0: MediaSource, receiver: Int = 0): Int = receiver
       """.trimIndent()
+
+    /** The consumer's own declaration of the bound interface `bound.menagerie.IFeedable` names. */
+    const val FEEDABLE: String =
+      "namespace Test.Menagerie { public interface IFeedable { string Describe(); } }"
+
+    /** `bound.menagerie.IFeedable` as the reverse direction's generated stub declares it. */
+    val boundSource: String =
+      """
+      package bound.menagerie
+
+      import kotlinx.cinterop.COpaquePointer
+
+      interface IFeedable {
+        fun describe(): String
+      }
+
+      internal fun nugetIFeedableValue(handle: COpaquePointer): IFeedable = TODO()
+      internal fun nugetIFeedableHandleOut(value: IFeedable): COpaquePointer = TODO()
+      """.trimIndent()
+
+    /** A bound-types manifest naming `bound.menagerie.IFeedable`, implementable. */
+    fun boundManifest(): String = java.nio.file.Files.createTempFile("nuget-bound-types-", ".json")
+      .toFile()
+      .apply {
+        deleteOnExit()
+        writeText(
+          """{ "interfaces": [ { "kotlinName": "bound.menagerie.IFeedable", """ +
+            """"csharpName": "Test.Menagerie.IFeedable", "implementable": true } ] }""",
+        )
+      }
+      .absolutePath
+
+    /** Slice 4's review shapes, one interface per C#-implemented slot so each is named. */
+    val reviewSource: String =
+      """
+      package tier1.winrtreview
+
+      import bound.menagerie.IFeedable
+      import kotlinx.coroutines.flow.Flow
+      import kotlinx.coroutines.flow.emptyFlow
+      import windows.media.core.MediaSource
+
+      @JvmInline value class Reel(val source: MediaSource)
+      @JvmInline value class FeedBox(val feed: IFeedable)
+
+      interface ListScreen { fun show(sources: List<MediaSource>); fun ping(): Int }
+      interface BatchScreen { suspend fun next(): List<MediaSource>; fun ping(): Int }
+      interface ReelScreen { suspend fun nextReel(): Reel; fun ping(): Int }
+      interface StreamScreen { val stream: Flow<Reel>; fun ping(): Int }
+      interface ReelSlotScreen { fun showReel(reel: Reel): Reel; fun ping(): Int }
+      interface BoxSlotScreen { fun box(box: FeedBox): FeedBox; fun ping(): Int }
+      interface FeedsScreen { fun feeds(feeds: List<IFeedable>); fun ping(): Int }
+      interface BoxScreen {
+        suspend fun nextBox(): FeedBox
+        suspend fun takeBox(box: FeedBox)
+        val boxes: Flow<FeedBox>
+        fun ping(): Int
+      }
+
+      class Theater {
+        fun list(screen: ListScreen): Int = screen.ping()
+        fun batch(screen: BatchScreen): Int = screen.ping()
+        fun reel(screen: ReelScreen): Int = screen.ping()
+        fun stream(screen: StreamScreen): Int = screen.ping()
+        fun reelSlot(screen: ReelSlotScreen): Int = screen.ping()
+        fun boxSlot(screen: BoxSlotScreen): Int = screen.ping()
+        fun feeds(screen: FeedsScreen): Int = screen.ping()
+        fun box(screen: BoxScreen): Int = screen.ping()
+      }
+
+      class Batcher {
+        fun batch(look: (List<MediaSource>) -> Unit) {}
+        fun batches(): () -> List<MediaSource> = { emptyList() }
+        fun ping(): Int = 0
+      }
+
+      class Loader {
+        fun attempt(): Result<Reel> = error("none")
+        fun reels(): List<Reel> = emptyList()
+        fun stream(): Flow<Reel> = emptyFlow()
+        suspend fun open(): Reel = error("none")
+        suspend fun take(reel: Reel) {}
+        fun ping(): Int = 0
+      }
+
+      class BoxLoader {
+        suspend fun next(): FeedBox = error("none")
+        suspend fun take(box: FeedBox) {}
+        fun stream(): Flow<FeedBox> = emptyFlow()
+        fun ping(): Int = 0
+      }
+
+      /** Hands out a [Reel]; only [ping] reaches every producer. */
+      interface Archive { fun current(): Reel; fun ping(): Int }
+      abstract class ArchiveBase { abstract fun current(): Reel; fun ping(): Int = 0 }
+      /** Opens an [Archive] of [Reel]s, see [OuterReel] and [the shelf one][OuterReel]. */
+      class Vault {
+        fun open(archive: Archive): Int = archive.ping()
+        fun base(archive: ArchiveBase): Int = archive.ping()
+      }
+      fun Reel.title(): String = ""
+      val Reel.length: Int get() = 0
+      @JvmInline value class OuterReel(val inner: Reel)
+      class Shelf { fun outer(): OuterReel = error("none") }
+
+      interface GenericProjector<T> { fun project(item: T, source: MediaSource): Boolean }
+      class Stage { fun mount(projector: GenericProjector<String>): Boolean = true }
+
+      class Clip(val title: String)
+      interface Opener {
+        fun open(url: String): Result<Clip>
+        fun open(source: MediaSource): Clip
+      }
+      class Booth { fun seat(opener: Opener): Int = 0 }
+
+      @JvmInline value class CheckedFeed(val feed: IFeedable) {
+        init { require(feed.describe().isNotEmpty()) }
+        fun combine(other: IFeedable): Int = 0
+      }
+      class Yard { fun pair(first: CheckedFeed, second: IFeedable): Int = 0 }
+      var IFeedable.partner: CheckedFeed
+        get() = CheckedFeed(this)
+        set(value) {}
+
+      @JvmInline value class CheckedReel(val source: MediaSource) {
+        init { require(source.isOpen) }
+        fun combine(other: MediaSource): Int = 0
+      }
+      class Splicer { fun pair(first: CheckedReel, second: MediaSource): Int = 0 }
+      """.trimIndent()
+
+    val review: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf("Bound.kt" to boundSource, "Fixture.kt" to reviewSource),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+          "nuget.boundTypesManifest" to boundManifest(),
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
 
     val matrix: Tier1Result by lazy {
       Tier1Harness.run(
