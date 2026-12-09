@@ -1126,13 +1126,17 @@ internal fun ForwardLegacyReturnShape.Handle.legacyHandleRead(handle: String): S
  */
 internal fun BridgeType.ObjectHandle.constructedType(): String = constructType ?: csharpType
 
-/** `NugetUnbox` reads the box and disposes it; a null result pointer is `null`, never unboxed. */
-internal fun ForwardLegacyReturnShape.ValueClass.legacyValueClassRead(handle: String): String =
-  if (nullable) {
-    "$handle == IntPtr.Zero ? (${type.csharpType}?)null : ${type.csharpType}.NugetUnbox($handle)"
-  } else {
-    "${type.csharpType}.NugetUnbox($handle)"
-  }
+/**
+ * `NugetUnbox` reads the box and disposes it; a null result pointer is `null`, never unboxed.
+ * ADR-245 decision 7: a `kotlin-winrt` enum is a C# enum with no `NugetUnbox`, so it reads through
+ * its gated `Factories` row instead.
+ */
+internal fun ForwardLegacyReturnShape.ValueClass.legacyValueClassRead(handle: String): String {
+  val read: String =
+    if (type.csharpEnum) "NugetMarshal.FromHandle<${type.csharpType}>($handle)"
+    else "${type.csharpType}.NugetUnbox($handle)"
+  return if (nullable) "$handle == IntPtr.Zero ? (${type.csharpType}?)null : $read" else read
+}
 
 /**
  * ROADMAP Phase 4: the C# type a bare-`ByteArray` async position is DECLARED with, and the
@@ -1597,9 +1601,10 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
   // rewrite is the planner's own (`valueClassBoxingEntries`).
   val valueClass: BridgeType.ValueClass? =
     classified.sealedAsHandle() as? BridgeType.ValueClass
-  // ADR-240: a value class with no box pair crosses on its innermost underlying's wire.
-  if (valueClass != null && expanded.arguments.isEmpty() && !valueClass.hasErasedCrossing() &&
-    valueClass.isLegacyWireResult()
+  // ADR-240: a value class with no box pair crosses on its innermost underlying's wire. ADR-245
+  // decision 7: so does a `kotlin-winrt` enum, whose C# spelling no `Plain` element can name.
+  if (valueClass != null && expanded.arguments.isEmpty() &&
+    (valueClass.csharpEnum || !valueClass.hasErasedCrossing() && valueClass.isLegacyWireResult())
   ) {
     return ForwardLegacyFlowElementShape.Wire(classify(expanded))
   }

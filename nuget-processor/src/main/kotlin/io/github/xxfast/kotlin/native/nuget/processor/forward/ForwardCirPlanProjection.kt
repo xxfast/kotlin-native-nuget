@@ -1372,9 +1372,8 @@ internal object ForwardCirPlanProjection {
         // yields `default(Dosage)` (the validating constructor is bypassed), and Kotlin never
         // reads that dead value because HasValue is false.
         is BridgeType.ValueClass -> {
-          val prop: String = inner.underlyingPropertyName.replaceFirstChar { it.uppercase() }
           if (inner.underlying.isHasValueUnderlying()) {
-            val unwrapped = "${parameter.csharpName}.GetValueOrDefault().$prop"
+            val unwrapped = inner.csharpUnderlyingAccess("${parameter.csharpName}.GetValueOrDefault()")
             listOf(
               "${parameter.csharpName}.HasValue",
               if (inner.underlying is BridgeType.Enum) "(int)$unwrapped" else unwrapped,
@@ -1394,7 +1393,7 @@ internal object ForwardCirPlanProjection {
               }
             )
           } else {
-            listOf("${parameter.csharpName}?.$prop")
+            listOf(inner.csharpUnderlyingAccess(parameter.csharpName, nullable = true))
           }
         }
 
@@ -2439,7 +2438,7 @@ internal object ForwardCirPlanProjection {
       is BridgeType.RawCollection,
         -> error("Forward CIR plan projection has no value-class reconstruction for $underlying")
     }
-    return "new ${type.csharpType}($inner)"
+    return type.csharpConstruct(inner)
   }
 
   private fun checkedTypedBody(

@@ -58,13 +58,13 @@ class Tier1WinRTEnumTest {
       "public IReadOnlyList<$ATTRIBUTES> Masks()",
       "public Task<$VERDICT> LaterAsync(",
       "public Task<bool> JudgeAsync($VERDICT result",
-      "public IAsyncEnumerable<$VERDICT> Stream()",
+      "public KotlinFlow<$VERDICT> Stream()",
       "public object Boxed()",
       "public int Unbox(object value)",
       "public void Inspect(Action<$VERDICT> look)",
       "public int Decide(Func<$VERDICT> make)",
       "public Func<$VERDICT, bool> Judge()",
-      "public readonly record struct Certificate($VERDICT Verdict, int Serial)",
+      "public Certificate($VERDICT verdict, int serial)",
       "public static $VERDICT Standing",
       "$VERDICT Audit($VERDICT result);",
       "public static string Describe(this $VERDICT receiver)",
@@ -113,7 +113,7 @@ class Tier1WinRTEnumTest {
     val flags: String = export(kotlin, "__winrt_enum_windows_storage_FileAttributes_unbox")
     assertTrue("UInt" in flags, "expected a u4 enum to unbox to UInt:\n$flags")
 
-    val cs: String = matrix.generatedCSharp
+    val cs: String = marked.generatedCSharp
     listOf(
       "[typeof($VERDICT)] = static handle =>",
       "[typeof($VERDICT)] = static value =>",
@@ -130,6 +130,28 @@ class Tier1WinRTEnumTest {
     }
   }
 
+  /**
+   * ADR-245 decision 7 on the `Flow` route: Kotlin boxes each emission's raw value and C# reads it
+   * as that raw value and casts, so the two halves agree on the element without a box pair; a
+   * `Flow` argument's element crosses as the enum's own box (`Wrap<E>`, the `Boxers` row), which
+   * Kotlin reads back as the enum.
+   */
+  @Test
+  fun `a Flow element crosses as its raw value out and as its own box in`() {
+    val kotlin: String = matrix.generated
+    val collect: String = export(kotlin, "__inspector_stream_collect")
+    assertTrue(
+      "NugetHandles.retain((value).abiValue as Any)" in collect,
+      "expected the emission boxed as its raw value:\n$collect",
+    )
+    val countIn: String = export(kotlin, "__inspector_countIn_async")
+    val unboxed = "as windows.security.cryptography.certificates.ChainValidationResult)"
+    assertTrue(unboxed in countIn, "expected each argument element read back as the enum:\n$countIn")
+    val cs: String = matrix.generatedCSharp
+    val read = "read: static h => ($VERDICT)(NugetMarshal.FromHandle<int>(h))"
+    assertTrue(read in cs, "expected `$read` in the C#")
+  }
+
   /** ADR-245 decision 12: a member whose only WinRT type is an enum is experimental too. */
   @Test
   fun `a member naming only an enum is experimental`() {
@@ -142,16 +164,10 @@ class Tier1WinRTEnumTest {
   /** ADR-246 rule (a): the floor carries no enum and compiles with no projection. */
   @Test
   fun `the marked matrix compiles on every gate branch and the floor drops every enum`() {
-    val marked: Tier1Result = Tier1Harness.run(
-      sources = mapOf("Fixture.kt" to source),
-      processorOptions = mapOf(
-        "nuget.winrtNames" to nameTable(TABLE),
-        "nuget.winrtSuperset" to "true",
-      ),
-      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
-    )
     val floor: String = floorText(marked.generatedCSharp)
-    listOf("ChainValidationResult", "FileAttributes").forEach { token ->
+    // The spelled CsWinRT types; a receiver holder (`ChainValidationResultExtensions`) is named
+    // from Kotlin and gated whole by the plugin once the Linux producer lacks it (rule (b)).
+    listOf(VERDICT, ATTRIBUTES).map { it.removePrefix("global::") }.forEach { token ->
       assertTrue(token !in code(floor), "expected no `$token` on the floor:\n$floor")
     }
     assertTrue("public string Title()" in floor, "expected the plain member to stay:\n$floor")
@@ -236,58 +252,51 @@ class Tier1WinRTEnumTest {
   }
 
   /**
-   * C# builds the exception from that key: CsWinRT's own mapping on the Windows branch (2.x
+   * C# builds the exception from that key as CsWinRT does for a C# caller (2.x
    * `WinRT.ExceptionHelpers.GetExceptionForHR`, 3.0 `RestrictedErrorInfoExceptionMarshaller
-   * .ConvertToManaged`), and `Marshal.GetExceptionForHR` with the thread's error info ignored on
-   * the floor. Ahead of the rows, for the top error and each cause.
+   * .ConvertToManaged`, with `Marshal.GetExceptionForHR` and the thread's error info ignored for a
+   * code 3.0 does not map), ahead of the rows, for the top error and each cause. All of it sits in
+   * `winrt` regions, so the floor, which never sees a WinRT failure, carries none of it.
    */
   @Test
-  fun `C# maps the HRESULT key through CsWinRT and Marshal on the floor`() {
-    val marked: Tier1Result = Tier1Harness.run(
-      sources = mapOf("Fixture.kt" to source),
-      processorOptions = mapOf(
-        "nuget.winrtNames" to nameTable(TABLE),
-        "nuget.winrtSuperset" to "true",
-      ),
-      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
-    )
+  fun `C# maps the HRESULT key through CsWinRT on the Windows branch only`() {
     val cs: String = marked.generatedCSharp
     listOf(
       "WinRT.ExceptionHelpers.GetExceptionForHR(hr)",
       "RestrictedErrorInfoExceptionMarshaller.ConvertToManaged(hr)",
+      "Marshal.GetExceptionForHR(hr, new IntPtr(-1))",
       "\"winrt:hresult:\"",
       "Data[\"KotlinType\"]",
       "Data[\"KotlinStackTrace\"]",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#") }
-    val floor: String = floorText(cs)
-    assertTrue(
-      "Marshal.GetExceptionForHR(hr, new IntPtr(-1))" in floor,
-      "expected the Marshal fallback on the floor:\n$floor",
-    )
-    assertTrue("WinRT.ExceptionHelpers" !in floor, "expected no CsWinRT on the floor")
     val build: String = cs.substring(cs.indexOf("internal static Exception BuildException("))
     val causes: String = cs.substring(cs.indexOf("private static Exception? BuildCauses("))
     assertTrue("MapHResult(" in build.substringBefore("\n        }\n"), "expected BuildException to map")
     assertTrue("MapHResult(" in causes.substringBefore("\n        }\n"), "expected BuildCauses to map")
+    listOf("MapHResult(mappedType", "MapHResult(causeMapped", "Exception? MapHResult(").forEach { line ->
+      val at: Int = cs.indexOf(line)
+      val open: Int = cs.lastIndexOf("#region knnuget", at)
+      assertTrue(
+        cs.substring(open, cs.indexOf('\n', open)).startsWith("#region knnuget winrt"),
+        "expected `$line` inside a winrt region",
+      )
+    }
+    assertTrue("MapHResult" !in floorText(cs), "expected no mapping on the floor")
   }
 
   /**
-   * ADR-246 decision 2: the Linux producer of the same module (the option `nuget.winrtSuperset`,
-   * no name table) renders the floor's mapping unmarked, so the two producers' common surfaces
-   * agree token for token; and a module with neither option renders no mapping at all.
+   * ADR-246 decision 2: the option `nuget.winrtSuperset` alone changes only markers, so the Linux
+   * producer of the same module renders no mapping, and neither does a module with no option.
    */
   @Test
-  fun `every producer of a superset module renders the floor mapping and others none`() {
+  fun `only the producer that sees the projection renders the mapping`() {
     val linux: Tier1Result = Tier1Harness.run(
       sources = mapOf("Fixture.kt" to "package tier1.winrtfloor\n\nfun title(): String = \"Mylo\"\n"),
       processorOptions = mapOf("nuget.winrtSuperset" to "true"),
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
-    assertTrue(
-      "Marshal.GetExceptionForHR(hr, new IntPtr(-1))" in linux.generatedCSharp,
-      "expected the Linux producer to render the fallback:\n${linux.generatedCSharp}",
-    )
-    assertTrue("nugetMappedType" !in linux.generated || "WinRTRuntimeException" !in linux.generated)
+    assertTrue("MapHResult" !in linux.generatedCSharp, "expected no mapping on the Linux producer")
+    assertTrue("WinRTRuntimeException" !in linux.generated, "expected no HRESULT arm in Kotlin")
     val plain: Tier1Result = Tier1Harness.run(
       sources = mapOf("Fixture.kt" to "package tier1.winrtnone\n\nfun title(): String = \"Mylo\"\n"),
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
@@ -364,6 +373,9 @@ class Tier1WinRTEnumTest {
       package tier1.winrtenum
 
       import kotlinx.coroutines.flow.Flow
+      import kotlinx.coroutines.flow.MutableStateFlow
+      import kotlinx.coroutines.flow.StateFlow
+      import kotlinx.coroutines.flow.count
       import kotlinx.coroutines.flow.flowOf
       import windows.security.cryptography.certificates.ChainValidationResult
       import windows.storage.FileAttributes
@@ -394,6 +406,11 @@ class Tier1WinRTEnumTest {
         fun inspect(look: (ChainValidationResult) -> Unit) { look(verdict) }
         fun decide(make: () -> ChainValidationResult): Int = make().abiValue
         fun judge(): (ChainValidationResult) -> Boolean = { it == verdict }
+        val state: StateFlow<ChainValidationResult> = MutableStateFlow(verdict)
+        val held: MutableStateFlow<ChainValidationResult> = MutableStateFlow(verdict)
+        val heldMaybe: MutableStateFlow<ChainValidationResult?> = MutableStateFlow(null)
+        suspend fun countIn(incoming: Flow<ChainValidationResult>): Int = incoming.count()
+        var listener: ((ChainValidationResult) -> Unit)? = null
       }
 
       data class Certificate(val verdict: ChainValidationResult, val serial: Int)
@@ -415,6 +432,18 @@ class Tier1WinRTEnumTest {
       Tier1Harness.run(
         sources = mapOf("Fixture.kt" to source),
         processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+    }
+
+    /** The same matrix as the Windows producer of a superset module renders it, markers kept. */
+    val marked: Tier1Result by lazy {
+      Tier1Harness.run(
+        sources = mapOf("Fixture.kt" to source),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+        ),
         libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
       )
     }

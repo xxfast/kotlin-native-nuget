@@ -40,6 +40,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.withWinRTMembers
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTAnyExports
+import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTEnumBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addRetainHandleExport
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetMappedTypeFunction
@@ -3503,7 +3504,10 @@ internal class NugetProcessor(
         .build()
     )
 
-    builder.addFunction(nugetMappedTypeFunction(exportedExceptions))
+    // ADR-245 decision 7: a module that sees `kotlin-winrt` keys its WinRT failures by `HRESULT`.
+    builder.addFunction(
+      nugetMappedTypeFunction(exportedExceptions, winrtHResult = context.winrtNames != null),
+    )
     builder.addFunction(nugetRowTypeFunction(presentOptionalExceptionRows))
 
     // ADR-162: the Kotlin half's containment seam. One guard per declaration per adder call, which
@@ -4140,6 +4144,8 @@ internal class NugetProcessor(
     builder.addBoundInterfaceBoxExports(forwardClassifier.boundInterfaces, context.symbols)
     // ADR-245 decision 5: a WinRT object at an `Any` position, once any WinRT type was reached.
     builder.addWinRTAnyExports(forwardClassifier.winrtTypes, context.symbols)
+    // ADR-245 decision 7: a `kotlin-winrt` enum at an erased position, once any was reached.
+    builder.addWinRTEnumBoxExports(forwardClassifier.winrtEnums, context.symbols)
     if (forwardClassifier.boxesThrowable || exportedExceptions.isNotEmpty()) {
       builder.addThrowableBoxExports(context.symbols)
     }

@@ -1,6 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.winrt
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.count
 import kotlinx.coroutines.flow.flow
 import windows.media.streaming.adaptive.AdaptiveMediaSourceCreationStatus
@@ -98,4 +100,16 @@ class Checkup(var verdict: ChainValidationResult) {
   fun decide(make: () -> ChainValidationResult): Int = make().abiValue
 
   fun judgeLater(): (ChainValidationResult) -> Int = { it.abiValue }
+
+  /** A hot flow C# reads and writes. */
+  val held: MutableStateFlow<ChainValidationResult> = MutableStateFlow(ChainValidationResult.Untrusted)
+
+  val state: StateFlow<ChainValidationResult> get() = held
+
+  /** A stored callback, invoked after the setter returned. */
+  var listener: ((ChainValidationResult) -> Unit)? = null
+
+  fun announce() {
+    listener?.invoke(held.value)
+  }
 }

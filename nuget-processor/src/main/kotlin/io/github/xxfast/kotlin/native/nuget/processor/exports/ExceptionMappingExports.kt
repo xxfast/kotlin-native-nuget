@@ -7,6 +7,7 @@ import com.squareup.kotlinpoet.STRING
 import com.squareup.kotlinpoet.THROWABLE
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionMatch
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionRow
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
 
 /**
  * ADR-177: the per-module classifier every generated `buildError` call and every
@@ -41,15 +42,30 @@ internal const val INSTALL_MODULE_MAPPED_TYPE: String = "nugetInstallMappedType(
  * ordered deepest first so the first `is` that matches is the nearest exported ancestor) are
  * tested ahead of the rows; anything else falls through to [nugetRowTypeFunction]. The key the
  * C# `NugetErrorNative.MapExported` switches on is the FQN this same run emitted here.
+ *
+ * ADR-245 decision 7: in a `kotlin-winrt` module ([winrtHResult]) a `WinRTRuntimeException` with
+ * an `HRESULT` is keyed by it (`winrt:hresult:<decimal>`), after the exported classes and before
+ * the rows, so C# builds the exception CsWinRT gives a C# caller of the same API. A
+ * `WinRTObjectDisposedException` with none (a reference Kotlin itself released) is `RO_E_CLOSED`,
+ * the code the same failure inside WinRT carries.
  */
-internal fun nugetMappedTypeFunction(exported: List<String>): FunSpec {
-  val body: CodeBlock = if (exported.isEmpty()) {
+internal fun nugetMappedTypeFunction(exported: List<String>, winrtHResult: Boolean = false): FunSpec {
+  val body: CodeBlock = if (exported.isEmpty() && !winrtHResult) {
     CodeBlock.of("return nugetRowType(t)\n")
   } else {
     val arms: CodeBlock.Builder = CodeBlock.builder()
       .add("return when {\n")
       .indent()
     exported.forEach { fqn -> arms.add("t is %L -> %S\n", fqn, fqn) }
+    if (winrtHResult) {
+      arms.add(
+        "t is %L && (t.hResult != null || t is %L) ->\n⇥%S + (t.hResult?.value ?: %L)\n⇤",
+        KotlinWinRTContract.RUNTIME_EXCEPTION,
+        KotlinWinRTContract.OBJECT_DISPOSED_EXCEPTION,
+        KotlinWinRTContract.HRESULT_KEY,
+        KotlinWinRTContract.RO_E_CLOSED.toString(),
+      )
+    }
     arms.add("else -> nugetRowType(t)\n")
       .unindent()
       .add("}\n")

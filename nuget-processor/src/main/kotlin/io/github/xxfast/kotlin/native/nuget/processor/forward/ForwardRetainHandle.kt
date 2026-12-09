@@ -108,3 +108,14 @@ internal fun ForwardSymbolTable.winrtTryUnboxExport(): String = "${librarySegmen
  * adopting the owned pointer untyped into a Kotlin `Any` handle.
  */
 internal fun ForwardSymbolTable.winrtAdoptAnyExport(): String = "${librarySegment}__winrt_adopt_any"
+
+/**
+ * ADR-245 decision 7: the export that boxes a raw value as a `kotlin-winrt` enum for an erased
+ * position (`Wrap<T>`'s `Boxers` row), so Kotlin reads the enum itself, never an `Int`.
+ */
+internal fun ForwardSymbolTable.winrtEnumBoxExport(type: BridgeType.ValueClass): String =
+  "${librarySegment}__winrt_enum_${type.qualifiedName.replace('.', '_')}_box"
+
+/** ADR-245 decision 7: the reverse of [winrtEnumBoxExport], a boxed enum's raw value. */
+internal fun ForwardSymbolTable.winrtEnumUnboxExport(type: BridgeType.ValueClass): String =
+  "${librarySegment}__winrt_enum_${type.qualifiedName.replace('.', '_')}_unbox"

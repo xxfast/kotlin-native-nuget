@@ -834,7 +834,34 @@ internal data class CirMarshalHelper(
   val stableBoundNames: Boolean = false,
   // ADR-245 decision 5: the `Any` wire's WinRT arms, when the module reached a WinRT type.
   val winrtAny: CirWinRTAny? = null,
+  // ADR-245 decision 7: every `kotlin-winrt` enum the module reached, read and written at an
+  // erased position through its own `Factories`, `Boxers` and `KotlinTypes` rows.
+  val winrtEnums: List<CirWinRTEnum> = emptyList(),
 ) : CirDeclaration
+
+/**
+ * ADR-245 decision 7: one `kotlin-winrt` enum at an erased position: the CsWinRT enum it is in C#
+ * ([csharpType], `global::`-qualified), the Kotlin class a boxed `Any` reports ([kotlinName]), its
+ * raw C# type (`int`, or `uint` for a `u4` flags enum) and its two generated exports.
+ */
+internal data class CirWinRTEnum(
+  val csharpType: String,
+  val kotlinName: String,
+  val raw: String,
+  val boxEntry: String,
+  val unboxEntry: String,
+) {
+  val boxName: String get() = "Native_$boxEntry"
+  val unboxName: String get() = "Native_$unboxEntry"
+
+  /** The region every line of this enum sits in: Windows only, since the type is CsWinRT's. */
+  val regionKey: String get() = "helper:winrtEnum.$boxEntry"
+
+  /** A `Factories` or `KotlinTypes` body over `handle`: the raw value, cast, the box released. */
+  val read: String
+    get() = "{ try { return ($csharpType)$unboxName(handle.DangerousGetHandle()); } " +
+      "finally { handle.Dispose(); } }"
+}
 
 /**
  * ADR-245 decision 5: the two exports `ReadAny` and `WrapAnyReference` call for a WinRT object, and
@@ -990,6 +1017,9 @@ internal data class CirErrorHelper(
   // a Kotlin handle over one into its ADR-107 envelope (null when [exported] is empty).
   val exported: List<CirExportedException> = emptyList(),
   val envelopeEntry: String? = null,
+  // ADR-245 decision 7: `MapHResult` and its two call sites, Windows-only regions, rendered by
+  // the producer that sees the projection (the one whose Kotlin half keys WinRT failures).
+  val winrtHResult: Boolean = false,
 ) : CirDeclaration
 
 /**

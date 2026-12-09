@@ -11,6 +11,7 @@ import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeArgument
 import com.google.devtools.ksp.symbol.KSTypeParameter
+import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Variance
 import io.github.xxfast.kotlin.native.nuget.processor.cir.FLOW_TYPES
@@ -142,6 +143,10 @@ internal class ForwardBridgeTypeClassifier(
   /** ADR-245 decision 5: every WinRT type classified onto the COM wire, which an `Any` position
    *  may carry: registered before an untyped adoption, and a mapped one matched by type. */
   internal val winrtTypes: MutableSet<BridgeType.BoundInterface> = linkedSetOf()
+
+  /** ADR-245 decision 7: every `kotlin-winrt` enum classified, each with its box and unbox exports
+   *  and its gated erased rows. */
+  internal val winrtEnums: MutableSet<BridgeType.ValueClass> = linkedSetOf()
 
   /**
    * ADR-245 decision 1: every `kotlin-winrt` type whose name-table row disagrees with its own
@@ -783,7 +788,11 @@ internal class ForwardBridgeTypeClassifier(
   private fun BridgeType.isDataValueComponent(): Boolean = when (this) {
     is BridgeType.Primitive, BridgeType.Char, BridgeType.String, is BridgeType.Enum,
     BridgeType.Instant, BridgeType.Duration, BridgeType.Uuid, is BridgeType.DataValue -> true
-    is BridgeType.ValueClass -> typeArguments.isEmpty() && underlying.isDataValueComponent()
+    // ADR-245 decision 7: not a `kotlin-winrt` enum, which only the Windows branch can spell. A
+    // value's whole shape is its components, so one gated component would leave a floor class
+    // without its equality; the class stays a handle, its enum member gated alone.
+    is BridgeType.ValueClass ->
+      !csharpEnum && typeArguments.isEmpty() && underlying.isDataValueComponent()
     is BridgeType.Nullable -> type.isDataValueComponent()
     is BridgeType.Collection -> when (kind) {
       CollectionKind.LIST, CollectionKind.SET, CollectionKind.MAP ->
@@ -823,18 +832,25 @@ internal class ForwardBridgeTypeClassifier(
     // Slice 6: an interface's signature is its IID alone, so only the table names it.
     val projectedInterface: Boolean =
       signature?.startsWith(KotlinWinRTContract.INTERFACE_PREFIX) ?: (row?.kind == INTERFACE)
-    val crossable: Boolean = runtimeClass || projectedInterface
+    // Slice 7: an enum names itself in its signature, as a runtime class does.
+    val projectedEnum: Boolean =
+      signature?.startsWith(KotlinWinRTContract.ENUM_PREFIX) ?: (row?.kind == ENUM)
+    val crossable: Boolean = runtimeClass || projectedInterface || projectedEnum
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
       return refuse(
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-        "only a non-generic WinRT runtime class or interface crosses yet",
+        "only a non-generic WinRT runtime class, interface or enum crosses yet",
       )
     }
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
-    val signed: String? = signature?.takeIf { runtimeClass }
-      ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)?.substringBefore(';')
+    val prefix: String? = when {
+      runtimeClass -> KotlinWinRTContract.RUNTIME_CLASS_PREFIX
+      projectedEnum -> KotlinWinRTContract.ENUM_PREFIX
+      else -> null
+    }
+    val signed: String? = prefix?.let { named -> signature?.removePrefix(named)?.substringBefore(';') }
     if (signed != null && signed != row.name) {
       winrtNameMismatches[qualifiedName] = row.name to signed
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table disagrees with it")
@@ -855,6 +871,7 @@ internal class ForwardBridgeTypeClassifier(
         "kotlin-winrt projects `${row.name}` with no TYPE_HANDLE or wrap to adopt it through",
       )
     }
+    if (projectedEnum) return winrtEnum(declaration, qualifiedName, row.name)
     val mapped: String? = KotlinWinRTContract.MAPPED_CLASSES[row.name]
     val kind: ComKind = when {
       projectedInterface -> ComKind.INTERFACE
@@ -870,6 +887,37 @@ internal class ForwardBridgeTypeClassifier(
       classifiedWires += bound.wire
       winrtSpellings += bound.csharpType
       winrtTypes += bound
+    }
+  }
+
+  /**
+   * ADR-245 decision 7: a `kotlin-winrt` enum, `value class E(override val abiValue: Int)` (or
+   * `UInt` for a `u4` flags enum), is ADR-014's value class over that underlying, spelled as the
+   * CsWinRT enum [name] in C#. Any raw value crosses: the public constructor takes one, and a C#
+   * enum holds any value of its underlying type.
+   */
+  private fun winrtEnum(declaration: KSClassDeclaration, qualifiedName: String, name: String): BridgeType {
+    val parameter: KSValueParameter? = declaration.primaryConstructor?.parameters?.singleOrNull()
+    val underlying: BridgeType? = parameter?.type?.resolve()?.let(::classify)
+    val wide: Boolean = underlying == BridgeType.Primitive(PrimitiveKind.INT) ||
+      underlying == BridgeType.Primitive(PrimitiveKind.UINT)
+    val property: String? = parameter?.name?.asString()
+    if (!wide || property == null || underlying == null) {
+      return BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = "kotlin-winrt projects `$name` without the `abiValue: Int` or `UInt` it crosses as",
+        boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+      )
+    }
+    return BridgeType.ValueClass(
+      qualifiedName = qualifiedName,
+      underlying = underlying,
+      underlyingPropertyName = property,
+      csharpType = "global::$name",
+      csharpEnum = true,
+    ).also { enum ->
+      winrtSpellings += enum.csharpType
+      winrtEnums += enum
     }
   }
 
@@ -2453,6 +2501,9 @@ private const val RUNTIME_CLASS: String = "RUNTIME_CLASS"
 
 /** ADR-245 decision 1: the name table's kind for an interface (slice 6). */
 private const val INTERFACE: String = "INTERFACE"
+
+/** ADR-245 decision 1: the name table's kind for an enum (slice 7). */
+private const val ENUM: String = "ENUM"
 
 /**
  * ADR-245 slice 6: whether this `kotlin-winrt` interface's companion declares every member the

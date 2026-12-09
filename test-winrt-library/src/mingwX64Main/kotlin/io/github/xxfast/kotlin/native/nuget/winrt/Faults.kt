@@ -1,6 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.winrt
 
 import io.github.composefluent.winrt.runtime.ExceptionHelpers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import windows.storage.streams.InMemoryRandomAccessStream
 
 /**
@@ -38,6 +40,9 @@ object Faults {
 
   /** The `RO_E_CLOSED` read through the `suspend` route. */
   suspend fun sizeLater(stream: InMemoryRandomAccessStream): Long = stream.size.toLong()
+
+  /** The `RO_E_CLOSED` read inside a `Flow`, mid-collect. */
+  fun sizes(stream: InMemoryRandomAccessStream): Flow<Long> = flow { emit(stream.size.toLong()) }
 
   private const val E_BOUNDS: Int = 0x8000000B.toInt()
   private const val ERROR_INVALID_STATE: Int = 0x8007139F.toInt()

@@ -176,6 +176,32 @@ public class EnumTests
     }
 
     [Fact]
+    public void StateFlow_CarriesTheEnumBothWays()
+    {
+        using var checkup = new Checkup(ChainValidationResult.Success);
+
+        Assert.Equal(ChainValidationResult.Untrusted, checkup.State.Value);
+
+        checkup.Held.Value = ChainValidationResult.Revoked;
+
+        Assert.Equal(ChainValidationResult.Revoked, checkup.Held.Value);
+        Assert.Equal(ChainValidationResult.Revoked, checkup.State.Value);
+    }
+
+    [Fact]
+    public void AStoredListener_ReceivesTheEnum()
+    {
+        using var checkup = new Checkup(ChainValidationResult.Success);
+        ChainValidationResult? heard = null;
+        checkup.Listener = value => heard = value;
+        checkup.Held.Value = ChainValidationResult.Expired;
+
+        checkup.Announce();
+
+        Assert.Equal(ChainValidationResult.Expired, heard);
+    }
+
+    [Fact]
     public void Lambdas_CarryTheEnumBothWays()
     {
         using var checkup = new Checkup(ChainValidationResult.Success);

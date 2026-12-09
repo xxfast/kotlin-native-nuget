@@ -149,6 +149,8 @@ internal fun BridgeType.ValueClass.ownTypeParameterUnderlying(): BridgeType.Type
  * `default(V)` throws before anything crosses; [parameter] is its `nameof` target, when it has one.
  */
 internal fun BridgeType.ValueClass.underlyingCs(struct: String, parameter: String?): String {
+  // ADR-245 decision 7: a CsWinRT enum is its own wire value, cast to its underlying.
+  if (csharpEnum) return "(${underlying.forwardPublicCsharpType()})$struct"
   val property: String = underlyingPropertyName.replaceFirstChar { it.uppercase() }
   if (!hasNullDefault()) return "$struct.$property"
   val structName: String = qualifiedName.substringAfterLast('.')
@@ -156,6 +158,27 @@ internal fun BridgeType.ValueClass.underlyingCs(struct: String, parameter: Strin
   return valueClassUnderlyingOrThrow(struct, property, structName, explicit)
 }
 
+
+/**
+ * The C# value of this value class over its underlying's wire value [raw]: the record struct's
+ * constructor, or (ADR-245 decision 7) a cast to the CsWinRT enum, which has none.
+ */
+/**
+ * ADR-245 decision 7: the C# read of the underlying of a non-null [access] that does not refuse
+ * `default(V)`: a cast for a CsWinRT enum, its own wire value, else the struct's property.
+ * [nullable] lifts it, so a null [access] reads as null.
+ */
+internal fun BridgeType.ValueClass.csharpUnderlyingAccess(
+  access: String,
+  nullable: Boolean = false,
+): String = if (csharpEnum) {
+  "(${underlying.forwardPublicCsharpType()}${if (nullable) "?" else ""})$access"
+} else {
+  "$access${if (nullable) "?" else ""}.${underlyingPropertyName.replaceFirstChar { it.uppercase() }}"
+}
+
+internal fun BridgeType.ValueClass.csharpConstruct(raw: String): String =
+  if (csharpEnum) "($csharpType)($raw)" else "new $csharpType($raw)"
 
 /**
  * ADR-225: the C# local a value-class struct member copies `this` into, its receiver. A
@@ -225,7 +248,7 @@ internal data class ForwardValueClassView(val declared: BridgeType) {
 
   fun csharpWrap(read: String): String {
     fun wrap(value: String): String =
-      chain.foldRight(value) { valueClass, inner -> "new ${valueClass.csharpType}($inner)" }
+      chain.foldRight(value) { valueClass, inner -> valueClass.csharpConstruct(inner) }
     if (!isNullable) return wrap(read)
     if (read == "null") return read
     val underlying: String = chain.last().underlying.forwardPublicCsharpType()

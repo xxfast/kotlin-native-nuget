@@ -293,6 +293,14 @@ internal sealed interface BridgeType {
      * planner's `kotlin.Result<T>` return-position rewrite.
      */
     val typeArguments: List<BridgeType> = emptyList(),
+    /**
+     * ADR-245 decision 7: a `kotlin-winrt` enum (`value class E(override val abiValue: Int)`), whose
+     * C# type is the CsWinRT enum [csharpType] and not a record struct, so C# casts where a struct
+     * is spelled `new V(v)` and `v.Value` ([csharpConstruct], [underlyingCs]). A field, not a
+     * variant: the Kotlin half is an ordinary value class, and the erased rows stand in for the
+     * compile error a missed site would otherwise be.
+     */
+    val csharpEnum: Boolean = false,
   ) : BridgeType
 
   /**

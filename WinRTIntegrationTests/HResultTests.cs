@@ -77,4 +77,18 @@ public class HResultTests
 
         Assert.Equal(RoEClosed, thrown.HResult);
     }
+
+    [Fact]
+    public async Task AStreamCSharpClosed_ReadInAFlow_ThrowsObjectDisposedException()
+    {
+        var stream = new InMemoryRandomAccessStream();
+        stream.Dispose();
+
+        var thrown = await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
+        {
+            await foreach (long _ in Faults.Sizes(stream)) { }
+        });
+
+        Assert.Equal(RoEClosed, thrown.HResult);
+    }
 }

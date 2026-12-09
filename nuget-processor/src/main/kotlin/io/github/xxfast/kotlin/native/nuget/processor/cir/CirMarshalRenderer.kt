@@ -199,6 +199,12 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       )
     }
   }
+  // ADR-245 decision 7: a `kotlin-winrt` enum, its raw value read and cast to the CsWinRT enum.
+  helper.winrtEnums.forEach { enum ->
+    region("            ", enum.regionKey, winrt = true) {
+      appendLine("            [typeof(${enum.csharpType})] = static handle => ${enum.read},")
+    }
+  }
   appendLine("        };")
   appendLine()
   // ADR-171: the write-side twin of `Factories`, one statically written line per value class, so
@@ -226,10 +232,29 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       )
     }
   }
+  // ADR-245 decision 7: a `kotlin-winrt` enum boxes its raw value, any value, named or not.
+  helper.winrtEnums.forEach { enum ->
+    region("            ", enum.regionKey, winrt = true) {
+      appendLine(
+        "            [typeof(${enum.csharpType})] = static value => " +
+          "${enum.boxName}((${enum.raw})(${enum.csharpType})value),",
+      )
+    }
+  }
   appendLine("        };")
   appendLine()
   helper.enumBoxers.forEach { boxer ->
     region("        ", "decl:${boxer.qualifiedTypeName}.box") { renderDllImport(boxer.boxImport) }
+  }
+  helper.winrtEnums.forEach { enum ->
+    region("        ", enum.regionKey, winrt = true) {
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${enum.boxEntry}\")]")
+      appendLine("        private static extern IntPtr ${enum.boxName}(${enum.raw} value);")
+      appendLine()
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${enum.unboxEntry}\")]")
+      appendLine("        private static extern ${enum.raw} ${enum.unboxName}(IntPtr handle);")
+      appendLine()
+    }
   }
   helper.flowArgumentImports.forEach { import ->
     region("        ", "helper:import.${import.entryPoint}") { renderDllImport(import) }
