@@ -351,6 +351,8 @@ class Tier1WinRTStructTest {
           val Point.horizontal: Float get() = x
           val Point?.hasLocation: Boolean get() = this != null
           val Point.label: String get() = "point"
+          // One JVM signature with the line above, where the harness compiles; one per receiver in C#.
+          @get:JvmName("maybeLabel")
           val Point?.label: String get() = "maybe"
         """.trimIndent(),
       ),
