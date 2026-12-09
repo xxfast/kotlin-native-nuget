@@ -84,7 +84,10 @@ internal fun parseWinRTNames(text: String): Map<String, WinRTName> {
     .filter { line -> line.isNotBlank() && !line.startsWith("#") }
     .associate { line ->
       val fields: List<String> = line.split('\t')
-      require(fields.size == 3) { "[nuget] Malformed kotlin-winrt name table row: `$line`" }
+      // Each field one name: blank, or carrying a space, it would spell nothing C# declares.
+      val wellFormed: Boolean = fields.size == 3 &&
+        fields.none { field -> field.isBlank() || field.any(Char::isWhitespace) }
+      require(wellFormed) { "[nuget] Malformed kotlin-winrt name table row: `$line`" }
       fields[0] to WinRTName(kind = fields[1], name = fields[2])
     }
 }
