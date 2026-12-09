@@ -381,7 +381,8 @@ private fun parameterReads(slot: ForwardBridgeSlot): String {
       ForwardBridgeWire.OBJECT -> {
         val source: String = if (claims) CLAIMED else "arg$index"
         if (claims) body.append("$CLAIMED = arg$index; arg$index = IntPtr.Zero; ")
-        body.append("${parameter.type.csharp} value$index = ${objectRead(parameter.type, source)}; ")
+        val read: String = objectRead(parameter.type, source)
+        body.append("${parameter.type.csharp} value$index = $read; ")
       }
 
       ForwardBridgeWire.BOOLEAN -> body.append("bool value$index = arg$index != 0; ")

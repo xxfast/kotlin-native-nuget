@@ -105,7 +105,8 @@ class Tier1WinRTAsyncCollectionTest {
    */
   @Test
   fun `a suspend lambda's Begin thunk releases a COM payload on a ctx miss`() {
-    val begin: String = section(com.generatedCSharp, "internal static IntPtr NugetAsyncComBeginThunk(")
+    val begin: String =
+      section(com.generatedCSharp, "internal static IntPtr NugetAsyncComBeginThunk(")
     val miss: String = begin.substringAfter("if (target is null)").substringBefore("throw new")
     assertTrue(
       "if (a0 != IntPtr.Zero) global::System.Runtime.InteropServices.Marshal.Release(a0);" in miss,

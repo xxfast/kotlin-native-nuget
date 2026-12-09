@@ -61,7 +61,8 @@ class Tier1BridgeSlotClaimTest {
   fun `a slot with one pointer payload keeps its text`() {
     val cs: String = result.generatedCSharp
     assertTrue(
-      "{ string value0 = NugetMarshal.FromHandle<string>(arg0); return impl.Single(value0); }" in cs,
+      "{ string value0 = NugetMarshal.FromHandle<string>(arg0); " +
+        "return impl.Single(value0); }" in cs,
       "expected the single slot unchanged:\n$cs",
     )
   }

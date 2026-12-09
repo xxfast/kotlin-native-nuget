@@ -227,7 +227,8 @@ internal fun List<BridgeType>.claimedReads(
   slots: List<String>,
   taken: Set<String>,
 ): ForwardCallbackClaim? {
-  val pointers: List<Int> = indices.filter { index -> this[index].callbackWireCsharpType() == "IntPtr" }
+  val pointers: List<Int> =
+    indices.filter { index -> this[index].callbackWireCsharpType() == "IntPtr" }
   val owned: Boolean = any { payload -> payload.ownedSlotWire() != null }
   if (pointers.size < 2 && !owned) return null
   val names: MutableSet<String> = taken.toMutableSet()
@@ -241,11 +242,12 @@ internal fun List<BridgeType>.claimedReads(
       "var $value = ${payload.callbackArgumentExpression(scratch)};"
     value
   }
-  val releases: String = pointers.joinToString(" ") { index -> this[index].slotRelease(slots[index]) }
+  val releases: String =
+    pointers.joinToString(" ") { index -> this[index].slotRelease(slots[index]) }
   return ForwardCallbackClaim(reads.joinToString(" "), arguments, releases)
 }
 
-/** Frees an unread payload [slot]: a bound payload by its wire, any other as its `StableRef` box. */
+/** Frees an unread payload [slot]: a bound one by its wire, any other as its `StableRef` box. */
 private fun BridgeType.slotRelease(slot: String): String =
   (this as? BridgeType.BoundInterface)?.wire?.csharpReleaseUnsent(slot)
     ?: "if ($slot != IntPtr.Zero) NugetMarshal.Dispose($slot);"
