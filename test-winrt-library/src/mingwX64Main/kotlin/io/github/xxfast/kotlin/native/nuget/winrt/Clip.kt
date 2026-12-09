@@ -33,8 +33,14 @@ class Clip(val source: MediaSource) {
   /** A nullable runtime-class result: [understudy], read back. */
   fun understudyOrNull(): MediaSource? = understudy
 
-  /** Takes a runtime class and uses it in Kotlin. */
-  fun isOpen(candidate: MediaSource): Boolean = candidate.isOpen
+  /**
+   * Takes a runtime class and reads it in Kotlin: the path C# built the source with, so a Kotlin
+   * wrapper over any other object reads a different one.
+   */
+  fun pathOf(candidate: MediaSource): String = candidate.uri?.path.orEmpty()
+
+  /** Reads [thumbnail]'s size in Kotlin: C# sets a non-default one on the stream it swaps in. */
+  fun thumbnailSize(): Long = thumbnail.size.toLong()
 
   /** Takes and returns the same instance: C# must get back the object it passed in. */
   fun echo(candidate: MediaSource): MediaSource = candidate
@@ -81,6 +87,17 @@ class Clip(val source: MediaSource) {
     } finally {
       BoxOffice.open = true
     }
+  }
+
+  /**
+   * Ownership on a multi-payload callback's throw path (#630 review 2): the second source's
+   * reference is already closed, so taking its pointer throws after the first was taken. The
+   * lowering releases the first and rethrows; C# is never called.
+   */
+  fun inspectBesideClosed(look: (MediaSource, MediaSource) -> Unit) {
+    val closed: MediaSource = MediaSource.createFromUri(Uri("http://127.0.0.1:9/closed.mp4"))
+    closed.nativeObject.close()
+    look(source, closed)
   }
 
   private var kept: ((MediaSource) -> Unit)? = null

@@ -80,20 +80,24 @@ public class ClipPositionTests
         MediaSource mylo = Sources.Mylo();
         using var clip = new Clip(Sources.Oreo());
 
-        Assert.Equal(mylo.IsOpen, clip.IsOpen(mylo));
+        Assert.Equal("/mylo.mp4", clip.PathOf(mylo));
     }
 
     // A `var` runtime-class property: Kotlin built the first thumbnail, C# swaps in its own and
-    // reads back the same stream.
+    // reads back the same stream. Kotlin reads the size C# set on it, so it holds C#'s stream.
     [Fact]
     public void VarProperty_ReadsKotlinsAndTakesCSharps()
     {
         using var clip = new Clip(Sources.Oreo());
 
         Assert.IsType<InMemoryRandomAccessStream>(clip.Thumbnail);
-        var mylosThumbnail = new InMemoryRandomAccessStream();
+        Assert.Equal(0, clip.ThumbnailSize());
+        var mylosThumbnail = new InMemoryRandomAccessStream { Size = 42 };
         clip.Thumbnail = mylosThumbnail;
         Assert.Same(mylosThumbnail, clip.Thumbnail);
+        Assert.Equal(42, clip.ThumbnailSize());
+        mylosThumbnail.Size = 7;
+        Assert.Equal(7, clip.ThumbnailSize());
     }
 
     // Null both ways: a nullable property set to null reads back null on the property and on the
@@ -124,7 +128,7 @@ public class ClipPositionTests
         using var clip = new Clip(Sources.Oreo());
 
         Assert.Throws<ArgumentNullException>(() => new Clip(null!));
-        Assert.Throws<ArgumentNullException>(() => clip.IsOpen(null!));
+        Assert.Throws<ArgumentNullException>(() => clip.PathOf(null!));
         Assert.Throws<ArgumentNullException>(() => clip.Echo(null!));
         Assert.Throws<ArgumentNullException>(() => clip.Thumbnail = null!);
         Assert.Throws<ArgumentNullException>(() => clip.Retitle(null!, "Oreo"));
@@ -161,7 +165,7 @@ public class ClipPositionTests
     {
         MediaSource oreo = Sources.Oreo();
 
-        Assert.Equal(oreo.IsOpen ? "open reel" : "closed reel", oreo.Describe());
+        Assert.Equal("reel at /oreo.mp4", oreo.Describe());
         MethodInfo describe =
             typeof(MediaSourceExtensions).GetMethod(nameof(MediaSourceExtensions.Describe))!;
         Assert.Equal(typeof(MediaSource), describe.GetParameters().Single().ParameterType);
@@ -196,9 +200,10 @@ public class ClipPositionTests
         Assert.Same(oreo, reel.Source);
         Assert.True(clip.IsOwnReel(reel));
         Assert.True(clip.IsOwnReel(new Reel(oreo)));
-        Assert.Equal(oreo.IsOpen, reel.IsOpen());
+        Assert.Equal("/oreo.mp4", reel.Path());
         Reel recut = reel.Recut(Sources.Mylo());
         Assert.NotSame(oreo, recut.Source);
+        Assert.Equal("/mylo.mp4", recut.Path());
         Assert.False(clip.IsOwnReel(recut));
         // A default struct has no source, and is refused before anything crosses.
         ArgumentException refused = Assert.Throws<ArgumentException>(() => clip.IsOwnReel(default));

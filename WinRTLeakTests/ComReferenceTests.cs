@@ -57,7 +57,7 @@ public class ComReferenceTests
         for (int i = 0; i < Crossings; i++)
         {
             using var clip = new Clip(oreo);
-            clip.IsOpen(oreo);
+            clip.PathOf(oreo);
             clip.Echo(oreo);
             clip.IsSamePair(oreo, oreo);
             clip.Understudy = oreo;
@@ -81,7 +81,7 @@ public class ComReferenceTests
             Hold(mylo);
             Com.Settle();
             Assert.True(Com.Count(probe) > baseline, "Kotlin should hold a reference of its own");
-            Assert.Equal(mylo.IsOpen, Vet.IsHeldOpen());
+            Assert.Equal("/mylo.mp4", Vet.HeldPath());
 
             Vet.Release();
             Com.Settle();
@@ -105,8 +105,14 @@ public class ComReferenceTests
     {
         using Clip clip = Studio.Premiere("http://127.0.0.1:9/premiere.mp4");
         MediaSource premiere = clip.Source;
+        // The first `uri` read caches the interface it lives on, on Kotlin's own long-lived
+        // wrapper: one reference of Kotlin's for the clip's life, not a crossing's. Take it first.
+        WarmUp(clip);
         AssertBalanced(premiere, () => CrossOut(clip));
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void WarmUp(Clip clip) => clip.Reel().Path();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CrossOut(Clip clip)
@@ -122,7 +128,7 @@ public class ComReferenceTests
             clip.InspectPair((_, _) => { });
             clip.Fetch(() => clip.Source);
             _ = clip.Reel().Source;
-            _ = clip.Reel().IsOpen();
+            _ = clip.Reel().Path();
             _ = clip.IsOwnReel(clip.Reel());
         }
     }
@@ -150,6 +156,29 @@ public class ComReferenceTests
             clip.Keep(_ => { });
             clip.LookAgain();
             Assert.ThrowsAny<Exception>(() => clip.Fetch(() => throw new InvalidOperationException("no reel")));
+        }
+    }
+
+    // A multi-payload callback's throw path on the Kotlin side (#630 review 2): the second
+    // source's reference is closed, so taking its pointer throws after the clip's own was taken.
+    // The lowering releases the taken one and rethrows; without it every call strands one
+    // reference on the premiere's source.
+    [Fact]
+    public void ThrowingSecondPayload_ReleasesTheTakenPointer()
+    {
+        using Clip clip = Studio.Premiere("http://127.0.0.1:9/beside.mp4");
+        MediaSource premiere = clip.Source;
+        AssertBalanced(premiere, () => ThrowBesideClosed(clip));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowBesideClosed(Clip clip)
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            bool called = false;
+            Assert.ThrowsAny<Exception>(() => clip.InspectBesideClosed((_, _) => called = true));
+            Assert.False(called);
         }
     }
 

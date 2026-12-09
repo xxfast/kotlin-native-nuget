@@ -37,8 +37,8 @@ object Vet {
     watched = WeakReference(candidate)
   }
 
-  /** Whether Kotlin can still use the held source after C# let go of its own reference. */
-  fun isHeldOpen(): Boolean = kept?.isOpen ?: false
+  /** Kotlin reads the held source: its path, or `null` once nothing is held. */
+  fun heldPath(): String? = kept?.uri?.path
 
   fun release() {
     kept = null
