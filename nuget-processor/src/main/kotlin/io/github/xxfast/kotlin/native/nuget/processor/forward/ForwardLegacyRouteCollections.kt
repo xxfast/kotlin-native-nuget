@@ -2019,6 +2019,9 @@ internal class ForwardLegacyNames(
    * member call sits inside: spelled like a user parameter it would shadow the argument.
    */
   val emit: String = if (csharp) "emit" else mint("emit")
+
+  /** Kotlin only: the throw a guarded prelude caught (`appendGuardedLaunch`), rethrown launched. */
+  val preludeFailure: String = if (csharp) "preludeFailure" else mint("preludeFailure")
 }
 
 /** [ForwardLegacyNames] for a member's declared parameters, in the Kotlin export's spelling. */
