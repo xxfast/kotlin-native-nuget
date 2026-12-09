@@ -594,8 +594,9 @@ private fun StringBuilder.appendAsyncCallbackThunks(helper: CirCallbackDelegateH
             listOf("IntPtr callback", "IntPtr awaitCtx", "IntPtr key", "IntPtr* errOut")
         ).joinToString(", ")
     val releases: List<String> = begin.payloadTypes.mapIndexedNotNull { index, type ->
-      if (type == "IntPtr") "    if (a$index != IntPtr.Zero) NugetMarshal.Dispose(a$index);"
-      else null
+      begin.slotReleases[index]?.let { release -> "    $release" }
+        ?: if (type == "IntPtr") "    if (a$index != IntPtr.Zero) NugetMarshal.Dispose(a$index);"
+        else null
     }
     region("        ", "helper:async.${begin.name}") {
       appendThunkBody(

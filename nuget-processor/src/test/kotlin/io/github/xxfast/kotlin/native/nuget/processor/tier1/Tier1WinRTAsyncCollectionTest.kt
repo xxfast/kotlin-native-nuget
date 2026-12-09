@@ -99,6 +99,22 @@ class Tier1WinRTAsyncCollectionTest {
   }
 
   /**
+   * A suspend lambda's Begin thunk frees an unread payload on a ctx miss (ADR-161 part C), as a
+   * per-call delegate's thunk does: an owned COM pointer by `Marshal.Release`, never
+   * `NugetMarshal.Dispose` (a `StableRef` dispose).
+   */
+  @Test
+  fun `a suspend lambda's Begin thunk releases a COM payload on a ctx miss`() {
+    val begin: String = section(com.generatedCSharp, "internal static IntPtr NugetAsyncComBeginThunk(")
+    val miss: String = begin.substringAfter("if (target is null)").substringBefore("throw new")
+    assertTrue(
+      "if (a0 != IntPtr.Zero) global::System.Runtime.InteropServices.Marshal.Release(a0);" in miss,
+      "expected the COM payload released on a miss:\n$begin",
+    )
+    assertTrue("NugetMarshal.Dispose(a0)" !in miss, "expected no StableRef dispose:\n$begin")
+  }
+
+  /**
    * ADR-245 decision 5, `Any` in: a gated `WrapAnyReference` arm matches each mapped class
    * first, then a CsWinRT object (2.x `WinRT.IWinRTObject`, 3.0
    * `WindowsRuntime.WindowsRuntimeObject`), after the `Boxers` arm and before the .NET

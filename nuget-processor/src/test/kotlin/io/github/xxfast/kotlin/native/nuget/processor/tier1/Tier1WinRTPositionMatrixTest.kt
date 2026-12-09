@@ -307,40 +307,41 @@ class Tier1WinRTPositionMatrixTest {
   /**
    * ADR-245 decision 4 in a callback delegate: Kotlin hands over one owned pointer per runtime
    * class payload, and a read can throw (a value class whose `init` C# re-runs). So each pointer
-   * slot is zeroed before its read (`NugetWinRT.Claim`), and the `finally` frees the slots no read
-   * reached, each by its own wire. A delegate with no runtime-class payload keeps its text.
+   * slot is zeroed before its read (copied into a scratch local first), and the `finally` frees
+   * the slots no read reached, each by its own wire.
    */
   @Test
   fun `a runtime-class callback claims every pointer slot and frees the unread ones`() {
     val cs: String = matrix.generatedCSharp
     val bodies: List<String> = cs.lines().map { line -> line.trim() }
-      .filter { line -> line.startsWith("try { look(") }
+      .filter { line -> line.startsWith("try { IntPtr nugetClaimed") && "look(" in line }
     val release = "global::System.Runtime.InteropServices.Marshal.Release"
     val adopt = "NugetWinRT.Adopt<$MEDIA>"
-    fun claim(slot: String, read: String) =
-      "NugetWinRT.Claim(ref $slot, static nugetClaimed => $read(nugetClaimed))"
+    fun claim(slot: String, read: String, index: Int = slot.drop(1).toInt()) =
+      "nugetClaimed = $slot; $slot = IntPtr.Zero; var nugetPayload$index = $read(nugetClaimed);"
 
-    val pair = "try { look(${claim("a0", adopt)}, ${claim("a1", adopt)}); }"
     assertEquals(
-      "$pair finally { if (a0 != IntPtr.Zero) $release(a0); if (a1 != IntPtr.Zero) $release(a1); }",
-      bodies.single { body -> body.startsWith(pair) },
+      "try { IntPtr nugetClaimed; ${claim("a0", adopt)} ${claim("a1", adopt)} " +
+        "look(nugetPayload0, nugetPayload1); }" +
+        " finally { if (a0 != IntPtr.Zero) $release(a0); if (a1 != IntPtr.Zero) $release(a1); }",
+      bodies.single { body -> "look(nugetPayload0, nugetPayload1);" in body },
     )
     // A mixed payload list: the string box is claimed too and disposed as a box; the scalar is
     // by value and needs neither.
-    val mixed: String = bodies.single { body -> "FromHandle<string>" in body }
     assertEquals(
-      "try { look(${claim("a0", "NugetMarshal.FromHandle<string>")}, " +
-        "${claim("a1", adopt)}, a2); }" +
+      "try { IntPtr nugetClaimed; ${claim("a0", "NugetMarshal.FromHandle<string>")} " +
+        "${claim("a1", adopt)} look(nugetPayload0, nugetPayload1, a2); }" +
         " finally { if (a0 != IntPtr.Zero) NugetMarshal.Dispose(a0); " +
         "if (a1 != IntPtr.Zero) $release(a1); }",
-      mixed,
+      bodies.single { body -> "FromHandle<string>" in body },
     )
     // A result alone has no slot to claim: nothing was given if the delegate throws.
     assertTrue("return NugetWinRT.Give(make());" in cs, "expected the bare result body:\n$cs")
-    // The claim's own parameter moves off a user lambda spelled like it.
+    // The scratch local moves off a user lambda spelled like it.
     assertTrue(
-      "nugetClaimed(NugetWinRT.Claim(ref a0, static nugetClaimed_ => $adopt(nugetClaimed_)))" in cs,
-      "expected the claim parameter renamed off the user's `nugetClaimed`:\n$cs",
+      "try { IntPtr nugetClaimed_; nugetClaimed_ = a0; a0 = IntPtr.Zero; " +
+        "var nugetPayload0 = $adopt(nugetClaimed_); nugetClaimed(nugetPayload0); }" in cs,
+      "expected the scratch local renamed off the user's `nugetClaimed`:\n$cs",
     )
   }
 
@@ -392,7 +393,7 @@ class Tier1WinRTPositionMatrixTest {
 
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
     val body: String = result.generatedCSharp.lines().map { line -> line.trim() }
-      .single { line -> line.startsWith("try { look(") }
+      .single { line -> line.startsWith("try { IntPtr nugetClaimed") && "look(" in line }
     val release = "global::System.Runtime.InteropServices.Marshal.Release"
     assertTrue(
       body.endsWith(

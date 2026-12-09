@@ -65,24 +65,14 @@ internal val BoundWire.callbackSegment: String
 /**
  * Whether a callback payload on this wire is freed by its own spelling ([csharpReleaseUnsent])
  * wherever the delegate does not read it: on a ctx miss (its thunk is its own, [callbackSegment]),
- * and on a throw from an earlier payload's read, the delegate claiming each slot before its read
- * ([csharpClaim]) so its `finally` releases only the slots no read reached. A COM conversion can
- * throw. A GCHandle payload shares the `Object` thunk and its text.
+ * and on a throw from an earlier payload's read (the delegate claims its slots). A COM conversion
+ * can throw. A GCHandle payload shares the `Object` thunk and its text.
  */
 internal val BoundWire.ownsCallbackSlot: Boolean
   get() = when (this) {
     BoundWire.GcHandle -> false
     is BoundWire.Com -> true
   }
-
-/**
- * C#: [read] of a callback payload [slot] after zeroing it, through `NugetWinRT.Claim`, so the
- * delegate's `finally` releases only the slots no read reached. Zeroed BEFORE the read: `Adopt`
- * releases its pointer even when its conversion throws. [parameter] names the read's own lambda
- * parameter, minted clear of the delegate's names.
- */
-internal fun csharpClaim(slot: String, parameter: String, read: (String) -> String): String =
-  "NugetWinRT.Claim(ref $slot, static $parameter => ${read(parameter)})"
 
 /**
  * The reason and hint a C# implementer bridge refuses a slot with when it awaits or emits a value
@@ -256,7 +246,6 @@ internal fun Collection<BoundWire>.csharpHelperMembersKey(): String =
  * for both CsWinRT generations: `#if CSWINRT3_0` for 3.0, `#else` for 2.x. Owned transfer both
  * ways: `Give` hands out one owned `IInspectable` pointer (`ThrowIfNull` first, so a `null!` never
  * crosses), and every `Adopt` converts then releases the pointer it was handed, in a `finally`.
- * `Claim` zeroes a callback payload slot before its read ([csharpClaim]).
  */
 internal fun csharpWinRTHelper(): List<String> = listOf(
   "    internal static unsafe class NugetWinRT",
@@ -286,13 +275,6 @@ internal fun csharpWinRTHelper(): List<String> = listOf(
   "",
   "        internal static IntPtr GiveNullable(object? value) => value is null ? IntPtr.Zero : " +
     "Give(value);",
-  "",
-  "        internal static T Claim<T>(ref IntPtr slot, Func<IntPtr, T> read)",
-  "        {",
-  "            IntPtr claimed = slot;",
-  "            slot = IntPtr.Zero;",
-  "            return read(claimed);",
-  "        }",
   "",
   "        private static T Convert<T>(IntPtr abi) where T : class",
   "        {",

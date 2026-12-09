@@ -25,10 +25,13 @@ internal fun BridgeType.Callback.forwardCallbackDelegate(): CirCallbackDelegate 
     forwardCallbackDelegateParameterList(),
     forwardCallbackDelegateReturnType(),
     // ADR-245: a payload that is not a `StableRef` box frees through its own wire on a ctx miss.
-    slotReleases = parameters.withIndex()
-      .mapNotNull { (index, parameter) -> parameter.ownedSlotWire()?.let { wire -> index to wire } }
-      .associate { (index, wire) -> index to wire.csharpReleaseUnsent("a$index") },
+    slotReleases = parameters.slotReleases(),
   )
+
+/** ADR-245: the thunk's `aN` release of each payload its own wire frees ([ownedSlotWire]). */
+private fun List<BridgeType>.slotReleases(): Map<Int, String> = withIndex()
+  .mapNotNull { (index, parameter) -> parameter.ownedSlotWire()?.let { wire -> index to wire } }
+  .associate { (index, wire) -> index to wire.csharpReleaseUnsent("a$index") }
 
 /** ADR-245: the wire of a payload whose slot its own wire frees ([ownsCallbackSlot]), or null. */
 private fun BridgeType.ownedSlotWire(): BoundWire? =
@@ -189,34 +192,64 @@ private fun forwardCallbackBody(
   omittable: Boolean,
   lambdaNames: List<String>,
 ): String {
-  // ADR-245: with a payload its own wire frees, each pointer slot is claimed before its read, and
-  // the `finally` frees the slots no read reached, each by its own kind (a bound payload by its
-  // wire, any other pointer as the `StableRef` box it is): an earlier read that throws strands
-  // none of them. Without one the delegate keeps its shipped text.
-  val claims: Boolean = type.parameters.any { parameter -> parameter.ownedSlotWire() != null }
-  val claimed: String = freshName("nugetClaimed", (lambdaNames + name.removePrefix("@")).toSet())
-  val arguments: String = type.parameters
-    .mapIndexed { index, parameter ->
-      val slot: String = lambdaNames[index]
-      if (claims && parameter.callbackWireCsharpType() == "IntPtr") {
-        csharpClaim(slot, claimed) { read -> parameter.callbackArgumentExpression(read) }
-      } else {
-        parameter.callbackArgumentExpression(slot)
-      }
-    }
-    .joinToString(", ")
+  val slots: List<String> = lambdaNames.dropLast(1)
+  val claim: ForwardCallbackClaim? =
+    type.parameters.claimedReads(slots, taken = (lambdaNames + name.removePrefix("@")).toSet())
+  val arguments: String = (claim?.arguments ?: type.parameters.mapIndexed { index, parameter ->
+    parameter.callbackArgumentExpression(slots[index])
+  }).joinToString(", ")
   val call: String = if (omittable) "$name!($arguments)" else "$name($arguments)"
   val body: String = forwardCallbackResultBody(name, type, lambdaNames, call)
-  if (!claims) return body
-  val releases: String = type.parameters.withIndex()
-    .filter { (_, parameter) -> parameter.callbackWireCsharpType() == "IntPtr" }
-    .joinToString(" ") { (index, parameter) ->
-      val slot: String = lambdaNames[index]
-      (parameter as? BridgeType.BoundInterface)?.wire?.csharpReleaseUnsent(slot)
-        ?: "if ($slot != IntPtr.Zero) NugetMarshal.Dispose($slot);"
-    }
-  return "try { $body } finally { $releases }"
+  if (claim == null) return body
+  return "try { ${claim.reads} $body } finally { ${claim.releases} }"
 }
+
+/**
+ * A delegate's payload reads with every pointer slot claimed: [reads] copies each slot into a
+ * scratch local, zeroes the slot, then reads the copy into its own local, which [arguments] names
+ * (a by-value payload is passed as itself). [releases] frees, in the delegate's `finally`, the
+ * slots no read reached, each by its own kind ([slotRelease]).
+ */
+internal data class ForwardCallbackClaim(
+  val reads: String,
+  val arguments: List<String>,
+  val releases: String,
+)
+
+/**
+ * The claimed reads of these payloads in [slots], or null when nothing can be stranded and the
+ * delegate keeps its shipped text: an earlier read that throws (a value class whose `init` C#
+ * re-runs, a COM conversion) strands every later pointer, so any delegate with two pointer
+ * payloads claims, and so does one with a payload its own wire frees (ADR-245). Zeroed BEFORE the
+ * read: `Adopt` releases its pointer even when its conversion throws. [taken] are the names the
+ * delegate already uses.
+ */
+internal fun List<BridgeType>.claimedReads(
+  slots: List<String>,
+  taken: Set<String>,
+): ForwardCallbackClaim? {
+  val pointers: List<Int> = indices.filter { index -> this[index].callbackWireCsharpType() == "IntPtr" }
+  val owned: Boolean = any { payload -> payload.ownedSlotWire() != null }
+  if (pointers.size < 2 && !owned) return null
+  val names: MutableSet<String> = taken.toMutableSet()
+  fun mint(base: String): String = freshName(base, names).also { names += it }
+  val scratch: String = mint("nugetClaimed")
+  val reads: MutableList<String> = mutableListOf("IntPtr $scratch;")
+  val arguments: List<String> = mapIndexed { index, payload ->
+    if (index !in pointers) return@mapIndexed payload.callbackArgumentExpression(slots[index])
+    val value: String = mint("nugetPayload$index")
+    reads += "$scratch = ${slots[index]}; ${slots[index]} = IntPtr.Zero; " +
+      "var $value = ${payload.callbackArgumentExpression(scratch)};"
+    value
+  }
+  val releases: String = pointers.joinToString(" ") { index -> this[index].slotRelease(slots[index]) }
+  return ForwardCallbackClaim(reads.joinToString(" "), arguments, releases)
+}
+
+/** Frees an unread payload [slot]: a bound payload by its wire, any other as its `StableRef` box. */
+private fun BridgeType.slotRelease(slot: String): String =
+  (this as? BridgeType.BoundInterface)?.wire?.csharpReleaseUnsent(slot)
+    ?: "if ($slot != IntPtr.Zero) NugetMarshal.Dispose($slot);"
 
 /** [call]'s statement in the delegate, handing its result to the wire. */
 private fun forwardCallbackResultBody(
@@ -509,6 +542,8 @@ internal fun BridgeType.AsyncCallback.forwardAsyncBegin(): CirAsyncBegin =
   CirAsyncBegin(
     forwardAsyncBeginName(),
     parameters.map { parameter -> parameter.callbackWireCsharpType() },
+    // ADR-245: as a per-call delegate's thunk, a ctx miss frees such a payload by its wire.
+    slotReleases = parameters.slotReleases(),
   )
 
 /**
@@ -594,10 +629,12 @@ internal fun forwardAsyncCallbackRegistration(
   val callback: String = mint("callback")
   val awaitCtx: String = mint("awaitCtx")
   val token: String = mint("token")
+  // Claimed as a per-call delegate's payloads are ([claimedReads]), inside the started lambda.
+  val claim: ForwardCallbackClaim? = type.parameters.claimedReads(payloads, taken)
   val arguments: String = (
-      type.parameters.mapIndexed { index, parameter ->
+      (claim?.arguments ?: type.parameters.mapIndexed { index, parameter ->
         parameter.callbackArgumentExpression(payloads[index])
-      } + token
+      }) + token
       ).joinToString(", ")
   // ADR-215 lane C: a `T` result is stored as a `NugetBoxedTask<T>`, which `EndBoxed` reads.
   val begin: String = if (type.boxesIntoKotlin()) {
@@ -606,9 +643,13 @@ internal fun forwardAsyncCallbackRegistration(
     "NugetTasks.Begin"
   }
   val assertNonNull: String = if (type.nullable) "!" else ""
+  val call: String = "$name$assertNonNull($arguments)"
+  val start: String = if (claim == null) call else {
+    "{ try { ${claim.reads} return $call; } finally { ${claim.releases} } }"
+  }
   val delegate: String = "(${type.forwardAsyncBeginName()})(" +
       "(${(payloads + callback + awaitCtx).joinToString(", ")}) => " +
-      "$begin($token => $name$assertNonNull($arguments), $callback, $awaitCtx))"
+      "$begin($token => $start, $callback, $awaitCtx))"
   val register: String = "NugetTasks.Register($name, nameof($name), $delegate)"
   // ADR-239: a `null` suspend lambda registers nothing; the zero key is Kotlin's `null`.
   return if (type.nullable) "$name is null ? IntPtr.Zero : $register" else register

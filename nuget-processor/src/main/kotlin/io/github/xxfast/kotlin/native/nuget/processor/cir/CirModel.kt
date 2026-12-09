@@ -1051,6 +1051,8 @@ internal data class CirCallbackDelegate(
 internal data class CirAsyncBegin(
   val name: String,
   val payloadTypes: List<String>,
+  // ADR-245: as [CirCallbackDelegate.slotReleases], for this Begin's ctx miss.
+  val slotReleases: Map<Int, String> = emptyMap(),
 )
 
 /** ADR-210: one End thunk per result type; [invocation] reads the task handle `a0`. */
