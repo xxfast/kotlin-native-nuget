@@ -296,6 +296,12 @@ public class StructTests
     }
 
     [Fact]
+    public void AnExtensionReceiver_CarriesTheStructBothWays()
+    {
+        Assert.Equal(new Point(4.5f, -2.25f), new Point(1.5f, -2.25f).Offset(3f));
+    }
+
+    [Fact]
     public void ADataClassComponent_CarriesTheStruct()
     {
         using var sighting = new Sighting(new Point(5.5f, 6.5f), "Mylo");

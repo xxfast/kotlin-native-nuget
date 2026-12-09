@@ -181,3 +181,6 @@ class Perch(var spot: Point) {
 
 /** A struct as a data class component: the class stays a handle, the component crosses. */
 data class Sighting(val at: Point, val name: String)
+
+/** A struct receiver: a C# extension method on the CsWinRT struct. */
+fun Point.offset(dx: Float): Point = Point(x + dx, y)
