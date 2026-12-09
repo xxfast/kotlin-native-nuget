@@ -110,8 +110,15 @@ private class WinRTMemberPass(
 
   /** `Owner.Member` for every gated member, as a reference pattern. */
   private fun gatedReferences(): List<Regex> = bodies.flatMap { body ->
-    val type: String = body.type ?: return@flatMap emptyList()
-    body.members.filter { it.gated && it.name != type && !it.name.startsWith("extension(") }
+    // A gated generated type (a value class's record struct over a WinRT type) is named by its
+    // `global::`-qualified spelling wherever a member takes or returns it, a list of it included.
+    val types: List<Regex> = body.members
+      .filter { chunk -> chunk.gated && isTypeHead(lines[chunk.head]) }
+      .map { chunk ->
+        Regex("::(?:\\w+\\.)*" + Regex.escape(typeName(lines[chunk.head])) + "(?!\\w)")
+      }
+    val type: String = body.type ?: return@flatMap types
+    types + body.members.filter { it.gated && it.name != type && !it.name.startsWith("extension(") }
       .map { chunk -> Regex("(?<!\\w)" + Regex.escape("$type.${chunk.name}") + "(?!\\w)") }
   }
 
@@ -139,6 +146,14 @@ private class WinRTMemberPass(
         }
       }
     }.toMutableSet()
+    // A statement-level region that names a WinRT type itself.
+    keys += bodies.flatMap { body ->
+      body.members.filterNot { it.gated }.flatMap { chunk ->
+        (chunk.start until chunk.end).mapNotNull { index ->
+          statementRegion(chunk, index)?.key?.takeIf { mentions(index, index + 1) }
+        }
+      }
+    }
     val bridges: List<KeyedRegion> = regions.filter { it.key.startsWith(BRIDGE_KEY) }
     if (bridges.isNotEmpty() && bridges.all { it.key in keys || it.winrt }) {
       keys += regions.map { it.key }
@@ -193,7 +208,13 @@ private class WinRTMemberPass(
       }
       !type
     }
-    members.forEach { chunk -> chunk.gated = mentions(chunk.start, chunk.end) }
+    // A line inside a statement-level keyed region (a `CollectionReaders` row over a WinRT element)
+    // tags that region ([tagDependentRegions]), not the member: the floor keeps the helper.
+    members.forEach { chunk ->
+      chunk.gated = (chunk.start until chunk.end).any { index ->
+        statementRegion(chunk, index) == null && mentions(index, index + 1)
+      }
+    }
     gateDependents(members, owner?.substringAfterLast('.'))
     bodies += Body(members, indent, owner)
   }
@@ -342,9 +363,11 @@ private class WinRTMemberPass(
 
   private fun isExtern(chunk: Chunk): Boolean = " extern " in lines[chunk.head]
 
+  // A marker line is no code: a keyed region's key may spell a WinRT type
+  // (`helper:collection.<T>`).
   private fun mentions(start: Int, end: Int): Boolean = (start until end).any { index ->
     val line: String = lines[index]
-    !covered[index] && !isDoc(line) &&
+    !covered[index] && !isDoc(line) && !isMarker(line) &&
       ("NugetWinRT." in line || patterns.any { it.containsMatchIn(line) })
   }
 
