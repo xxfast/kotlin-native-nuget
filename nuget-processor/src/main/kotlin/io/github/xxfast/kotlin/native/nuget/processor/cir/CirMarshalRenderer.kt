@@ -1146,15 +1146,42 @@ internal fun StringBuilder.renderBytesHelper(helper: CirBytesHelper) {
   appendLine()
 }
 
+/**
+ * ADR-245 slice 5: a runtime collection read ([entry]) runs the library's own `size`, `get` or
+ * iterator, which can throw. The extern takes the trailing error slot, and [name], the wrapper
+ * every caller reads through, throws the Kotlin error, so a marshal helper's `catch` releases
+ * what it already read instead of the throw aborting the process.
+ */
+private fun StringBuilder.appendCheckedRead(
+  library: String,
+  entry: String,
+  returns: String,
+  name: String,
+  index: Boolean,
+) {
+  val parameters: String = if (index) "IntPtr handle, int index" else "IntPtr handle"
+  val arguments: String = if (index) "handle, index" else "handle"
+  appendLine(
+    "        [DllImport(\"$library\", CallingConvention = CallingConvention.Cdecl, " +
+      "EntryPoint = \"$entry\")]",
+  )
+  appendLine("        private static extern $returns ${name}OrFail($parameters, out IntPtr error);")
+  appendLine()
+  appendLine("        internal static $returns $name($parameters)")
+  appendLine("        {")
+  appendLine("            $returns value = ${name}OrFail($arguments, out IntPtr error);")
+  appendLine("            if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);")
+  appendLine("            NugetErrorNative.ClearManagedFault();")
+  appendLine("            return value;")
+  appendLine("        }")
+  appendLine()
+}
+
 internal fun StringBuilder.renderListHelper(helper: CirListHelper) {
   appendLine("    internal static class NugetListNative")
   appendLine("    {")
-  appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_list_count\")]")
-  appendLine("        internal static extern int Count(IntPtr handle);")
-  appendLine()
-  appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_list_get\")]")
-  appendLine("        internal static extern IntPtr Get(IntPtr handle, int index);")
-  appendLine()
+  appendCheckedRead(helper.libraryName, "nuget_list_count", "int", "Count", index = false)
+  appendCheckedRead(helper.libraryName, "nuget_list_get", "IntPtr", "Get", index = true)
   appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_list_create\")]")
   appendLine("        internal static extern IntPtr Create();")
   appendLine()
@@ -1171,15 +1198,9 @@ internal fun StringBuilder.renderListHelper(helper: CirListHelper) {
 internal fun StringBuilder.renderMapHelper(helper: CirMapHelper) {
   appendLine("    internal static class NugetMapNative")
   appendLine("    {")
-  appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_map_count\")]")
-  appendLine("        internal static extern int Count(IntPtr handle);")
-  appendLine()
-  appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_map_key_at\")]")
-  appendLine("        internal static extern IntPtr KeyAt(IntPtr handle, int index);")
-  appendLine()
-  appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_map_value_at\")]")
-  appendLine("        internal static extern IntPtr ValueAt(IntPtr handle, int index);")
-  appendLine()
+  appendCheckedRead(helper.libraryName, "nuget_map_count", "int", "Count", index = false)
+  appendCheckedRead(helper.libraryName, "nuget_map_key_at", "IntPtr", "KeyAt", index = true)
+  appendCheckedRead(helper.libraryName, "nuget_map_value_at", "IntPtr", "ValueAt", index = true)
   appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_map_create\")]")
   appendLine("        internal static extern IntPtr Create();")
   appendLine()
@@ -1195,12 +1216,8 @@ internal fun StringBuilder.renderMapHelper(helper: CirMapHelper) {
 internal fun StringBuilder.renderSetHelper(helper: CirSetHelper) {
   appendLine("    internal static class NugetSetNative")
   appendLine("    {")
-  appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_set_count\")]")
-  appendLine("        internal static extern int Count(IntPtr handle);")
-  appendLine()
-  appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_set_element_at\")]")
-  appendLine("        internal static extern IntPtr ElementAt(IntPtr handle, int index);")
-  appendLine()
+  appendCheckedRead(helper.libraryName, "nuget_set_count", "int", "Count", index = false)
+  appendCheckedRead(helper.libraryName, "nuget_set_element_at", "IntPtr", "ElementAt", index = true)
   appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_set_create\")]")
   appendLine("        internal static extern IntPtr Create();")
   appendLine()

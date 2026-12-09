@@ -169,15 +169,40 @@ public fun export_nuget_dispose(handle: COpaquePointer) {
   NugetHandles.release(handle)
 }
 
+/**
+ * ADR-245 slice 5: a collection read runs the library's own `size`, `get` or iterator, which can
+ * throw. The throw is written to [errorOut] as an error envelope (the stdlib rows, or the
+ * module's once it installed them) and [failed] is returned, so C# raises it as an exception
+ * instead of the uncaught throw aborting the host.
+ */
+private inline fun <T> nugetReadOrFail(errorOut: COpaquePointer?, failed: T, read: () -> T): T =
+  try {
+    read()
+  } catch (e: Throwable) {
+    errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value =
+      NugetHandles.retain(buildError(e, ::nugetRuntimeMappedType))
+    failed
+  }
+
+/** [nugetReadOrFail] for one element, boxed as its own handle (null stays the null pointer). */
+private inline fun nugetElementOrFail(
+  errorOut: COpaquePointer?,
+  read: () -> Any?,
+): COpaquePointer? =
+  nugetReadOrFail(errorOut, null) { read()?.let { element -> NugetHandles.retain(element) } }
+
 @NugetRuntimeApi
 @CName("nuget_list_count")
-public fun export_nuget_list_count(handle: COpaquePointer): Int =
-  handle.asStableRef<List<*>>().get().size
+public fun export_nuget_list_count(handle: COpaquePointer, errorOut: COpaquePointer?): Int =
+  nugetReadOrFail(errorOut, 0) { handle.asStableRef<List<*>>().get().size }
 
 @NugetRuntimeApi
 @CName("nuget_list_get")
-public fun export_nuget_list_get(handle: COpaquePointer, index: Int): COpaquePointer? =
-  handle.asStableRef<List<*>>().get()[index]?.let { NugetHandles.retain(it) }
+public fun export_nuget_list_get(
+  handle: COpaquePointer,
+  index: Int,
+  errorOut: COpaquePointer?,
+): COpaquePointer? = nugetElementOrFail(errorOut) { handle.asStableRef<List<*>>().get()[index] }
 
 @NugetRuntimeApi
 @CName("nuget_list_create")
@@ -221,13 +246,17 @@ public fun export_nuget_bytes_copy(handle: COpaquePointer, dest: CPointer<ByteVa
 
 @NugetRuntimeApi
 @CName("nuget_set_count")
-public fun export_nuget_set_count(handle: COpaquePointer): Int =
-  handle.asStableRef<Set<*>>().get().size
+public fun export_nuget_set_count(handle: COpaquePointer, errorOut: COpaquePointer?): Int =
+  nugetReadOrFail(errorOut, 0) { handle.asStableRef<Set<*>>().get().size }
 
 @NugetRuntimeApi
 @CName("nuget_set_element_at")
-public fun export_nuget_set_element_at(handle: COpaquePointer, index: Int): COpaquePointer? =
-  handle.asStableRef<Set<*>>().get().toList()[index]?.let { NugetHandles.retain(it) }
+public fun export_nuget_set_element_at(
+  handle: COpaquePointer,
+  index: Int,
+  errorOut: COpaquePointer?,
+): COpaquePointer? =
+  nugetElementOrFail(errorOut) { handle.asStableRef<Set<*>>().get().toList()[index] }
 
 @NugetRuntimeApi
 @CName("nuget_set_create")
@@ -241,18 +270,26 @@ public fun export_nuget_set_add(handle: COpaquePointer, element: COpaquePointer?
 
 @NugetRuntimeApi
 @CName("nuget_map_count")
-public fun export_nuget_map_count(handle: COpaquePointer): Int =
-  handle.asStableRef<Map<*, *>>().get().size
+public fun export_nuget_map_count(handle: COpaquePointer, errorOut: COpaquePointer?): Int =
+  nugetReadOrFail(errorOut, 0) { handle.asStableRef<Map<*, *>>().get().size }
 
 @NugetRuntimeApi
 @CName("nuget_map_key_at")
-public fun export_nuget_map_key_at(handle: COpaquePointer, index: Int): COpaquePointer? =
-  handle.asStableRef<Map<*, *>>().get().keys.toList()[index]?.let { NugetHandles.retain(it) }
+public fun export_nuget_map_key_at(
+  handle: COpaquePointer,
+  index: Int,
+  errorOut: COpaquePointer?,
+): COpaquePointer? =
+  nugetElementOrFail(errorOut) { handle.asStableRef<Map<*, *>>().get().keys.toList()[index] }
 
 @NugetRuntimeApi
 @CName("nuget_map_value_at")
-public fun export_nuget_map_value_at(handle: COpaquePointer, index: Int): COpaquePointer? =
-  handle.asStableRef<Map<*, *>>().get().values.toList()[index]?.let { NugetHandles.retain(it) }
+public fun export_nuget_map_value_at(
+  handle: COpaquePointer,
+  index: Int,
+  errorOut: COpaquePointer?,
+): COpaquePointer? =
+  nugetElementOrFail(errorOut) { handle.asStableRef<Map<*, *>>().get().values.toList()[index] }
 
 @NugetRuntimeApi
 @CName("nuget_map_create")
