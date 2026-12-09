@@ -95,6 +95,11 @@ class Tier1WinRTStructTest {
       "NugetWinRT.ToBytes(size)" in member(cs, "Area("),
       "expected the write in Area:\n${member(cs, "Area(")}",
     )
+    // A value class over a struct reaches the struct through its own property, then its bytes.
+    val mark: String = member(cs, "Mark(")
+    listOf("NugetWinRT.ToBytes(spot.At)", "NugetWinRT.FromBytes<$POINT>(").forEach { expected ->
+      assertTrue(expected in mark, "expected `$expected` in Mark:\n$mark")
+    }
     // A nullable element's bytes are minted once, from its present value: `nugetCompileInterop`'s
     // nullable analysis refuses a second read through a `byte[]?` (CS8604).
     assertTrue(
@@ -363,6 +368,13 @@ class Tier1WinRTStructTest {
       }
 
       data class Sighting(val at: Point, val name: String)
+
+      @JvmInline
+      value class Spot(val at: Point)
+
+      class Easel {
+        fun mark(spot: Spot): Spot = spot
+      }
 
       object Registry {
         var origin: Point = Point(0f, 0f)
