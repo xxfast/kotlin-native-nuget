@@ -1169,7 +1169,9 @@ private fun StringBuilder.appendCheckedRead(
   appendLine()
   appendLine("        internal static $returns $name($parameters)")
   appendLine("        {")
-  appendLine("            $returns value = ${name}OrFail($arguments, out IntPtr error);")
+  // Zeroed here too, so `[module: SkipLocalsInit]` cannot leave a stale slot behind.
+  appendLine("            IntPtr error = IntPtr.Zero;")
+  appendLine("            $returns value = ${name}OrFail($arguments, out error);")
   appendLine("            if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);")
   appendLine("            NugetErrorNative.ClearManagedFault();")
   appendLine("            return value;")
