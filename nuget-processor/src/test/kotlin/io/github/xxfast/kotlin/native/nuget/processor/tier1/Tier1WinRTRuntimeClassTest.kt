@@ -570,6 +570,8 @@ class Tier1WinRTRuntimeClassTest {
 
           class Desk {
             fun command(): IStorageProviderUICommand = error("none")
+            fun commands(): List<IStorageProviderUICommand> = error("none")
+            fun take(command: IStorageProviderUICommand) {}
             fun link(): Uri = error("none")
             fun closer(): IClosable = error("none")
           }
@@ -587,6 +589,13 @@ class Tier1WinRTRuntimeClassTest {
       command != null && "not public in the pinned C# Windows SDK references" in command,
       "expected `command` skipped with the absent reason; kspWarnings=${result.kspWarnings}",
     )
+    for (member in listOf("commands", "take")) {
+      val skip: String? = skipped(member, "WINRT_HIDDEN_FROM_CSHARP")
+      assertTrue(
+        skip != null && "not public in the pinned C# Windows SDK references" in skip,
+        "expected `$member` skipped with the absent reason; kspWarnings=${result.kspWarnings}",
+      )
+    }
     assertTrue(
       skipped("closer", "WINRT_UNSUPPORTED_SHAPE") != null,
       "expected `closer` to keep its code; kspWarnings=${result.kspWarnings}",
