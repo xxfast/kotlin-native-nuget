@@ -6939,17 +6939,20 @@ internal fun BridgeType.unsupportedTypeDetail(): String? = winrtHiddenDetail() ?
  * so `List<IStorageProviderUICommand>` names its element and the reason too.
  */
 internal fun BridgeType.winrtHiddenDetail(): String? {
-  if (skipReason() != ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP) return null
   val unwrapped: BridgeType = unwrapNullable()
   val candidates: List<BridgeType?> = (unwrapped as? BridgeType.Collection)
     ?.let { collection -> listOf(collection.element, collection.key, collection.value) }
     ?: listOf(unwrapped)
-  return candidates
+  val hidden: BridgeType.Unsupported = candidates
     .mapNotNull { candidate -> candidate?.unwrapNullable() as? BridgeType.Unsupported }
     .firstOrNull { unsupported ->
       unsupported.boundRefusal == ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP
     }
-    ?.let { hidden -> "${hidden.rendered}$GENERIC_REFUSAL_SEPARATOR${hidden.reason}" }
+    ?: return null
+  // Only when the hidden type is what skipped the whole type (a map's other slot may fail first);
+  // asked last, so a type with no hidden component never reaches [skipReason].
+  if (skipReason() != ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP) return null
+  return "${hidden.rendered}$GENERIC_REFUSAL_SEPARATOR${hidden.reason}"
 }
 
 /**
