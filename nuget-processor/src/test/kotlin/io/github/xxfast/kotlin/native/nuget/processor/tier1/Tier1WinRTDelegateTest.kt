@@ -219,7 +219,7 @@ class Tier1WinRTDelegateTest {
 
   /**
    * Every position a delegate does not cross at is a named skip, never a generator failure: a
-   * collection, a `Flow`, a `suspend` member, a lambda payload or result, a receiver
+   * collection, a `Flow`, a `suspend` member's result, a lambda payload or result, a receiver
    * and a value class.
    */
   @Test
@@ -239,7 +239,6 @@ class Tier1WinRTDelegateTest {
             fun queued(): List<FedHandler> = emptyList()
             fun named(): Map<String, FedHandler> = emptyMap()
             fun stream(): Flow<FedHandler> = emptyFlow()
-            suspend fun later(handler: FedHandler) { handler() }
             suspend fun made(): FedHandler = FedHandler { }
             fun through(pass: (FedHandler) -> Unit) { pass(FedHandler { }) }
             fun maker(): () -> FedHandler = { FedHandler { } }
@@ -262,7 +261,7 @@ class Tier1WinRTDelegateTest {
       "expected no generator failure; kspWarnings=${result.kspWarnings}",
     )
     listOf(
-      "Bowl.queue", "Bowl.queued", "Bowl.named", "Bowl.stream", "Bowl.later", "Bowl.made",
+      "Bowl.queue", "Bowl.queued", "Bowl.named", "Bowl.stream", "Bowl.made",
       "Bowl.through", "Bowl.maker", "poke",
     ).forEach { member ->
       assertTrue(
@@ -485,6 +484,79 @@ class Tier1WinRTDelegateTest {
     val floor: String = floorText(result.generatedCSharp)
     assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
     assertTrue("public static string Title()" in floor, "expected the plain member to stay:\n$floor")
+    gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * #635 review 12: a `suspend` member and a `Flow`-returning member take a delegate, as they take
+   * a plain lambda. It crosses as the minted function handle on the route's own wire slot, and
+   * Kotlin reads it into the SAM constructor before the coroutine launches, so the C# wrapper may
+   * go the moment the extern returns. A delegate returned from a `suspend` member stays refused.
+   */
+  @Test
+  fun `a suspend member and a Flow member take a delegate, read before the launch`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegateasync
+
+          import kotlinx.coroutines.flow.Flow
+          import kotlinx.coroutines.flow.emptyFlow
+          import windows.pets.AskHandler
+          import windows.pets.FedHandler
+
+          class Bowl {
+            fun title(): String = "Mylo"
+            suspend fun later(handler: FedHandler) { handler() }
+            suspend fun maybe(handler: AskHandler?, count: Int): Boolean = handler != null
+            fun stream(handler: FedHandler): Flow<Int> = emptyFlow()
+            suspend fun made(): FedHandler = FedHandler { }
+          }
+
+          suspend fun soon(handler: FedHandler) { handler() }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(ROWS),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(stubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val skipped: List<String> = result.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
+    assertTrue(
+      skipped.size == 1 && "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in skipped.single() &&
+        "Bowl.made" in skipped.single(),
+      "expected only Bowl.made skipped, naming the delegate; skipped=$skipped",
+    )
+    val kotlin: String = result.generated
+    mapOf(
+      "__bowl_later_async" to "windows.pets.FedHandler(nugetUncheckedCast(",
+      "__bowl_maybe_async" to "windows.pets.AskHandler(nugetUncheckedCast(",
+      "__bowl_stream_collect" to "windows.pets.FedHandler(nugetUncheckedCast(",
+      "__soon_async" to "windows.pets.FedHandler(nugetUncheckedCast(",
+    ).forEach { (suffix, read) ->
+      val export: String = export(kotlin, suffix)
+      val at: Int = export.indexOf(read)
+      val launch: Int = export.indexOf("ForCSharp(")
+      assertTrue(
+        at in 0 until launch && "handlerPtr" !in export,
+        "expected `$read` before the launch in $suffix, and no per-call pair:\n$export",
+      )
+    }
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "LaterAsync($FED handler",
+      "MaybeAsync($ASK? handler, int count",
+      "Stream($FED handler",
+      "SoonAsync($FED handler",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    val floor: String = floorText(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
+    assertTrue("public string Title()" in floor, "expected the plain member to stay:\n$floor")
     gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
       assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
     }
