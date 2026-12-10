@@ -88,10 +88,85 @@ public class StructLeakTests
             _ = perch.Lookup(new Dictionary<SizeInt32, string> { [new SizeInt32(640, 480)] = "mylo" });
             _ = perch.CountPresent(perch.Maybes());
             _ = new Point(1, 2).Offset(3);
+            _ = new Point(1, 2).Horizontal;
+            _ = ((Point?)new Point(1, 2)).HasLocation;
+            _ = ((Point?)null).HasLocation;
             using var sighting = new Sighting(new Point(5, 6), "Mylo");
             _ = sighting.At;
+            using var copied = sighting.Copy(at: new Point(7, 8));
+            _ = perch.Place(new Point(1, 2));
+            _ = perch.MaybePlace(new Point(1, 2));
+            _ = perch.MaybePlace(null);
         }
         return Task.CompletedTask;
+    }
+
+    // A refused input: a map entry whose value fails its null guard (directly, or inside a nested
+    // collection) after its struct key's bytes handle is minted, and a source that throws on its
+    // second element, a list's or either side of a map's, after the first one crossed.
+    [Fact]
+    public Task RefusedInputs_ReturnLiveHandlesToBaseline() => AssertNoHandleLeakAsync(Refused);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task Refused()
+    {
+        using var perch = new Perch(new Point(1, 2));
+        var size = new SizeInt32(640, 480);
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.Throws<ArgumentNullException>(
+                () => perch.Lookup(new Dictionary<SizeInt32, string> { [size] = null! }));
+            Assert.Throws<ArgumentNullException>(
+                () => perch.FrameCount(new Dictionary<SizeInt32, IReadOnlyList<string>> { [size] = ["a", null!] }));
+            Assert.Throws<InvalidOperationException>(
+                () => perch.TotalArea(new ThrowsOnSecond<SizeInt32>(size)));
+            Assert.Throws<InvalidOperationException>(
+                () => perch.IndexArea(new ThrowingMap<string, SizeInt32>(new("a", size))));
+            Assert.Throws<InvalidOperationException>(
+                () => perch.Lookup(new ThrowingMap<SizeInt32, string>(new(size, "a"))));
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>A two-element source that yields its first element, then throws.</summary>
+    private sealed class ThrowsOnSecond<T>(T first) : IReadOnlyList<T>
+    {
+        public int Count => 2;
+
+        public T this[int index] => index == 0 ? first : throw new InvalidOperationException("second");
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            yield return first;
+            throw new InvalidOperationException("second");
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>A two-entry map that yields its first entry, then throws.</summary>
+    private sealed class ThrowingMap<TKey, TValue>(KeyValuePair<TKey, TValue> first)
+        : IReadOnlyDictionary<TKey, TValue>
+    {
+        public int Count => 2;
+
+        public TValue this[TKey key] => throw new InvalidOperationException("second");
+
+        public IEnumerable<TKey> Keys => throw new InvalidOperationException("second");
+
+        public IEnumerable<TValue> Values => throw new InvalidOperationException("second");
+
+        public bool ContainsKey(TKey key) => throw new InvalidOperationException("second");
+
+        public bool TryGetValue(TKey key, out TValue value) => throw new InvalidOperationException("second");
+
+        public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
+        {
+            yield return first;
+            throw new InvalidOperationException("second");
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     // Release sites: the gated `Factories`, `Boxers` and `KotlinTypes` rows (box and unbox

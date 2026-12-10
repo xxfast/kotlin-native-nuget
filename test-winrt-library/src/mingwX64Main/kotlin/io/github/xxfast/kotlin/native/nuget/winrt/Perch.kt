@@ -9,8 +9,13 @@ import windows.devices.gpio.GpioChangeRecord
 import windows.devices.gpio.GpioPinEdge
 import windows.foundation.Point
 import windows.foundation.Rect
+import windows.foundation.numerics.Matrix3x2
 import windows.foundation.numerics.Matrix4x4
+import windows.foundation.numerics.Plane
+import windows.foundation.numerics.Quaternion
+import windows.foundation.numerics.Vector2
 import windows.foundation.numerics.Vector3
+import windows.foundation.numerics.Vector4
 import windows.graphics.SizeInt32
 import windows.graphics.directx.DirectXPixelFormat
 import windows.graphics.directx.direct3d11.Direct3DMultisampleDescription
@@ -94,7 +99,32 @@ class Perch(var spot: Point) {
   fun transform(): Matrix4x4 =
     Matrix4x4(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f, 10f, 11f, 12f, 13f, 14f, 15f, 16f)
 
-  fun trace(matrix: Matrix4x4): Float = matrix.m11 + matrix.m22 + matrix.m33 + matrix.m44
+  /** Every field read by name, so a transposed or reordered read shows. */
+  fun matrixText(matrix: Matrix4x4): String = with(matrix) {
+    listOf(m11, m12, m13, m14, m21, m22, m23, m24, m31, m32, m33, m34, m41, m42, m43, m44)
+  }.joinToString(",")
+
+  fun skew(): Matrix3x2 = Matrix3x2(1f, 2f, 3f, 4f, 5f, 6f)
+
+  fun skewText(matrix: Matrix3x2): String =
+    with(matrix) { listOf(m11, m12, m21, m22, m31, m32) }.joinToString(",")
+
+  fun ground(): Plane = Plane(Vector3(1f, 2f, 3f), 4f)
+
+  fun groundText(plane: Plane): String =
+    with(plane) { listOf(normal.x, normal.y, normal.z, d) }.joinToString(",")
+
+  fun turn(): Quaternion = Quaternion(1f, 2f, 3f, 4f)
+
+  fun turnText(turn: Quaternion): String = with(turn) { listOf(x, y, z, w) }.joinToString(",")
+
+  fun flat(): Vector2 = Vector2(1f, 2f)
+
+  fun flatText(vector: Vector2): String = "${vector.x},${vector.y}"
+
+  fun wide(): Vector4 = Vector4(1f, 2f, 3f, 4f)
+
+  fun wideText(vector: Vector4): String = with(vector) { listOf(x, y, z, w) }.joinToString(",")
 
   /** A `TimeSpan` and an enum field. */
   fun edge(): GpioChangeRecord = GpioChangeRecord(1234.milliseconds, GpioPinEdge.RisingEdge)
@@ -110,6 +140,12 @@ class Perch(var spot: Point) {
 
   fun isPresent(spot: Point?): Boolean = spot != null
 
+  /** A defaulted struct: C# omits it as `Point? = null`. */
+  fun place(at: Point = Point(1f, 2f), label: String = "here"): String = "$label@${at.x},${at.y}"
+
+  /** A defaulted nullable struct: `KotlinOptional<Point?>`, so an explicit null is not unset. */
+  fun maybePlace(at: Point? = Point(3f, 4f)): String = at?.let { "${it.x},${it.y}" } ?: "none"
+
   fun sizes(): List<SizeInt32> = listOf(SizeInt32(1, 2), SizeInt32(3, 4))
 
   fun totalArea(sizes: List<SizeInt32>): Int = sizes.sumOf { it.width * it.height }
@@ -124,6 +160,12 @@ class Perch(var spot: Point) {
   fun named(): Map<String, SizeInt32> = mapOf("oreo" to SizeInt32(11, 12))
 
   fun lookup(frames: Map<SizeInt32, String>): String? = frames[SizeInt32(640, 480)]
+
+  /** A struct value beside a string key, so the value side mints the handle. */
+  fun indexArea(index: Map<String, SizeInt32>): Int = index.values.sumOf { it.width * it.height }
+
+  /** A struct key beside a nested collection value, which can throw after the key is minted. */
+  fun frameCount(frames: Map<SizeInt32, List<String>>): Int = frames.values.sumOf { it.size }
 
   fun maybes(): List<SizeInt32?> = listOf(SizeInt32(7, 8), null)
 
@@ -184,3 +226,8 @@ data class Sighting(val at: Point, val name: String)
 
 /** A struct receiver: a C# extension method on the CsWinRT struct. */
 fun Point.offset(dx: Float): Point = Point(x + dx, y)
+
+/** Struct receivers of extension properties: C# 14 `extension(Point)` and `extension(Point?)`. */
+val Point.horizontal: Float get() = x
+
+val Point?.hasLocation: Boolean get() = this != null

@@ -5,6 +5,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeCla
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -243,6 +244,274 @@ class Tier1WinRTStructTest {
   }
 
   /**
+   * A string constant whose text spells a WinRT type is no reference to it: it stays on the floor,
+   * and it keeps no erased rows for the struct or enum whose every member skipped.
+   */
+  @Test
+  fun `a string constant spelling a WinRT type is not a reference to it`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtliteral
+
+          import windows.graphics.SizeInt32
+          import windows.media.core.MediaSourceState
+          import windows.security.cryptography.certificates.ChainValidationResult
+
+          const val STRUCT_EXAMPLE: String = "$SIZE"
+          const val ENUM_EXAMPLE: String = "$VERDICT"
+
+          class Desk {
+            fun title(): String = "Mylo"
+            fun boxed(): Any = SizeInt32(1, 2)
+            fun first(size: SizeInt32, state: MediaSourceState): Int = 0
+            fun second(verdict: ChainValidationResult, state: MediaSourceState): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    val cs: String = code(result.generatedCSharp)
+    listOf(SIZE, VERDICT).forEach { spelling ->
+      assertTrue("[typeof($spelling)]" !in cs, "expected no row for `$spelling`:\n$cs")
+    }
+    val floor: String = floorText(result.generatedCSharp)
+    listOf("StructExample = \"$SIZE\"", "EnumExample = \"$VERDICT\"").forEach { constant ->
+      assertTrue(constant in floor, "expected `$constant` on the floor:\n$floor")
+    }
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * A defaulted parameter keeps its struct: a non-null one and a nullable one, a data class's
+   * `copy`, a constructor's and a `suspend` function's, and (the same default route) a value class
+   * over a `ByteArray` or a `List` that is no WinRT type, nullable too.
+   */
+  @Test
+  fun `a defaulted struct or bytes value class parameter keeps its parameter`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdefault
+
+          import windows.foundation.Point
+
+          data class Sighting(val at: Point, val name: String)
+
+          class Mat(at: Point = Point(0f, 0f), val label: String = "x") {
+            val across: Float = at.x
+          }
+
+          @JvmInline
+          value class Print(val bytes: ByteArray)
+
+          @JvmInline
+          value class Tags(val all: List<String>)
+
+          class Easel {
+            fun place(at: Point = Point(0f, 0f), label: String = "x"): String = label
+            fun maybePlace(at: Point? = null): Boolean = at != null
+            fun stamp(print: Print = Print(byteArrayOf(1))): Int = print.bytes.size
+            fun maybeStamp(print: Print? = Print(byteArrayOf(2))): Int = print?.bytes?.size ?: 0
+            fun tag(tags: Tags = Tags(listOf("a"))): Int = tags.all.size
+            suspend fun later(at: Point = Point(0f, 0f)): Float = at.x
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      Regex("""public [^\n]*\bCopy\([^)\n]*$POINT\?? at\b"""),
+      Regex("""public string Place\([^)\n]*$POINT\?? at\b"""),
+      // A nullable parameter's default is any value, so it rides `KotlinOptional<Point?>`.
+      Regex("""public bool MaybePlace\([^)\n]*KotlinOptional<$POINT\?> at\b"""),
+      Regex("""public int Stamp\([^)\n]*Print\?? print\b"""),
+      Regex("""public int MaybeStamp\([^)\n]*KotlinOptional<global::Interop.Print\?> print\b"""),
+      Regex("""public int Tag\([^)\n]*Tags\?? tags\b"""),
+      Regex("""public Mat\([^)\n]*$POINT\?? at\b"""),
+      // The legacy `suspend` route keeps a defaulted WIRE value class required, as it does a
+      // non-null collection or a `T`: it has no unset encoding there (`legacyWidenedIndices`).
+      Regex("""public Task<float> LaterAsync\($POINT at\b"""),
+    ).forEach { head -> assertTrue(head.containsMatchIn(cs), "expected `$head` in the C#:\n$cs") }
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * An extension property binds on a struct receiver as an extension function does, a nullable
+   * receiver included, and a `Point` and a `Point?` property of one name both bind: they are two
+   * C# receivers, as `Int` and `Int?` are.
+   */
+  @Test
+  fun `an extension property binds on a struct receiver`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtstructprop
+
+          import windows.foundation.Point
+
+          val Point.horizontal: Float get() = x
+          val Point?.hasLocation: Boolean get() = this != null
+          val Point.label: String get() = "point"
+          // One JVM signature with the line above, where the harness compiles; one per receiver in C#.
+          @get:JvmName("maybeLabel")
+          val Point?.label: String get() = "maybe"
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    val skipped: List<String> = result.kspWarnings.filter { "[nuget:SKIPPED_" in it }
+    assertTrue(skipped.isEmpty(), "expected every property to bind; skipped=$skipped")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "extension($POINT receiver)",
+      "extension($POINT? receiver)",
+      "public float Horizontal",
+      "public bool HasLocation",
+    ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    assertTrue(Regex("""public string Label\b""").findAll(cs).count() == 2, "expected two `Label`s:\n$cs")
+    gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * ADR-246 rule (a): the bytes machinery a struct alone needs is Windows-only, so the floor of a
+   * module whose only bytes use is a struct is the floor of the same module without it. An
+   * ordinary `ByteArray` member, or bytes at an erased position, keeps the machinery on the floor.
+   */
+  @Test
+  fun `the bytes machinery a struct alone needs stays off the floor`() {
+    fun floorOf(vararg members: String): String {
+      val result: Tier1Result = Tier1Harness.run(
+        sources = mapOf(
+          "Fixture.kt" to """
+            package tier1.winrtbytesfloor
+
+            import kotlinx.coroutines.flow.Flow
+            import kotlinx.coroutines.flow.emptyFlow
+            import windows.foundation.Point
+
+            class Desk {
+              fun title(): String = "Mylo"
+              ${members.joinToString("\n              ")}
+            }
+          """.trimIndent(),
+        ),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(TABLE),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+      assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+      gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
+        assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+      }
+      return floorText(result.generatedCSharp)
+    }
+    val point = "fun spot(): Point = Point(1f, 2f)"
+    // Classified, then skipped for its other type: no bound member names the struct.
+    val unbound = "fun first(at: Point, state: windows.media.core.MediaSourceState): Int = 0"
+    val structOnly: String = floorOf(point)
+    val skipped: String = floorOf(unbound)
+    listOf("ReadBytes", "CreateBytes", "NugetBytesNative", "typeof(byte[])", "is byte[]").forEach { token ->
+      assertTrue(token !in structOnly, "expected no `$token` on the floor:\n$structOnly")
+      assertTrue(token !in skipped, "expected no `$token` on the unbound floor:\n$skipped")
+    }
+    // Blank lines aside: a gated member leaves the blank line that separated it.
+    fun String.text(): String = lines().filter { line -> line.isNotBlank() }.joinToString("\n")
+    assertEquals(
+      floorOf().text(), structOnly.text(), "expected the floor of the module without the struct",
+    )
+    val raw = "fun raw(): ByteArray = byteArrayOf(1)"
+    listOf(floorOf(point, raw), floorOf(unbound, raw)).forEach { ordinary ->
+      listOf("ReadBytes", "NugetBytesNative").forEach { token ->
+        assertTrue(token in ordinary, "expected `$token` on the floor:\n$ordinary")
+      }
+    }
+    val erased: String = floorOf(point, "fun chunks(): Flow<ByteArray> = emptyFlow()")
+    assertTrue("typeof(byte[])" in erased, "expected the erased bytes arm on the floor:\n$erased")
+  }
+
+  /**
+   * A nullable struct refused for its own reason is refused for that reason, at a parameter, a
+   * return and a property, not as a nullable input: the same code and type its non-null twin gets.
+   * So is a nullable enum, interface or runtime class refused for its own.
+   */
+  @Test
+  fun `a nullable refused struct keeps its own skip reason`() {
+    val size = "windows.graphics.SizeInt32"
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtnullablerefusal
+
+          class Booth {
+            fun title(): String = "Mylo"
+            fun take(entry: windows.storage.search.SortEntry?): Boolean = entry != null
+            fun give(): windows.storage.search.SortEntry? = null
+            var held: windows.storage.search.SortEntry? = null
+            fun pad(thickness: microsoft.ui.xaml.Thickness?): Boolean = thickness != null
+            fun window(size: $size?): Boolean = size != null
+            fun unnamed(state: windows.media.core.MediaSourceState?): Boolean = state != null
+            fun closable(closable: windows.foundation.IClosable?): Boolean = closable != null
+            fun link(uri: windows.foundation.Uri?): Boolean = uri != null
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(
+          TABLE + Triple(size, "STRUCT", "Windows.Graphics.SizeInt32"),
+          hidden = mapOf(size to "ACTIVATION", "windows.foundation.Uri" to "ACTIVATION"),
+        ),
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    listOf(
+      Triple("take", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("give", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("held", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("pad", "SKIPPED_WINRT_UNDECLARED_PROJECTION", "Thickness"),
+      Triple("window", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "SizeInt32"),
+      // The other kinds: an unnamed enum and an interface with no projection to adopt it through.
+      Triple("unnamed", "SKIPPED_WINRT_UNNAMED_TYPE", "MediaSourceState"),
+      Triple("closable", "SKIPPED_WINRT_UNSUPPORTED_SHAPE", "IClosable"),
+      // And a runtime class the table hides.
+      Triple("link", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "Uri"),
+    ).forEach { (member, code, type) ->
+      val warning: String? = result.kspWarnings.firstOrNull { "Booth.$member" in it }
+      assertTrue(
+        warning != null && "[nuget:$code]" in warning && type in warning,
+        "expected $code naming $type for Booth.$member; got: $warning",
+      )
+    }
+  }
+
+  /**
    * The base's async and collection shape matrix (`suspend`, `Flow` sources, nested and keyed
    * collections, `Result`, `Any`, `suspend` and collection lambdas, at a class, companion, object,
    * value class, interface, top level and extension) over a struct, mixed with a second one: every
@@ -354,6 +623,66 @@ class Tier1WinRTStructTest {
     )
   }
 
+  /**
+   * Review of #632: `ABSENT` (a `Windows.*` type the pinned C# references lack) refuses a struct
+   * only after every other refusal, so a non-blittable struct or a contract marker keeps its own
+   * code; `ACTIVATION` still refuses first. A CsWinRT-mapped numerics struct is absent from the
+   * references by name (it is `System.Numerics.Vector3` there) and still crosses, as `Uri` does.
+   */
+  @Test
+  fun `an ABSENT struct skips after every other refusal and a mapped one still crosses`() {
+    val rows: Map<String, Pair<String, String>> = mapOf(
+      "windows.graphics.SizeInt32" to ("Windows.Graphics.SizeInt32" to "ABSENT"),
+      "windows.storage.search.SortEntry" to ("Windows.Storage.Search.SortEntry" to "ABSENT"),
+      "windows.foundation.FoundationContract" to
+        ("Windows.Foundation.FoundationContract" to "ABSENT"),
+      "windows.foundation.numerics.Vector3" to
+        ("Windows.Foundation.Numerics.Vector3" to "ABSENT"),
+      "windows.web.http.HttpProgress" to ("Windows.Web.Http.HttpProgress" to "ACTIVATION"),
+    )
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtabsent
+
+          class Booth {
+            fun title(): String = "Mylo"
+            fun window(): windows.graphics.SizeInt32 = windows.graphics.SizeInt32(1, 2)
+            fun sorts(entry: windows.storage.search.SortEntry): Int = 0
+            fun contract(): windows.foundation.FoundationContract = error("none")
+            fun heading(): windows.foundation.numerics.Vector3 = error("none")
+            fun progress(): windows.web.http.HttpProgress = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(
+          TABLE + rows.map { (kotlin, row) -> Triple(kotlin, "STRUCT", row.first) },
+          hidden = rows.mapValues { (_, row) -> row.second },
+        ),
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    listOf(
+      Triple("window", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "not public in the pinned"),
+      Triple("sorts", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("contract", "SKIPPED_WINRT_UNSUPPORTED_SHAPE", "FoundationContract"),
+      Triple("progress", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "statics or factory"),
+    ).forEach { (member, code, names) ->
+      val warning: String? = result.kspWarnings.firstOrNull { "Booth.$member" in it }
+      assertTrue(
+        warning != null && "[nuget:$code]" in warning && names in warning,
+        "expected $code with `$names` for Booth.$member; got: $warning",
+      )
+    }
+    assertTrue(
+      result.kspWarnings.none { "Booth.heading" in it },
+      "expected the mapped struct to cross; kspWarnings=${result.kspWarnings}",
+    )
+    assertTrue("$VECTOR Heading()" in code(result.generatedCSharp), "expected Heading to bind")
+  }
+
   private fun assertSkipped(
     code: String,
     member: String,
@@ -425,6 +754,7 @@ class Tier1WinRTStructTest {
     const val VECTOR = "global::System.Numerics.Vector3"
     const val STATS = "global::Windows.Networking.Sockets.BandwidthStatistics"
     const val PROGRESS = "global::Windows.Media.Import.PhotoImportProgress"
+    const val VERDICT = "global::Windows.Security.Cryptography.Certificates.ChainValidationResult"
 
     /** Every position a struct reaches, over a plain, a mapped and a `b1` struct. */
     val source: String =

@@ -159,7 +159,15 @@ internal sealed interface ForwardPropertyReceiver {
     val owner: String,
     val generic: ForwardGenericOwner? = null,
   ) : ForwardPropertyReceiver
-  data class Value(val type: BridgeType) : ForwardPropertyReceiver
+  /**
+   * [view]: ADR-245 decision 9, set for a WinRT struct receiver. [type] is then the bytes it is
+   * planned as, which every encoder reads; only the public spelling and the edge conversions read
+   * the view, as a parameter's does.
+   */
+  data class Value(
+    val type: BridgeType,
+    val view: ForwardValueClassView? = null,
+  ) : ForwardPropertyReceiver
   data class Static(val owner: String?) : ForwardPropertyReceiver
 
   /**

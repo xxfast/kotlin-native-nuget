@@ -154,7 +154,31 @@ public class StructTests
         Assert.Equal(new Vector3(1, 2, 3), perch.Heading());
         Assert.Equal("4.0,5.0,6.0", perch.HeadingText(new Vector3(4, 5, 6)));
         Assert.Equal(new Matrix4x4(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), perch.Transform());
-        Assert.Equal(34f, perch.Trace(new Matrix4x4(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)));
+        // Kotlin reads each field by name, so a transposed matrix (`M12` for `M21`) shows.
+        Assert.Equal(
+            "1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0,14.0,15.0,16.0",
+            perch.MatrixText(new Matrix4x4(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)));
+    }
+
+    /// <summary>
+    /// The other mapped numerics, every field distinct: Kotlin builds each from literals and C#
+    /// compares by field, and C# sends each and Kotlin reads its fields back by name.
+    /// </summary>
+    [Fact]
+    public void MappedNumerics_EveryFieldByName()
+    {
+        using var perch = new Perch(Spot);
+
+        Assert.Equal(new Matrix3x2(1, 2, 3, 4, 5, 6), perch.Skew());
+        Assert.Equal("7.0,8.0,9.0,10.0,11.0,12.0", perch.SkewText(new Matrix3x2(7, 8, 9, 10, 11, 12)));
+        Assert.Equal(new Plane(new Vector3(1, 2, 3), 4), perch.Ground());
+        Assert.Equal("5.0,6.0,7.0,8.0", perch.GroundText(new Plane(5, 6, 7, 8)));
+        Assert.Equal(new Quaternion(1, 2, 3, 4), perch.Turn());
+        Assert.Equal("5.0,6.0,7.0,8.0", perch.TurnText(new Quaternion(5, 6, 7, 8)));
+        Assert.Equal(new Vector2(1, 2), perch.Flat());
+        Assert.Equal("3.0,4.0", perch.FlatText(new Vector2(3, 4)));
+        Assert.Equal(new Vector4(1, 2, 3, 4), perch.Wide());
+        Assert.Equal("5.0,6.0,7.0,8.0", perch.WideText(new Vector4(5, 6, 7, 8)));
     }
 
     /// <summary>Kotlin spells <c>windows.media.`import`</c> with a keyword segment.</summary>
@@ -303,11 +327,48 @@ public class StructTests
     }
 
     [Fact]
+    public void AnExtensionPropertyReceiver_CarriesTheStruct()
+    {
+        Assert.Equal(1.5f, new Point(1.5f, -2.25f).Horizontal);
+        Assert.True(((Point?)new Point(1.5f, -2.25f)).HasLocation);
+        Assert.False(((Point?)null).HasLocation);
+    }
+
+    [Fact]
     public void ADataClassComponent_CarriesTheStruct()
     {
         using var sighting = new Sighting(new Point(5.5f, 6.5f), "Mylo");
 
         Assert.Equal(new Point(5.5f, 6.5f), sighting.At);
         Assert.Equal("Mylo", sighting.Name);
+    }
+
+    /// <summary>
+    /// <c>Copy</c> keeps its struct parameter: omitted it keeps the component, given it replaces it.
+    /// </summary>
+    [Fact]
+    public void ADataClassCopy_TakesOrKeepsTheStruct()
+    {
+        using var sighting = new Sighting(new Point(5.5f, 6.5f), "Mylo");
+        using var kept = sighting.Copy(name: "Oreo");
+        using var moved = sighting.Copy(at: new Point(7.5f, 8.5f));
+
+        Assert.Equal(new Point(5.5f, 6.5f), kept.At);
+        Assert.Equal("Oreo", kept.Name);
+        Assert.Equal(new Point(7.5f, 8.5f), moved.At);
+        Assert.Equal("Mylo", moved.Name);
+    }
+
+    /// <summary>A defaulted struct parameter: omitted it is Kotlin's default, given it crosses.</summary>
+    [Fact]
+    public void ADefaultedStruct_IsOmittedOrGiven()
+    {
+        using var perch = new Perch(Spot);
+
+        Assert.Equal("here@1.0,2.0", perch.Place());
+        Assert.Equal("there@5.5,6.5", perch.Place(new Point(5.5f, 6.5f), "there"));
+        Assert.Equal("3.0,4.0", perch.MaybePlace());
+        Assert.Equal("5.5,6.5", perch.MaybePlace(new Point(5.5f, 6.5f)));
+        Assert.Equal("none", perch.MaybePlace(null));
     }
 }
