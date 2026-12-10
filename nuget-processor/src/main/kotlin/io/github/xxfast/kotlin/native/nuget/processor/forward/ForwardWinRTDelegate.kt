@@ -64,7 +64,8 @@ internal fun BridgeType.ReturnedLambda.csharpDelegateHandle(
   val wrapper: String = lambdaWrapperCsharpType()
   val function: String = lambdaDelegateCsharpType()
   if (nullable) {
-    return "($name is null ? NugetKotlinHandle.Null : (($wrapper)new $function($name.Invoke!))._handle)"
+    return "($name is null ? NugetKotlinHandle.Null : " +
+      "(($wrapper)new $function($name.Invoke!))._handle)"
   }
   val present = "($name ?? throw new ArgumentNullException(nameof($named)))"
   return "(($wrapper)new $function($present.Invoke!))._handle"

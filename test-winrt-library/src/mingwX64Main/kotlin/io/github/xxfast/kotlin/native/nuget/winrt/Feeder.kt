@@ -128,7 +128,7 @@ class Feeder(private val onServed: DeferralCompletedHandler?) {
   /** Throw path: the member itself throws, [handler] taken and never kept. */
   fun jam(handler: DeferralCompletedHandler): Boolean = error("Oreo jammed the feeder")
 
-  /** Skipped, `WINRT_UNSUPPORTED_SHAPE`: its `WinRTAsyncActionReference` parameter has no crossing. */
+  /** `WINRT_UNSUPPORTED_SHAPE` skip: its `WinRTAsyncActionReference` parameter has no crossing. */
   fun work(handler: WorkItemHandler): Boolean = true
 
   /** Skipped, `WINRT_UNSUPPORTED_SHAPE`: a delegate crosses at no collection position. */

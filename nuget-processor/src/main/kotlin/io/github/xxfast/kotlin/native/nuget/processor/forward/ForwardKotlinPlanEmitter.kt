@@ -2528,8 +2528,10 @@ private fun underlyingArgument(parameter: ForwardPublicParameter): String =
       BridgeType.ByteArray -> "${parameter.ref}?.asStableRef<kotlin.ByteArray>()?.get()"
 
       // ADR-245 decision 10: a C# null delegate arrives as the null pointer.
-      is BridgeType.ReturnedLambda ->
-        "${parameter.ref}?.let { nugetHandle -> ${inner.kotlinDelegateOf(kotlinFunctionRead("nugetHandle"))} }"
+      is BridgeType.ReturnedLambda -> {
+        val delegate: String = inner.kotlinDelegateOf(kotlinFunctionRead("nugetHandle"))
+        "${parameter.ref}?.let { nugetHandle -> $delegate }"
+      }
 
       // ADR-077 sub-items 3/4: `?.let` re-wraps only a non-null wire value, so a C# null arrives
       // as a genuine Kotlin null rather than a value class wrapping a default.

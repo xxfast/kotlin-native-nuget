@@ -983,7 +983,10 @@ internal class ForwardBridgeTypeClassifier(
 
     val invoke: KSFunctionDeclaration = declaration.declarations
       .filterIsInstance<KSFunctionDeclaration>()
-      .singleOrNull { function -> function.isAbstract && function.simpleName.asString() == "invoke" }
+      .singleOrNull { function ->
+        val isInvoke: Boolean = function.simpleName.asString() == "invoke"
+        function.isAbstract && isInvoke
+      }
       ?: return refuse("kotlin-winrt projects the delegate `$name` with no `invoke` to call")
     val parameters: List<KSValueParameter> = invoke.parameters
     if (parameters.size > MAX_WINRT_DELEGATE_ARITY) {

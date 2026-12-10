@@ -37,12 +37,16 @@ class Drills {
   }
 
   /** Review 10: the default is a handler of its own, so leaving it out and passing null differ. */
-  fun ringOr(handler: DeferralCompletedHandler? = DeferralCompletedHandler { defaults++ }): Boolean {
+  fun ringOr(
+    handler: DeferralCompletedHandler? = DeferralCompletedHandler { defaults++ },
+  ): Boolean {
     handler?.invoke()
     return handler != null
   }
 
-  /** Review 11: an interface payload, Kotlin to C#. Kotlin invokes [handler] over a real command. */
+  /**
+   * Review 11: an interface payload, Kotlin to C#. Kotlin invokes [handler] over a real command.
+   */
   fun command(label: String, handler: UICommandInvokedHandler): IUICommand {
     val made: IUICommand = UICommand(label, handler)
     handler(made)

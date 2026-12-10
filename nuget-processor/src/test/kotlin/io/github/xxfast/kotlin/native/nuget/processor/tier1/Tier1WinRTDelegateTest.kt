@@ -392,7 +392,10 @@ class Tier1WinRTDelegateTest {
           }
         """.trimIndent(),
       ),
-      processorOptions = mapOf("nuget.winrtNames" to nameTable(ROWS), "nuget.winrtSuperset" to "true"),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(ROWS),
+        "nuget.winrtSuperset" to "true",
+      ),
       libraries = listOf(stubs),
     )
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
@@ -483,7 +486,10 @@ class Tier1WinRTDelegateTest {
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
     val floor: String = floorText(result.generatedCSharp)
     assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
-    assertTrue("public static string Title()" in floor, "expected the plain member to stay:\n$floor")
+    assertTrue(
+      "public static string Title()" in floor,
+      "expected the plain member to stay:\n$floor",
+    )
     gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
       assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
     }
@@ -526,7 +532,8 @@ class Tier1WinRTDelegateTest {
     )
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
     assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
-    val skipped: List<String> = result.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
+    val skipped: List<String> = result.kspWarnings
+      .filter { warning -> "[nuget:SKIPPED_" in warning }
     assertTrue(
       skipped.size == 1 && "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in skipped.single() &&
         "Bowl.made" in skipped.single(),
@@ -810,7 +817,7 @@ class Tier1WinRTDelegateTest {
     )
   }
 
-  /** A parameter with no erased crossing (an array) skips, naming the delegate and the parameter. */
+  /** A parameter with no erased crossing (an array) skips, naming the delegate and parameter. */
   @Test
   fun `a delegate with an unbridgeable parameter skips naming the delegate and the parameter`() {
     assertSkipped(
@@ -1144,7 +1151,8 @@ class Tier1WinRTDelegateTest {
     val ROWS: List<Triple<String, String, String>> = TABLE + listOf(
       "FedHandler", "SourceHandler", "BufferHandler", "VerdictHandler", "AskHandler",
       "NameHandler", "PickHandler", "FlagsHandler", "MaybeHandler", "WideHandler", "ArrayHandler",
-      "StateHandler", "ListHandler", "ChangedHandler", "RecursiveHandler", "PingHandler", "PongHandler",
+      "StateHandler", "ListHandler", "ChangedHandler", "RecursiveHandler", "PingHandler",
+      "PongHandler",
     ).map { name -> Triple("windows.pets.$name", "DELEGATE", "Windows.Pets.$name") } + Triple(
       "microsoft.ui.xaml.RoutedHandler", "DELEGATE", "Microsoft.UI.Xaml.RoutedHandler",
     )
