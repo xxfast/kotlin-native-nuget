@@ -127,6 +127,9 @@ internal data class NugetContext(
   // to the mingwX64 KSP task of a module that resolves kotlin-winrt. Null recognises no WinRT
   // type.
   val winrtNames: Map<String, WinRTName>? = null,
+  // ADR-246 decision 6: `nuget.winrtProjections`, the WinRT namespaces outside the Windows SDK
+  // whose C# projection package `nuget { winrt { projection(...) } }` declares.
+  val winrtProjections: Set<String> = emptySet(),
 ) {
   /**
    * ADR-163: the one forward symbol table, derived from [libraryName] and [rootPackage] and carried
@@ -204,6 +207,7 @@ internal fun translate(
       exportMarkers = context.exportMarkers,
       symbols = context.symbols,
       winrtNames = context.winrtNames,
+      winrtProjections = context.winrtProjections,
     ),
   )
 

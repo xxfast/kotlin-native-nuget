@@ -125,6 +125,28 @@ class NugetCompileInteropTaskTest {
     assertFalse(task.outputs.upToDateSpec.isSatisfiedBy(task))
   }
 
+  // ADR-246 decision 6: a Windows-only floor names a WinRT type with no gate, and builds on a
+  // Linux or macOS host too, where it is `EnableWindowsTargeting` that lets it restore.
+  @Test
+  fun `a windows floor compiles a WinRT member on every host`() {
+    dotnetForTest()
+    val sources: File = tempDir("compile-interop-windows-src")
+    File(sources, "Interop.cs")
+      .writeText("public class Sample { public Windows.Foundation.Point Origin; }")
+    val out: File = tempDir("compile-interop-windows-out")
+    val task: NugetCompileInteropTask = compileTask()
+    task.generatedCsDirs.from(sources)
+    task.projectDir.set(out)
+    task.dependencyVersions.set(emptyMap())
+    task.dependencySources.set(localContractSources())
+    task.targetFramework.set("net10.0-windows10.0.19041.0")
+    task.strictCompileCheck.set(true)
+
+    task.compile()
+
+    assertTrue(File(out, "bin/Debug/net10.0-windows10.0.19041.0/interop-check.dll").exists())
+  }
+
   @Test
   fun `a defect only on a higher framework fails the check`() {
     dotnetForTest()

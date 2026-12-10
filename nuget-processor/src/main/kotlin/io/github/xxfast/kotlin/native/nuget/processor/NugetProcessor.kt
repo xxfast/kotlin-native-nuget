@@ -2495,6 +2495,7 @@ internal class NugetProcessor(
         exportMarkers = context.exportMarkers,
         symbols = context.symbols,
         winrtNames = context.winrtNames,
+        winrtProjections = context.winrtProjections,
       ),
     )
     // A value class whose underlying neither wire implements (`Char`, a plain interface,

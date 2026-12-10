@@ -61,6 +61,9 @@ internal data class ForwardBridgeTypeContext(
    *  Kotlin FQN. Null for every module that does not resolve `kotlin-winrt`, which then recognises
    *  no WinRT type at all: its output is what it was before slice 4. */
   val winrtNames: Map<String, WinRTName>? = null,
+  /** ADR-246 decision 6: the WinRT namespaces whose C# projection package the build declares
+   *  (`nuget.winrtProjections`), each spelled like a Windows SDK type. Empty declares none. */
+  val winrtProjections: Set<String> = emptySet(),
 )
 
 /**
@@ -898,12 +901,18 @@ internal class ForwardBridgeTypeClassifier(
       winrtNameMismatches[qualifiedName] = row.name to signed
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table disagrees with it")
     }
-    val projected: Boolean = row.name.startsWith(KotlinWinRTContract.WINDOWS_NAMESPACE) &&
-      KotlinWinRTContract.UNPROJECTED_NAMESPACES.none { prefix -> row.name.startsWith(prefix) }
-    if (!projected) {
+    if (!KotlinWinRTContract.isProjected(row.name, context.winrtProjections)) {
       return refuse(
         ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
         "`${row.name}` is outside the Windows SDK projection",
+      )
+    }
+    // ADR-246 decision 6: under a declared projection, a name CsWinRT maps to a .NET type or
+    // leaves out of C# altogether.
+    if (row.name in KotlinWinRTContract.UNNAMEABLE_TYPES) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        "CsWinRT does not project `${row.name}` under its WinRT name",
       )
     }
     // Review of #632: ABSENT last for a delegate too, after every refusal of its own.
@@ -1052,9 +1061,7 @@ internal class ForwardBridgeTypeClassifier(
 
     val name: String = signature.removePrefix(KotlinWinRTContract.STRUCT_PREFIX)
       .substringBefore(';').substringBefore(')')
-    val projected: Boolean = name.startsWith(KotlinWinRTContract.WINDOWS_NAMESPACE) &&
-      KotlinWinRTContract.UNPROJECTED_NAMESPACES.none { prefix -> name.startsWith(prefix) }
-    if (!projected) {
+    if (!KotlinWinRTContract.isProjected(name, context.winrtProjections)) {
       return refuse(
         ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
         "`$name` is outside the Windows SDK projection",

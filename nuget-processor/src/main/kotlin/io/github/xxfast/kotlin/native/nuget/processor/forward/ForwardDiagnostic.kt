@@ -1691,7 +1691,9 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
 
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +
-        "net10.0-windows consumer; expose a Windows SDK type instead"
+        "net10.0-windows consumer by itself; declare the package that projects its namespace " +
+        "with nuget { winrt { projection(namespace = ..., packageId = ..., version = ...) } }, " +
+        "or expose a Windows SDK type instead"
 
   ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT ->
     "a WinRT struct crosses as its ABI bytes, which C# reads as its CsWinRT struct only when " +
