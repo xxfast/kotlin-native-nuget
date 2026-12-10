@@ -923,6 +923,9 @@ internal class ForwardBridgeTypeClassifier(
     }
   }
 
+  /** #635 review 9: the delegates whose signature is being classified, by qualified name. */
+  private val winrtDelegatesInFlight: MutableSet<String> = mutableSetOf()
+
   /**
    * ADR-245 decision 10: a `kotlin-winrt` delegate, a `fun interface` over
    * `WinRTProjectedDelegate` named by the table, spelled as the CsWinRT delegate. It rides the
@@ -961,10 +964,22 @@ internal class ForwardBridgeTypeClassifier(
     }
     val resolved: List<KSType?> =
       parameters.map { parameter -> parameter.type.resolve() } + invoke.returnType?.resolve()
-    val lambda: BridgeType.ReturnedLambda = lambdaHandle(resolved, suspend = false)
-      .copy(delegate = WinRTDelegate(qualifiedName, "global::$name"))
+    // #635 review 9: a signature that names its own delegate, directly or through another one,
+    // would classify it again without end. The inner occurrence is refused, which refuses the
+    // delegate that holds it.
+    if (!winrtDelegatesInFlight.add(qualifiedName)) return refuse(SELF_REFERENTIAL_DELEGATE)
+    val lambda: BridgeType.ReturnedLambda = try {
+      lambdaHandle(resolved, suspend = false)
+        .copy(delegate = WinRTDelegate(qualifiedName, "global::$name"))
+    } finally {
+      winrtDelegatesInFlight -= qualifiedName
+    }
     val unnameable: Int? = lambda.unnameableTypeArgumentIndex()
     if (unnameable != null) {
+      val refused: BridgeType = lambda.typeArguments[unnameable].unwrapNullable()
+      val self: Boolean = refused is BridgeType.Unsupported &&
+        refused.rendered == qualifiedName && refused.reason == SELF_REFERENTIAL_DELEGATE
+      if (self) return refuse("the WinRT delegate `$name` $SELF_REFERENTIAL_DELEGATE")
       val type: String = lambda.kotlinTypeArguments[unnameable]
       val slot: String = parameters.getOrNull(unnameable)?.name?.asString()
         ?.let { parameter -> "parameter `$parameter` (`$type`)" } ?: "result `$type`"
@@ -2669,6 +2684,9 @@ private const val ENUM: String = "ENUM"
 
 /** ADR-245 decision 1: the name table's kind for a delegate (slice 9). */
 private const val DELEGATE: String = "DELEGATE"
+
+/** #635 review 9: why a delegate whose signature reaches itself is refused. */
+private const val SELF_REFERENTIAL_DELEGATE: String = "names itself in its own signature"
 
 /**
  * ADR-245 decision 10: the most parameters a WinRT delegate crosses with, the arities
