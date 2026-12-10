@@ -3950,7 +3950,8 @@ internal class ForwardCallablePlanner(
     // A lambda is per-call only (ADR-160), so it widens only where it cannot be stored.
     // ADR-245 decision 10: a `kotlin-winrt` delegate crosses at the origins whose input Kotlin may
     // keep, as its lambda handle; at every other origin it stays the classifier's named refusal.
-    val delegates: Boolean = origin in WINRT_DELEGATE_ORIGINS
+    val delegates: Boolean = origin in WINRT_DELEGATE_INPUT_ORIGINS
+    val delegateResults: Boolean = origin in WINRT_DELEGATE_RESULT_ORIGINS
     val widening: ForwardWidening = widen(
       parameters.map { (name, type) ->
         name to (if (delegates) type.winrtDelegateOrSelf() else type).sealedAsHandle()
@@ -4073,12 +4074,12 @@ internal class ForwardCallablePlanner(
     // the same rewrite to the parameters above.
     // ADR-235: a WIRE value class result is planned as its underlying, like its parameters.
     val declaredResult: BridgeType =
-      (if (delegates) result.winrtDelegateOrSelf() else result).sealedAsHandle()
+      (if (delegateResults) result.winrtDelegateOrSelf() else result).sealedAsHandle()
     val declaredView: ForwardValueClassView? = declaredResult.valueClassViewOrNull()
     val plannedResult: BridgeType = declaredView?.planned ?: declaredResult
     // ADR-245 decision 10: a `Result` of a delegate is the delegate, once `getOrThrow()` unwrapped it.
     val declaredPayload: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
-      ?.let { payload -> if (delegates) payload.winrtDelegateOrSelf() else payload }
+      ?.let { payload -> if (delegateResults) payload.winrtDelegateOrSelf() else payload }
     // ADR-245 decision 9: a `Result` of a WinRT struct is planned as the struct's bytes, the view
     // applied to the payload once `getOrThrow()` has unwrapped it.
     val payloadView: ForwardValueClassView? = declaredPayload?.winrtStructViewOrNull()
@@ -4096,6 +4097,13 @@ internal class ForwardCallablePlanner(
     // no mint bridge, or a value class over one, which has no box pair yet) names that type's own
     // skip, not the `Result` value class's.
     if (unwrappedResult != null && effectiveResult === plannedResult) {
+      // #635 review 8: a `Result` of a refused delegate names the delegate and its reason.
+      unwrappedResult.winrtDelegateRefusalOrNull()?.let { refusal ->
+        return ForwardCallableCatalogEntry.Skipped(
+          symbol, requireNotNull(refusal.skipReason()), node = node,
+          detail = refusal.skipDetail(),
+        )
+      }
       val viaValueClass: Boolean = unwrappedResult.unwrapNullable() is BridgeType.ValueClass
       unwrappedResult.boundInterfaceComponents()
         .firstOrNull { bound -> viaValueClass || !bound.isErasable() }
@@ -7080,12 +7088,17 @@ private val ASYNC_CALLBACK_ORIGINS: Set<ForwardCallableOrigin> = setOf(
 )
 
 /**
- * ADR-245 decision 10: the origins a `kotlin-winrt` delegate crosses at, the ones a suspend lambda
- * binds at, for the same reason: the function Kotlin is handed may outlive the call, and these are
- * the routes whose export may keep it. A data-class `copy`, an enum member and a value class
- * member keep the named skip.
+ * ADR-245 decision 10: the origins a `kotlin-winrt` delegate parameter crosses at: every one a
+ * plain lambda binds at (#635 review 12). It crosses as a minted function handle Kotlin owns, never
+ * the per-call callback pair, so Kotlin may keep it wherever it is handed one. A data-class `copy`
+ * and a value class member keep the named skip, as they do for a plain lambda.
  */
-private val WINRT_DELEGATE_ORIGINS: Set<ForwardCallableOrigin> = ASYNC_CALLBACK_ORIGINS
+private val WINRT_DELEGATE_INPUT_ORIGINS: Set<ForwardCallableOrigin> =
+  ASYNC_CALLBACK_ORIGINS + ForwardCallableOrigin.ENUM_MEMBER
+
+/** The origins a delegate result crosses at: a value class member returns one too. */
+private val WINRT_DELEGATE_RESULT_ORIGINS: Set<ForwardCallableOrigin> =
+  WINRT_DELEGATE_INPUT_ORIGINS + ForwardCallableOrigin.VALUE_CLASS
 
 private val STORED_CALLBACK_ORIGINS: Set<ForwardCallableOrigin> = setOf(
   ForwardCallableOrigin.CONSTRUCTOR,

@@ -860,14 +860,16 @@ internal class ForwardPropertyPlanner(
     // (`isSupportedReceiver` admits every one), so every refused receiver reads this route's own
     // receiver sentence.
     if (!supportedReceiver) {
+      // #635 review 8: a WinRT delegate receiver names the delegate and its reason.
+      val delegate: BridgeType.Unsupported? = receiverType.winrtDelegateRefusalOrNull()
       droppedReceivers.add(
         ForwardDroppedExtensionReceiver(
           symbol = symbol,
           node = prop,
           receiverDescription = receiverType.diagnosticTypeName(),
           // ADR-245: a value class over a bound type names the wire it holds.
-          reason = receiverType.valueClassBoundSkipReason(),
-          detail = receiverType.diagnosticTypeName(),
+          reason = delegate?.skipReason() ?: receiverType.valueClassBoundSkipReason(),
+          detail = delegate?.skipDetail() ?: receiverType.diagnosticTypeName(),
         ),
       )
       return null
@@ -1445,6 +1447,9 @@ internal class ForwardPropertyPlanner(
       val component: String = collection.componentDescription { isReadableComponent() }
       "${type.diagnosticTypeName()} ($component)"
     }
+    // #635 review 8: a lambda property over a WinRT delegate names the delegate and its reason.
+    val delegate: BridgeType.Unsupported? = (type.unwrapNullable() as? BridgeType.ReturnedLambda)
+      ?.let { classifier.erasedBoundRefusal(prop.type.resolve())?.winrtDelegateRefusalOrNull() }
     dropped.add(
       ForwardDroppedProperty(
         symbol, prop, description,
@@ -1452,8 +1457,8 @@ internal class ForwardPropertyPlanner(
         genericInterface = classifier.genericInterfaceOrNull(prop.type.resolve()) != null,
         // The classification is the callable planner's, unchanged: this is the same BridgeType a
         // parameter or return position would have been skipped on, so it takes the same reason.
-        reason = type.skipReason(),
-        detail = type.skipDetail(),
+        reason = (delegate ?: type).skipReason(),
+        detail = (delegate ?: type).skipDetail(),
         owner = ownerScope,
       )
     )

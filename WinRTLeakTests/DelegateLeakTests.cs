@@ -1,7 +1,10 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using TestWinRTLibrary;
 using Windows.Foundation;
 using Windows.System.Threading;
+using Windows.System.Threading.Core;
+using Windows.UI.Popups;
 
 namespace WinRTLeakTests;
 
@@ -345,5 +348,266 @@ public class DelegateLeakTests
         {
             feeder.Dispose();
         }
+    }
+    // #635 review 3: Kotlin retains both arguments before the call, and C# fails reading the
+    // first (a notifier Kotlin already closed). The adapter releases the one no read reached.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void SignalClosed(Drills drills, string name, Tally tally)
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Assert.True(drills.SignalClosed(name, (_, _) => tally.Rings++), "the closed notifier was read");
+        }
+    }
+
+    [Fact]
+    public void AFailedFirstArgument_ReleasesTheRest()
+    {
+        var tally = new Tally();
+        using var drills = new Drills();
+        string name = "KnNugetOreo" + Guid.NewGuid().ToString("N");
+        using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+
+        SignalClosed(drills, name, tally);
+        Settle();
+        long before = NugetMarshal.LiveHandles;
+
+        SignalClosed(drills, name, tally);
+        Settle();
+
+        Assert.Equal(before, NugetMarshal.LiveHandles);
+        Assert.Equal(0, tally.Rings);
+    }
+
+    // #635 review 11: a COM payload per callback, both ways, with the counts back at baseline.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CrossPayloads(Drills drills, UICommand rooted, Tally tally)
+    {
+        UICommandInvokedHandler labeller = drills.Labeller();
+        for (int i = 0; i < Crossings; i++)
+        {
+            labeller(rooted);
+            drills.Command("treats", command => tally.Rings += command.Label.Length);
+            drills.Status(sender => tally.Rings += sender is null ? 0 : 1, present: true);
+            drills.Status(sender => tally.Rings += sender is null ? 0 : 1, present: false);
+        }
+    }
+
+    [Fact]
+    public void ComPayloadCallbacks_ReturnToBaseline()
+    {
+        var tally = new Tally();
+        using var drills = new Drills();
+        var rooted = new UICommand("naps");
+        IntPtr probe = Com.Probe(rooted);
+        try
+        {
+            CrossPayloads(drills, rooted, tally);
+            Settle();
+            long handles = NugetMarshal.LiveHandles;
+            int references = Com.Count(probe);
+
+            CrossPayloads(drills, rooted, tally);
+            Settle();
+
+            Assert.Equal(handles, NugetMarshal.LiveHandles);
+            Assert.Equal(references, Com.Count(probe));
+        }
+        finally
+        {
+            Marshal.Release(probe);
+            GC.KeepAlive(rooted);
+        }
+    }
+
+    // #635 review 11: replacing a live property handler lets the first one go and keeps the second.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference First, WeakReference Second) Replace(Feeder feeder, Tally tally)
+    {
+        TimerElapsedHandler first = _ => Interlocked.Increment(ref tally.Rings);
+        TimerElapsedHandler second = _ => Interlocked.Add(ref tally.Rings, 10);
+        feeder.OnElapsed = first;
+        feeder.OnElapsed = second;
+        return (new WeakReference(first), new WeakReference(second));
+    }
+
+    [Fact]
+    public void AReplacedHandler_IsCollected_AndTheNewOneLives()
+    {
+        using var feeder = new Feeder(null);
+        var tally = new Tally();
+
+        (WeakReference first, WeakReference second) = Replace(feeder, tally);
+
+        Assert.True(Collected(first), "the replaced handler stayed reachable");
+        Assert.True(StaysAlive(second), "the handler Kotlin keeps was collected");
+        Assert.True(feeder.ScheduleKept(10));
+        Assert.True(Within(Budget, () => Volatile.Read(ref tally.Rings) == 10), "the kept handler never fired");
+    }
+
+    // #635 review 5: a kept handler that captures its own C# owner. The C# key roots the delegate,
+    // the delegate roots the owner and its Kotlin handle, and the Kotlin object holds the adapter
+    // whose cleaner would free the key: neither collector sees the whole cycle. This is the stored
+    // C# lambda's lifetime on every route (a stored callback lives until it is removed or its
+    // owner disposed), pinned here so a change to it is a decision: replacing the handler, or
+    // disposing the owner, is what lets go.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference KeepSelf()
+    {
+        var feeder = new Feeder(null);
+        feeder.OnRefill = () => GC.KeepAlive(feeder.Refills);
+        return new WeakReference(feeder);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void LetGo(WeakReference owner) => ((Feeder)owner.Target!).OnRefill = () => { };
+
+    [Fact]
+    public void AKeptHandlerCapturingItsOwner_HoldsItUntilReplaced()
+    {
+        WeakReference owner = KeepSelf();
+
+        Assert.True(StaysAlive(owner), "the owner its own kept handler captures was collected");
+
+        LetGo(owner);
+        Assert.True(Collected(owner), "the owner stayed reachable after its handler was replaced");
+    }
+
+    // #635 review 4: a handler WinRT invokes (through `Deferral.Complete`) that throws. The thunk
+    // stashes the exception for the bridge frame that will rethrow it as itself, and on this path
+    // there is none: the stash holds the exception until this thread's next crossing.
+    private sealed class Spill(object payload) : Exception("Oreo spilled the bowl")
+    {
+        public object Payload { get; } = payload;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference FaultThroughWinRT(Feeder feeder)
+    {
+        var payload = new object();
+        Deferral deferral = feeder.Deferral(() => throw new Spill(payload));
+        // WinRT may swallow the handler's failure or hand it back; either way no bridge frame returns.
+        try { deferral.Complete(); } catch (Exception) { }
+        return new WeakReference(payload);
+    }
+
+    [Fact(Skip = "#635 review 4: no bridge frame returns on the WinRT path, so nothing clears the thread's fault stash")]
+    public void AFaultWinRTCarried_LeavesNothingRootedOnTheThread()
+    {
+        using var feeder = new Feeder(null);
+        WeakReference? payload = null;
+        using var faulted = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            try { payload = FaultThroughWinRT(feeder); } finally { faulted.Set(); }
+            done.Wait();
+        });
+        thread.Start();
+        try
+        {
+            Assert.True(faulted.Wait(Budget), "the faulting thread never finished its crossing");
+            Assert.NotNull(payload);
+            Assert.True(Collected(payload!), "the fault's payload stayed rooted on its idle thread");
+        }
+        finally
+        {
+            done.Set();
+            thread.Join();
+        }
+    }
+
+    // #635 review 12: the positions a plain lambda binds at. A handler Kotlin keeps from an enum
+    // member, a `suspend` member or a `Flow` member lives until Kotlin drops it, then goes.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference KeepOnShift(Tally tally)
+    {
+        DeferralCompletedHandler handler = () => Interlocked.Increment(ref tally.Rings);
+        Shift.Night.Keep(handler);
+        return new WeakReference(handler);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference KeepLater(Tally tally)
+    {
+        DeferralCompletedHandler handler = () => Interlocked.Increment(ref tally.Rings);
+        Assert.Equal(1, Rounds.KeepLaterAsync(handler).GetAwaiter().GetResult());
+        return new WeakReference(handler);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference KeepWatching(Tally tally)
+    {
+        DeferralCompletedHandler handler = () => Interlocked.Increment(ref tally.Rings);
+        Task.Run(async () =>
+        {
+            await foreach (int _ in Rounds.Watch(handler))
+            {
+            }
+        }).GetAwaiter().GetResult();
+        return new WeakReference(handler);
+    }
+
+    private static void LivesUntilKotlinDropsIt(Func<Tally, WeakReference> keep)
+    {
+        Rounds.Clear();
+        var tally = new Tally();
+
+        WeakReference kept = keep(tally);
+
+        Assert.True(StaysAlive(kept), "the handler Kotlin keeps was collected");
+        Assert.True(Rounds.Fire());
+        Assert.Equal(1, Volatile.Read(ref tally.Rings));
+        Rounds.Clear();
+        Assert.True(Collected(kept), "the handler stayed reachable after Kotlin dropped it");
+    }
+
+    [Fact]
+    public void AHandlerAnEnumMemberKept_LivesUntilKotlinDropsIt() => LivesUntilKotlinDropsIt(KeepOnShift);
+
+    [Fact]
+    public void AHandlerASuspendMemberKept_LivesUntilKotlinDropsIt() => LivesUntilKotlinDropsIt(KeepLater);
+
+    [Fact]
+    public void AHandlerAFlowMemberKept_LivesUntilKotlinDropsIt() => LivesUntilKotlinDropsIt(KeepWatching);
+
+    private sealed class Yard : IKennel
+    {
+        public DeferralCompletedHandler? OnFed { get; set; }
+
+        public void Ring(DeferralCompletedHandler handler) => handler();
+
+        public DeferralCompletedHandler Made() => () => { };
+
+        public void Dispose()
+        {
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CrossPositions()
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Shift.Day.Keep(() => { });
+            Shift.Day.Made()();
+            new Stride(1).Made()();
+            Assert.True(Rounds.Walk(new Yard()));
+        }
+        Rounds.Clear();
+    }
+
+    [Fact]
+    public void PositionCrossings_ReturnLiveHandlesToBaseline()
+    {
+        // One warm-up pass, so first-use registrations are not counted as a leak.
+        CrossPositions();
+        Settle();
+        long before = NugetMarshal.LiveHandles;
+
+        CrossPositions();
+        Settle();
+
+        Assert.Equal(before, NugetMarshal.LiveHandles);
     }
 }

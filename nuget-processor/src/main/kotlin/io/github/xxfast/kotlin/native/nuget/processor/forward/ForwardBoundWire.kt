@@ -1,5 +1,6 @@
 package io.github.xxfast.kotlin.native.nuget.processor.forward
 
+import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
@@ -605,7 +606,7 @@ internal fun BoundWire.valueClassRefusal(rendered: String): BridgeType.Unsupport
 internal fun BridgeType.erasedBoundRefusal(rendered: String): BridgeType.Unsupported? {
   val type: BridgeType = unwrapNullable()
   // ADR-245 decision 10: a WinRT delegate crosses at no erased position, under its own sentence.
-  if (type is BridgeType.Unsupported && type.winrtDelegate != null) return type
+  type.winrtDelegateRefusalOrNull()?.let { refusal -> return refusal }
   if (type is BridgeType.ValueClass) {
     val held: BridgeType.BoundInterface =
       type.boundInterfaceComponents().firstOrNull() ?: return null
@@ -614,6 +615,16 @@ internal fun BridgeType.erasedBoundRefusal(rendered: String): BridgeType.Unsuppo
   return boundInterfaceComponents().firstOrNull { bound -> !bound.isErasable() }
     ?.positionRefusal(rendered)
 }
+
+/**
+ * ADR-245 decision 10: [this] when it is a WinRT delegate's own refusal (one that cannot cross at
+ * all, or one read at a position no delegate crosses), which carries the delegate and why.
+ */
+internal fun BridgeType.winrtDelegateRefusalOrNull(): BridgeType.Unsupported? =
+  (unwrapNullable() as? BridgeType.Unsupported)?.takeIf { refused ->
+    refused.isGenericRefusal &&
+      refused.boundRefusal == ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE
+  }
 
 /**
  * ADR-245: a hand-written route's refusal of a member whose lambda holds a bound value it cannot
@@ -640,7 +651,11 @@ internal fun ForwardBridgeTypeClassifier.boundLambdaRefusal(
  */
 internal fun ForwardBridgeTypeClassifier.erasedBoundRefusal(type: KSType): BridgeType.Unsupported? {
   val expanded: KSType = type.expandAliases()
-  if (expanded.arguments.isEmpty()) {
+  // A generic `kotlin-winrt` type is refused as itself (`TypedEventHandler<S, R>`), so it is a
+  // leaf here too, whatever its arguments hold.
+  val projected: Boolean =
+    (expanded.declaration as? KSClassDeclaration)?.isKotlinWinRTDeclaration() == true
+  if (expanded.arguments.isEmpty() || projected) {
     return classify(expanded).erasedBoundRefusal(expanded.kotlinSpelling())
   }
   return expanded.arguments.firstNotNullOfOrNull { argument ->

@@ -219,8 +219,8 @@ class Tier1WinRTDelegateTest {
 
   /**
    * Every position a delegate does not cross at is a named skip, never a generator failure: a
-   * collection, a `Flow`, a `suspend` member, a lambda payload or result, a receiver,
-   * a value class, and the members of an enum.
+   * collection, a `Flow`, a `suspend` member's result, a lambda payload or result, a receiver
+   * and a value class.
    */
   @Test
   fun `every other position skips with WINRT_UNSUPPORTED_SHAPE and the rest binds`() {
@@ -239,7 +239,6 @@ class Tier1WinRTDelegateTest {
             fun queued(): List<FedHandler> = emptyList()
             fun named(): Map<String, FedHandler> = emptyMap()
             fun stream(): Flow<FedHandler> = emptyFlow()
-            suspend fun later(handler: FedHandler) { handler() }
             suspend fun made(): FedHandler = FedHandler { }
             fun through(pass: (FedHandler) -> Unit) { pass(FedHandler { }) }
             fun maker(): () -> FedHandler = { FedHandler { } }
@@ -248,12 +247,6 @@ class Tier1WinRTDelegateTest {
 
           @JvmInline
           value class Wrapped(val handler: FedHandler)
-
-          enum class Mood {
-            Calm;
-
-            fun ring(handler: FedHandler) { handler() }
-          }
 
           fun FedHandler.poke() { this() }
         """.trimIndent(),
@@ -268,8 +261,8 @@ class Tier1WinRTDelegateTest {
       "expected no generator failure; kspWarnings=${result.kspWarnings}",
     )
     listOf(
-      "Bowl.queue", "Bowl.queued", "Bowl.named", "Bowl.stream", "Bowl.later", "Bowl.made",
-      "Bowl.through", "Bowl.maker", "Mood.ring", "poke",
+      "Bowl.queue", "Bowl.queued", "Bowl.named", "Bowl.stream", "Bowl.made",
+      "Bowl.through", "Bowl.maker", "poke",
     ).forEach { member ->
       assertTrue(
         result.kspWarnings.any { warning ->
@@ -353,13 +346,10 @@ class Tier1WinRTDelegateTest {
       "public $FED? OnEmpty",
       "public Order($FED onFed, int count)",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
-    // A C# class implementing the interface would need the edges reversed, which nothing builds.
+    // #635 review 12: a C# class implements the interface too, the edges reversed.
     assertTrue(
-      result.kspWarnings.any { warning ->
-        "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE]" in warning && "Dish" in warning &&
-          "handler: FedHandler" in warning
-      },
-      "expected a C# implementation of Dish refused by name; kspWarnings=${result.kspWarnings}",
+      result.kspWarnings.none { warning -> "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE]" in warning },
+      "expected a C# implementation of Dish to bind; kspWarnings=${result.kspWarnings}",
     )
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
     assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
@@ -370,6 +360,205 @@ class Tier1WinRTDelegateTest {
     listOf("", "CSWINRT3_0").forEach { defines ->
       val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, STUBS, defines)
       assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  /**
+   * #635 review 12: a delegate binds wherever a plain lambda does. An enum's member takes and
+   * returns one and a value class's member returns one, as the minted function handle (never the
+   * per-call callback pair, which Kotlin could not keep). A value class member taking one stays
+   * refused, as it is for a plain lambda, with the delegate named.
+   */
+  @Test
+  fun `a delegate binds on an enum's members and returns from a value class's`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegateenum
+
+          import windows.pets.FedHandler
+
+          enum class Mood {
+            Calm;
+
+            fun ring(handler: FedHandler) { handler() }
+            fun made(): FedHandler = FedHandler { }
+          }
+
+          @JvmInline
+          value class Tag(val raw: Int) {
+            fun made(): FedHandler = FedHandler { }
+            fun ring(handler: FedHandler) { handler() }
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(ROWS), "nuget.winrtSuperset" to "true"),
+      libraries = listOf(stubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val kotlin: String = result.generated
+    val ring: String = export(kotlin, "__mood_ring")
+    assertTrue(
+      "windows.pets.FedHandler(nugetUncheckedCast(" in ring && "handlerPtr" !in ring,
+      "expected the SAM constructor over a function handle in ring:\n$ring",
+    )
+    listOf("__mood_made", "__tag_made").forEach { suffix ->
+      val made: String = export(kotlin, suffix)
+      assertTrue("::invoke" in made, "expected the SAM's invoke handed out in $suffix:\n$made")
+    }
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "public static void Ring(this global::Interop.Mood mood, $FED handler)",
+      "public static $FED Made(this global::Interop.Mood mood)",
+      "public $FED Made()",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    val refused: String? = result.kspWarnings.firstOrNull { warning ->
+      "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "Tag.ring" in warning
+    }
+    assertTrue(
+      refused != null && "windows.pets.FedHandler" in refused,
+      "expected Tag.ring refused naming the delegate; kspWarnings=${result.kspWarnings}",
+    )
+    val floor: String = floorText(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
+    gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * #635 review 12: a C# class implementing an ordinary Kotlin interface crosses a delegate at its
+   * properties, inputs and results, as it does a plain lambda, with the edges reversed: Kotlin
+   * hands C# the SAM's `invoke` and wraps what C# returns in the SAM constructor, and C# builds
+   * the CsWinRT delegate over the wrapper and mints a function over the one it returns.
+   */
+  @Test
+  fun `a C# implementation of a Kotlin interface crosses a delegate at every slot`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegatebridge
+
+          import windows.pets.AskHandler
+          import windows.pets.FedHandler
+
+          interface Dish {
+            var onFed: FedHandler?
+            fun ring(handler: FedHandler)
+            fun made(): FedHandler
+            fun asker(): AskHandler
+          }
+
+          fun title(): String = "Mylo"
+          fun serve(dish: Dish): Dish = dish
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(ROWS),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(stubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    assertTrue(
+      result.kspWarnings.none { "[nuget:SKIPPED_" in it || "ERROR_INTERNAL" in it },
+      "expected every member and the bridge to bind; kspWarnings=${result.kspWarnings}",
+    )
+    val bridge: String = export(result.generated, "__dish_bridge_create")
+    listOf(
+      "value?.let { NugetHandles.retain((it)::invoke as Any) }" to "the setter's write",
+      "windows.pets.FedHandler(nugetUncheckedCast(ref.asStableRef<Any>().get()))" to "a result",
+      "NugetHandles.retain((handler)::invoke as Any)" to "an input",
+      "windows.pets.AskHandler(nugetUncheckedCast(" to "a result with a payload",
+    ).forEach { (expected, what) ->
+      assertTrue(expected in bridge, "expected `$expected` for $what in the bridge:\n$bridge")
+    }
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "new $FED(new KotlinAction(arg0).Invoke!)",
+      "NugetManagedLambda.Result((KotlinAction)new Action(result.Invoke!))",
+      "(KotlinFunc<$MEDIA, bool>)new Func<$MEDIA, bool>(result.Invoke!)",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    val floor: String = floorText(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
+    assertTrue("public static string Title()" in floor, "expected the plain member to stay:\n$floor")
+    gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * #635 review 12: a `suspend` member and a `Flow`-returning member take a delegate, as they take
+   * a plain lambda. It crosses as the minted function handle on the route's own wire slot, and
+   * Kotlin reads it into the SAM constructor before the coroutine launches, so the C# wrapper may
+   * go the moment the extern returns. A delegate returned from a `suspend` member stays refused.
+   */
+  @Test
+  fun `a suspend member and a Flow member take a delegate, read before the launch`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegateasync
+
+          import kotlinx.coroutines.flow.Flow
+          import kotlinx.coroutines.flow.emptyFlow
+          import windows.pets.AskHandler
+          import windows.pets.FedHandler
+
+          class Bowl {
+            fun title(): String = "Mylo"
+            suspend fun later(handler: FedHandler) { handler() }
+            suspend fun maybe(handler: AskHandler?, count: Int): Boolean = handler != null
+            fun stream(handler: FedHandler): Flow<Int> = emptyFlow()
+            suspend fun made(): FedHandler = FedHandler { }
+          }
+
+          suspend fun soon(handler: FedHandler) { handler() }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(ROWS),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(stubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val skipped: List<String> = result.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
+    assertTrue(
+      skipped.size == 1 && "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in skipped.single() &&
+        "Bowl.made" in skipped.single(),
+      "expected only Bowl.made skipped, naming the delegate; skipped=$skipped",
+    )
+    val kotlin: String = result.generated
+    mapOf(
+      "__bowl_later_async" to "windows.pets.FedHandler(nugetUncheckedCast(",
+      "__bowl_maybe_async" to "windows.pets.AskHandler(nugetUncheckedCast(",
+      "__bowl_stream_collect" to "windows.pets.FedHandler(nugetUncheckedCast(",
+      "__soon_async" to "windows.pets.FedHandler(nugetUncheckedCast(",
+    ).forEach { (suffix, read) ->
+      val export: String = export(kotlin, suffix)
+      val at: Int = export.indexOf(read)
+      val launch: Int = export.indexOf("ForCSharp(")
+      assertTrue(
+        at in 0 until launch && "handlerPtr" !in export,
+        "expected `$read` before the launch in $suffix, and no per-call pair:\n$export",
+      )
+    }
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "LaterAsync($FED handler",
+      "MaybeAsync($ASK? handler, int count",
+      "Stream($FED handler",
+      "SoonAsync($FED handler",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    val floor: String = floorText(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
+    assertTrue("public string Title()" in floor, "expected the plain member to stay:\n$floor")
+    gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
     }
   }
 
@@ -494,6 +683,122 @@ class Tier1WinRTDelegateTest {
     )
   }
 
+  /**
+   * #635 review 6, ADR-246 rule (a): the lambda machinery a delegate alone needs (`KotlinAction`,
+   * `KotlinFunc`, the managed lambda adapters and their imports) is Windows-only, so the floor of
+   * a module whose only lambda is a delegate is the floor of the same module without it. An
+   * ordinary lambda member keeps the machinery on the floor.
+   */
+  @Test
+  fun `the lambda machinery a delegate alone needs stays off the floor`() {
+    fun floorOf(vararg members: String): String {
+      val result: Tier1Result = Tier1Harness.run(
+        sources = mapOf(
+          "Fixture.kt" to """
+            package tier1.winrtdelegatefloor
+
+            import windows.pets.AskHandler
+            import windows.pets.FedHandler
+
+            class Desk {
+              fun title(): String = "Mylo"
+              ${members.joinToString("\n              ")}
+            }
+          """.trimIndent(),
+        ),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(ROWS),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(stubs),
+      )
+      assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+      gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+        assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+      }
+      return floorText(result.generatedCSharp)
+    }
+    val machinery: List<String> = listOf(
+      "KotlinAction", "KotlinFunc", "NugetManagedLambda", "NugetManagedAction", "NugetManagedFunc",
+      "NugetFuncNative",
+    )
+    val ring = "fun ring(handler: FedHandler) { handler() }"
+    val asker = "fun asker(): AskHandler = AskHandler { true }"
+    // Classified, then skipped for its other type: no bound member names the delegate.
+    val unbound = "fun first(handler: FedHandler, state: windows.media.core.MediaSourceState) {}"
+    val delegateOnly: String = floorOf(ring, asker)
+    val skipped: String = floorOf(unbound)
+    machinery.forEach { token ->
+      assertTrue(token !in delegateOnly, "expected no `$token` on the floor:\n$delegateOnly")
+      assertTrue(token !in skipped, "expected no `$token` on the unbound floor:\n$skipped")
+    }
+    // Blank lines aside: a gated member leaves the blank line that separated it.
+    fun String.text(): String = lines().filter { line -> line.isNotBlank() }.joinToString("\n")
+    assertTrue(
+      floorOf().text() == delegateOnly.text(),
+      "expected the floor of the module without the delegates:\n$delegateOnly",
+    )
+    val plain = "fun plain(): () -> Unit = { }"
+    val ordinary: String = floorOf(ring, plain)
+    assertTrue(
+      "KotlinAction" in ordinary && "NugetFuncNative" in ordinary,
+      "expected an ordinary lambda to keep the machinery on the floor:\n$ordinary",
+    )
+  }
+
+  /**
+   * #635 review 8: a position that refuses a delegate names the delegate and why, whatever shape
+   * holds it: an extension property's receiver, a lambda property returning one, a `Result` of a
+   * delegate with a refusal of its own, and a refused or generic delegate inside a lambda.
+   */
+  @Test
+  fun `every refused shape names the delegate and its reason`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegatenamed
+
+          import windows.pets.ChangedHandler
+          import windows.pets.FedHandler
+          import windows.pets.WideHandler
+
+          class Bowl {
+            fun title(): String = "Mylo"
+            val maker: () -> FedHandler = { FedHandler { } }
+            fun attempt(): Result<WideHandler> = error("none")
+            fun through(pass: (WideHandler) -> Unit) {}
+            fun changed(pass: (ChangedHandler<String>) -> Unit) {}
+          }
+
+          val FedHandler.label: Int get() = 0
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(ROWS)),
+      libraries = listOf(stubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val crossesOnly = "crosses only as a parameter, a return or a property"
+    mapOf(
+      "label" to listOf("windows.pets.FedHandler", crossesOnly),
+      "Bowl.maker" to listOf("windows.pets.FedHandler", crossesOnly),
+      "Bowl.attempt" to listOf("windows.pets.WideHandler", "at most 3"),
+      "Bowl.through" to listOf("windows.pets.WideHandler", "at most 3"),
+      "Bowl.changed" to listOf("windows.pets.ChangedHandler", "non-generic"),
+    ).forEach { (member, naming) ->
+      val warning: String? = result.kspWarnings.firstOrNull { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && member in warning
+      }
+      assertTrue(
+        warning != null && naming.all { name -> name in warning },
+        "expected $member skipped naming $naming; kspWarnings=${result.kspWarnings}",
+      )
+    }
+    val cs: String = code(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in cs, "expected no member naming a delegate:\n$cs")
+    assertTrue("public string Title()" in cs, "expected the rest of Bowl to bind:\n$cs")
+  }
+
   /** `nuget_func_from_managed` carries arity 0 to 3: a fourth parameter skips, named. */
   @Test
   fun `a delegate of arity four skips with WINRT_UNSUPPORTED_SHAPE naming it`() {
@@ -611,7 +916,10 @@ class Tier1WinRTDelegateTest {
     }
   }
 
-  /** Review of #632: the one hidden-from-C# gate refuses a delegate row like any other kind. */
+  /**
+   * Review of #632: the one hidden-from-C# gate refuses a delegate row like any other kind.
+   * `ACTIVATION` refuses where it always did, ahead of the delegate's own refusals (arity four).
+   */
   @Test
   fun `a delegate the name table marks hidden skips with WINRT_HIDDEN_FROM_CSHARP`() {
     assertSkipped(
@@ -619,6 +927,34 @@ class Tier1WinRTDelegateTest {
       "bowl",
       "fun bowl(): windows.pets.FedHandler = windows.pets.FedHandler { }",
       table = nameTable(ROWS, hidden = mapOf("windows.pets.FedHandler" to "ACTIVATION")),
+    )
+    assertSkipped(
+      "SKIPPED_WINRT_HIDDEN_FROM_CSHARP",
+      "wide",
+      "fun wide(handler: windows.pets.WideHandler): Int = 0",
+      table = nameTable(ROWS, hidden = mapOf("windows.pets.WideHandler" to "ACTIVATION")),
+    )
+  }
+
+  /**
+   * Review of #632: a delegate absent from the pinned C# references is hidden too, and `ABSENT`
+   * comes last, so a delegate with a refusal of its own (arity four) keeps that code.
+   */
+  @Test
+  fun `a delegate absent from the C# references skips as hidden, after its own refusals`() {
+    assertSkipped(
+      "SKIPPED_WINRT_HIDDEN_FROM_CSHARP",
+      "bowl",
+      "fun bowl(): windows.pets.FedHandler = windows.pets.FedHandler { }",
+      table = nameTable(ROWS, hidden = mapOf("windows.pets.FedHandler" to "ABSENT")),
+      naming = listOf("Windows.Pets.FedHandler"),
+    )
+    assertSkipped(
+      "SKIPPED_WINRT_UNSUPPORTED_SHAPE",
+      "wide",
+      "fun wide(handler: windows.pets.WideHandler): Int = 0",
+      table = nameTable(ROWS, hidden = mapOf("windows.pets.WideHandler" to "ABSENT")),
+      naming = listOf("windows.pets.WideHandler", "3"),
     )
   }
 

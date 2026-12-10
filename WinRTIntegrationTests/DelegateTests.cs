@@ -1,8 +1,10 @@
 using TestWinRTLibrary;
 using Windows.Devices.Perception.Provider;
 using Windows.Foundation;
+using Windows.Graphics.Display;
 using Windows.System.Threading;
 using Windows.System.Threading.Core;
+using Windows.UI.Popups;
 
 namespace WinRTIntegrationTests;
 
@@ -254,21 +256,27 @@ public class DelegateTests
     }
 #pragma warning restore CS0618
 
-    /// <summary>A defaulted nullable delegate may be left out, passed null, or passed.</summary>
+    /// <summary>
+    /// A defaulted nullable delegate may be left out, passed null, or passed. The Kotlin default
+    /// is a handler of its own, so leaving it out is not passing null.
+    /// </summary>
     [Fact]
     public void ADefaultedNullableParameter_MayBeLeftOut()
     {
-        using var feeder = new Feeder(null);
+        using var drills = new Drills();
         int rings = 0;
 
-        Assert.False(feeder.RingOr());
-        Assert.False(feeder.RingOr(null));
+        Assert.True(drills.RingOr());
+        Assert.Equal(1, drills.Defaults);
+        Assert.False(drills.RingOr(null));
+        Assert.Equal(1, drills.Defaults);
         DeferralCompletedHandler handler = () => rings++;
-        Assert.True(feeder.RingOr(handler));
+        Assert.True(drills.RingOr(handler));
         Assert.Equal(1, rings);
+        Assert.Equal(1, drills.Defaults);
     }
 
-    /// <summary>A <c>Result</c> of a delegate is the delegate, or its failure thrown.</summary>
+    /// <summary>A <c>Result</c> of a delegate is the delegate, or its failure thrown or handed out.</summary>
     [Fact]
     public void AResultOfAHandler_IsTheHandlerOrItsFailure()
     {
@@ -277,7 +285,130 @@ public class DelegateTests
         DeferralCompletedHandler bowl = feeder.TryBowl(true);
         bowl();
         Assert.Equal(1, feeder.Refills);
-        Assert.ThrowsAny<Exception>(() => feeder.TryBowl(false));
+        var thrown = Assert.Throws<KotlinInvalidOperationException>(() => feeder.TryBowl(false));
+        Assert.Contains("no bowl", thrown.Message);
+
+        Assert.True(feeder.TryTryBowl(true, out DeferralCompletedHandler? made, out Exception? none));
+        Assert.Null(none);
+        made!();
+        Assert.Equal(2, feeder.Refills);
+        Assert.False(feeder.TryTryBowl(false, out DeferralCompletedHandler? missing, out Exception? failure));
+        Assert.Null(missing);
+        Assert.IsType<KotlinInvalidOperationException>(failure);
+        Assert.Contains("no bowl", failure!.Message);
+    }
+
+    /// <summary>#635 review 2: the returned delegate's target is disposable; a disposed one refuses.</summary>
+    [Fact]
+    public void ADisposedTarget_RefusesToInvoke()
+    {
+        using var feeder = new Feeder(null);
+        DeferralCompletedHandler bowl = feeder.Bowl();
+        bowl();
+
+        ((IDisposable)bowl.Target!).Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => bowl());
+        Assert.Equal(1, feeder.Refills);
+    }
+
+    /// <summary>
+    /// #635 review 1: a Kotlin-made handler that throws. The invoke export has no error slot, so
+    /// the throw ends the process; skipped until the lambda route carries one.
+    /// </summary>
+    [Fact(Skip = "#635 review 1: nuget_func0_invoke has no error slot, a throwing Kotlin handler terminates the host")]
+    public void AThrowingKotlinHandler_SurfacesInCSharp()
+    {
+        using var drills = new Drills();
+        DeferralCompletedHandler broken = drills.Broken();
+
+        Exception thrown = Assert.ThrowsAny<Exception>(() => broken());
+        Assert.Contains("Oreo broke the bowl", thrown.ToString());
+    }
+
+    /// <summary>A returned handler has its own handle: it outlives the feeder that made it.</summary>
+    [Fact]
+    public void AKotlinHandler_OutlivesItsDisposedFeeder()
+    {
+        var feeder = new Feeder(null);
+        DeferralCompletedHandler bowl = feeder.Bowl();
+        TimerElapsedHandler counter = feeder.Counter();
+        int rings = 0;
+        feeder.Schedule(_ => Interlocked.Increment(ref rings), 50);
+
+        feeder.Dispose();
+
+        bowl();
+        ThreadPoolTimer.CreateTimer(counter, TimeSpan.FromMilliseconds(10));
+        Assert.True(Within(Budget, () => Volatile.Read(ref rings) == 1), "the timer never fired after its feeder was disposed");
+    }
+
+    /// <summary>An interface payload, Kotlin to C#: the handler gets the command Kotlin made.</summary>
+    [Fact]
+    public void AnInterfacePayload_ReachesACSharpHandler()
+    {
+        using var drills = new Drills();
+        var seen = new List<string>();
+
+        IUICommand made = drills.Command("treats", command => seen.Add(command.Label));
+
+        Assert.Equal(["treats"], seen);
+        Assert.Equal("treats", made.Label);
+        made.Invoked(made);
+        Assert.Equal(["treats", "treats"], seen);
+    }
+
+    /// <summary>An interface payload, C# to Kotlin: Kotlin's handler reads the command C# made.</summary>
+    [Fact]
+    public void AnInterfacePayload_ReachesAKotlinHandler()
+    {
+        using var drills = new Drills();
+        UICommandInvokedHandler labeller = drills.Labeller();
+
+        labeller(new UICommand("naps"));
+        var command = new UICommand("zoomies", labeller);
+        command.Invoked(command);
+
+        Assert.Equal("napszoomies", drills.Labels);
+    }
+
+#pragma warning disable CS0618
+    /// <summary>A nullable payload both ways: null arrives as null, a value as a value.</summary>
+    [Fact]
+    public void ANullablePayload_CarriesNullBothWays()
+    {
+        using var drills = new Drills();
+        var seen = new List<bool>();
+
+        drills.Status(sender => seen.Add(sender is not null), present: true);
+        drills.Status(sender => seen.Add(sender is not null), present: false);
+        Assert.Equal([true, false], seen);
+
+        DisplayPropertiesEventHandler display = drills.Display();
+        display(null!);
+        display(new object());
+        Assert.Equal("nonesome", drills.Labels);
+    }
+#pragma warning restore CS0618
+
+    /// <summary>A data class component: the getter, and <c>Copy</c> keeps the handler.</summary>
+    [Fact]
+    public void ADataClassComponent_ReadsAndCopies()
+    {
+        using var drills = new Drills();
+        using Order order = drills.Order(3);
+        using Order copy = order.Copy(count: 5);
+        int rings = 0;
+        using var made = new Order(() => rings++, 1);
+
+        order.OnFed();
+        copy.OnFed();
+        made.OnFed();
+
+        Assert.Equal(6, drills.Defaults);
+        Assert.Equal(5, copy.Count);
+        Assert.Equal(1, rings);
+        Assert.Null(typeof(Order).GetMethod("Deconstruct"));
     }
 
     [Fact]
@@ -329,7 +460,8 @@ public class DelegateTests
     {
         Assert.Null(typeof(Feeder).GetMethod("Work"));
         Assert.Null(typeof(Feeder).GetMethod("Queue"));
-        Assert.Null(typeof(Feeder).GetMethod("ServeLaterAsync"));
+        // #635 review 12: a `suspend` member takes a delegate, as it takes a plain lambda.
+        Assert.NotNull(typeof(Feeder).GetMethod("ServeLaterAsync"));
         Assert.NotNull(typeof(Feeder).GetMethod("Schedule"));
     }
 }

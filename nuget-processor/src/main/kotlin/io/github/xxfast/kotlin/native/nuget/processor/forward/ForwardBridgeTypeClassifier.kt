@@ -869,9 +869,15 @@ internal class ForwardBridgeTypeClassifier(
     val crossable: Boolean =
       runtimeClass || projectedInterface || projectedEnum || projectedDelegate
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
-      return refuse(
-        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-        "only a non-generic WinRT runtime class, interface, enum, struct or delegate crosses yet",
+      val why: String =
+        "only a non-generic WinRT runtime class, interface, enum, struct or delegate crosses yet"
+      // #635 review 8: a delegate's refusal carries its reason to every position that names it. A
+      // generic one signs as a `pinterface`, so the declaration says it is a delegate.
+      return BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = why,
+        boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        isGenericRefusal = declaration.isProjectedDelegate(),
       )
     }
     if (row == null) {
@@ -909,7 +915,10 @@ internal class ForwardBridgeTypeClassifier(
         "CsWinRT does not project `${row.name}` under its WinRT name",
       )
     }
-    if (projectedDelegate) return winrtDelegate(declaration, qualifiedName, row.name)
+    // Review of #632: ABSENT last for a delegate too, after every refusal of its own.
+    if (projectedDelegate) {
+      return winrtDelegate(declaration, qualifiedName, row.name, row.hiddenFromCSharp())
+    }
     // `IClosable` is projected with neither (and CsWinRT maps it to `IDisposable`): nothing on
     // the Kotlin side to read one through.
     if (projectedInterface && !declaration.hasInterfaceProjection()) {
@@ -970,6 +979,7 @@ internal class ForwardBridgeTypeClassifier(
     declaration: KSClassDeclaration,
     qualifiedName: String,
     name: String,
+    hidden: String?,
   ): BridgeType {
     fun refuse(why: String, lambda: BridgeType.ReturnedLambda? = null): BridgeType =
       BridgeType.Unsupported(
@@ -1013,6 +1023,13 @@ internal class ForwardBridgeTypeClassifier(
       val slot: String = parameters.getOrNull(unnameable)?.name?.asString()
         ?.let { parameter -> "parameter `$parameter` (`$type`)" } ?: "result `$type`"
       return refuse("the $slot of the WinRT delegate `$name` has no crossing")
+    }
+    if (hidden != null) {
+      return BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = hidden,
+        boundRefusal = ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP,
+      )
     }
     recordBoxed(lambda.typeArguments)
     winrtSpellings += "global::$name"
