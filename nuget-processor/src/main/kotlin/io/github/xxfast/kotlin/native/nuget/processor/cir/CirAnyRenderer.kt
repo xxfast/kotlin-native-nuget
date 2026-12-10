@@ -58,10 +58,10 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
         appendLine("            [\"${entry.kotlinName}\"] = static handle => ${entry.construct()},")
       }
     }
-  // ADR-245 decision 7: a boxed `kotlin-winrt` enum reports its Kotlin class, read as the C# enum.
-  helper.winrtValues.forEach { enum ->
-    region("            ", enum.regionKey, winrt = true) {
-      appendLine("            [\"${enum.kotlinName}\"] = static handle => ${enum.read},")
+  // ADR-245 decision 7: a boxed `kotlin-winrt` value reports its Kotlin class, read as C#.
+  helper.winrtValues.forEach { value ->
+    region("            ", value.regionKey, winrt = true) {
+      appendLine("            [\"${value.kotlinName}\"] = static handle => ${value.read},")
     }
   }
   appendLine("        };")

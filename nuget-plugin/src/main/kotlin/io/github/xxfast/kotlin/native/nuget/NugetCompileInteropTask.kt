@@ -142,14 +142,17 @@ private fun checkCsproj(
   val platform: PackageFramework? = packageFramework(targetFrameworks.first())
   val windows: Boolean? = if (platform?.windowsBuild == null) null else platform.cswinrt3
   val noWarn: String = if (windows == true) "CS1591;NETSDK1229" else "CS1591"
+  // A Windows-only floor lists one platform across its majors, so the first framework decides.
+  val sdk19041Line: String =
+    if (windows == false && targetFrameworks.first().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
+      "\n    <WindowsSdkPackageVersion>" +
+        "$WINRT_19041_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
+    } else {
+      ""
+    }
   val windowsLines: String = when (windows) {
     null -> ""
-    false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" +
-      (if (targetFrameworks.first().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
-        "\n    <WindowsSdkPackageVersion>$WINRT_19041_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
-      } else {
-        ""
-      })
+    false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" + sdk19041Line
     true -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" +
       "\n    <WindowsSdkPackageVersion>$CSWINRT3_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
   }

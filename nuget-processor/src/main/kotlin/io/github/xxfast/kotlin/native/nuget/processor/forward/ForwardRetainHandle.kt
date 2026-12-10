@@ -121,7 +121,7 @@ internal fun ForwardSymbolTable.winrtAdoptAnyExport(): String = "${librarySegmen
 internal fun ForwardSymbolTable.winrtValueBoxExport(type: BridgeType.ValueClass): String =
   "${winrtValueExportStem(type)}_box"
 
-/** ADR-245 decision 7: the reverse of [winrtValueBoxExport], a boxed enum's raw value. */
+/** ADR-245 decision 7: the reverse of [winrtValueBoxExport], a boxed enum or struct. */
 internal fun ForwardSymbolTable.winrtValueUnboxExport(type: BridgeType.ValueClass): String =
   "${winrtValueExportStem(type)}_unbox"
 

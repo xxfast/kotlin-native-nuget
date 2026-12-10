@@ -6590,8 +6590,8 @@ internal fun BridgeType.isUndeclared(): Boolean {
 /** ADR-154's 2026-10-08 amendment: a type refused for its own sake, at every position, so a
  *  nullable spelling of it takes the type's reason rather than [ForwardPlanSkipReason.NULLABLE].
  *  The undeclared flags above, plus a dependency type the closure did not admit. ADR-245: and a
- *  bound or `kotlin-winrt` type's wire limit (`WINRT_NON_BLITTABLE_STRUCT`, `WINRT_HIDDEN_FROM_CSHARP`,
- *  ...), which no nullable spelling lifts either. */
+ *  bound or `kotlin-winrt` type's wire limit (`WINRT_NON_BLITTABLE_STRUCT`,
+ *  `WINRT_HIDDEN_FROM_CSHARP`, ...), which no nullable spelling lifts either. */
 internal fun BridgeType.isRefusedAnywhere(): Boolean {
   val unsupported: BridgeType.Unsupported? = this as? BridgeType.Unsupported
   return isUndeclared() || unsupported?.isUnexportedDependency == true ||
@@ -6970,8 +6970,8 @@ internal fun BridgeType.hotFlowInputDetail(): String? =
  *  flagged refusal above it (opt-in marker, typealias target, scope, nesting) is more specific and
  *  keeps its own wording. `null` for every type that is not [BridgeType.Unsupported], which is
  *  every type whose refusal is about a position rather than the type itself. */
-internal fun BridgeType.unsupportedTypeDetail(): String? = winrtHiddenDetail() ?:
-  (unwrapNullable() as? BridgeType.Unsupported)?.let { unsupported ->
+internal fun BridgeType.unsupportedTypeDetail(): String? = winrtHiddenDetail()
+  ?: (unwrapNullable() as? BridgeType.Unsupported)?.let { unsupported ->
     // ADR-208: a generic class refused at its use site carries the reason after the name, the
     // ADR-199 SEALED_POSITION detail's shape.
     if (unsupported.isArityRefusal) {

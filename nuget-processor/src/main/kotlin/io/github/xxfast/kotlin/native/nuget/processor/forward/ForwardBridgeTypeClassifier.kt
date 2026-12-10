@@ -150,8 +150,8 @@ internal class ForwardBridgeTypeClassifier(
    *  may carry: registered before an untyped adoption, and a mapped one matched by type. */
   internal val winrtTypes: MutableSet<BridgeType.BoundInterface> = linkedSetOf()
 
-  /** ADR-245 decision 7: every `kotlin-winrt` enum classified, each with its box and unbox exports
-   *  and its gated erased rows. */
+  /** ADR-245 decision 7: every `kotlin-winrt` enum or struct classified, each with its box and
+   *  unbox exports and its gated erased rows. */
   internal val winrtValues: MutableSet<BridgeType.ValueClass> = linkedSetOf()
 
   /**

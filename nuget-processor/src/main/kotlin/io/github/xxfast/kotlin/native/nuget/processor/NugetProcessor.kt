@@ -3313,7 +3313,7 @@ internal class NugetProcessor(
       .replace(RENDERED_ENTRY_POINT) { match ->
         "EntryPoint = \"${match.groupValues[1].asCSymbol()}\""
       }
-      // ADR-245 decisions 7 and 9: an enum or struct's erased rows only with a member that names it.
+      // ADR-245 decisions 7 and 9: an enum or struct's erased rows only with a member naming it.
       .withoutUnboundWinRTValues(
         cirFile.namespaces.flatMap { namespace -> namespace.declarations }
           .filterIsInstance<CirMarshalHelper>()

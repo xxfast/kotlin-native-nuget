@@ -278,7 +278,8 @@ internal enum class ForwardDiagnosticKind(
   SKIPPED_WINRT_UNDECLARED_PROJECTION(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-245 decision 9: a WinRT struct whose ABI bytes are not its CsWinRT struct's own (an
-   *  `HSTRING`, `IReference` or object field, or a nested `DateTime`), so no byte copy carries it. */
+   *  `HSTRING`, `IReference` or object field, or a nested `DateTime`), so no byte copy carries
+   *  it. */
   SKIPPED_WINRT_NON_BLITTABLE_STRUCT(ForwardDiagnosticSeverity.WARNING),
 
   /** Review of #632: a WinRT type the consumer's C# projection cannot name, which the name table
