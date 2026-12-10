@@ -291,7 +291,8 @@ class Tier1WinRTStructTest {
 
   /**
    * A defaulted parameter keeps its struct: a non-null one and a nullable one, a data class's
-   * `copy`, and (the same default route) a value class over a `ByteArray` that is no WinRT type.
+   * `copy`, a constructor's and a `suspend` function's, and (the same default route) a value class
+   * over a `ByteArray` or a `List` that is no WinRT type, nullable too.
    */
   @Test
   fun `a defaulted struct or bytes value class parameter keeps its parameter`() {
@@ -304,13 +305,23 @@ class Tier1WinRTStructTest {
 
           data class Sighting(val at: Point, val name: String)
 
+          class Mat(at: Point = Point(0f, 0f), val label: String = "x") {
+            val across: Float = at.x
+          }
+
           @JvmInline
           value class Print(val bytes: ByteArray)
+
+          @JvmInline
+          value class Tags(val all: List<String>)
 
           class Easel {
             fun place(at: Point = Point(0f, 0f), label: String = "x"): String = label
             fun maybePlace(at: Point? = null): Boolean = at != null
             fun stamp(print: Print = Print(byteArrayOf(1))): Int = print.bytes.size
+            fun maybeStamp(print: Print? = Print(byteArrayOf(2))): Int = print?.bytes?.size ?: 0
+            fun tag(tags: Tags = Tags(listOf("a"))): Int = tags.all.size
+            suspend fun later(at: Point = Point(0f, 0f)): Float = at.x
           }
         """.trimIndent(),
       ),
@@ -329,6 +340,12 @@ class Tier1WinRTStructTest {
       // A nullable parameter's default is any value, so it rides `KotlinOptional<Point?>`.
       Regex("""public bool MaybePlace\([^)\n]*KotlinOptional<$POINT\?> at\b"""),
       Regex("""public int Stamp\([^)\n]*Print\?? print\b"""),
+      Regex("""public int MaybeStamp\([^)\n]*KotlinOptional<global::Interop.Print\?> print\b"""),
+      Regex("""public int Tag\([^)\n]*Tags\?? tags\b"""),
+      Regex("""public Mat\([^)\n]*$POINT\?? at\b"""),
+      // The legacy `suspend` route keeps a defaulted WIRE value class required, as it does a
+      // non-null collection or a `T`: it has no unset encoding there (`legacyWidenedIndices`).
+      Regex("""public Task<float> LaterAsync\($POINT at\b"""),
     ).forEach { head -> assertTrue(head.containsMatchIn(cs), "expected `$head` in the C#:\n$cs") }
     gatedBranchBuilds(result, CSWINRT_STUBS).forEach { (branch, build) ->
       assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
@@ -416,9 +433,13 @@ class Tier1WinRTStructTest {
       return floorText(result.generatedCSharp)
     }
     val point = "fun spot(): Point = Point(1f, 2f)"
+    // Classified, then skipped for its other type: no bound member names the struct.
+    val unbound = "fun first(at: Point, state: windows.media.core.MediaSourceState): Int = 0"
     val structOnly: String = floorOf(point)
+    val skipped: String = floorOf(unbound)
     listOf("ReadBytes", "CreateBytes", "NugetBytesNative", "typeof(byte[])", "is byte[]").forEach { token ->
       assertTrue(token !in structOnly, "expected no `$token` on the floor:\n$structOnly")
+      assertTrue(token !in skipped, "expected no `$token` on the unbound floor:\n$skipped")
     }
     // Blank lines aside: a gated member leaves the blank line that separated it.
     fun String.text(): String = lines().filter { line -> line.isNotBlank() }.joinToString("\n")
@@ -436,7 +457,7 @@ class Tier1WinRTStructTest {
   /**
    * A nullable struct refused for its own reason is refused for that reason, at a parameter, a
    * return and a property, not as a nullable input: the same code and type its non-null twin gets.
-   * So is a nullable enum or interface refused for its own.
+   * So is a nullable enum, interface or runtime class refused for its own.
    */
   @Test
   fun `a nullable refused struct keeps its own skip reason`() {
@@ -455,13 +476,14 @@ class Tier1WinRTStructTest {
             fun window(size: $size?): Boolean = size != null
             fun unnamed(state: windows.media.core.MediaSourceState?): Boolean = state != null
             fun closable(closable: windows.foundation.IClosable?): Boolean = closable != null
+            fun link(uri: windows.foundation.Uri?): Boolean = uri != null
           }
         """.trimIndent(),
       ),
       processorOptions = mapOf(
         "nuget.winrtNames" to nameTable(
           TABLE + Triple(size, "STRUCT", "Windows.Graphics.SizeInt32"),
-          hidden = mapOf(size to "ACTIVATION"),
+          hidden = mapOf(size to "ACTIVATION", "windows.foundation.Uri" to "ACTIVATION"),
         ),
       ),
       libraries = listOf(winrtStubs),
@@ -476,6 +498,8 @@ class Tier1WinRTStructTest {
       // The other kinds: an unnamed enum and an interface with no projection to adopt it through.
       Triple("unnamed", "SKIPPED_WINRT_UNNAMED_TYPE", "MediaSourceState"),
       Triple("closable", "SKIPPED_WINRT_UNSUPPORTED_SHAPE", "IClosable"),
+      // And a runtime class the table hides.
+      Triple("link", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "Uri"),
     ).forEach { (member, code, type) ->
       val warning: String? = result.kspWarnings.firstOrNull { "Booth.$member" in it }
       assertTrue(
