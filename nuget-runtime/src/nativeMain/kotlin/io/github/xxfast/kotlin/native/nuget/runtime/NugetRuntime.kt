@@ -601,7 +601,7 @@ public fun export_nuget_scope_drain(
   val scope = scopeHandle.asStableRef<CoroutineScope>().get()
   val callback = callbackPtr.reinterpret<CFunction<
         (COpaquePointer?, COpaquePointer?, Byte, COpaquePointer) -> Unit>>()
-  val drainJob = scope.launch(start = CoroutineStart.ATOMIC) {
+  val drainJob = scope.launch(scope.forgetful(), CoroutineStart.ATOMIC) {
     val self = coroutineContext[Job]
     val children: List<Job> = scope.coroutineContext[Job]
       ?.children
