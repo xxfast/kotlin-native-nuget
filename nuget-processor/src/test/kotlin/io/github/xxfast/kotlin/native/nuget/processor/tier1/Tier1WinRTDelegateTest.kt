@@ -469,7 +469,7 @@ class Tier1WinRTDelegateTest {
     )
     val bridge: String = export(result.generated, "__dish_bridge_create")
     listOf(
-      "onFed?.let { nugetDelegate -> nugetDelegate::invoke }" to "the getter's read",
+      "value?.let { NugetHandles.retain((it)::invoke as Any) }" to "the setter's write",
       "windows.pets.FedHandler(nugetUncheckedCast(ref.asStableRef<Any>().get()))" to "a result",
       "NugetHandles.retain((handler)::invoke as Any)" to "an input",
       "windows.pets.AskHandler(nugetUncheckedCast(" to "a result with a payload",
