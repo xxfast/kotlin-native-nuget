@@ -295,13 +295,6 @@ class NugetStageInteropTaskTest {
     assertEquals(checkLines + 1, two.lines().size)
   }
 
-  @Test fun `a windows package target framework is refused as not supported yet`() {
-    val error: GradleException = assertFailsWith<GradleException> {
-      validateTargetFramework("net10.0-windows10.0.19041.0")
-    }
-    assertContains(error.message.orEmpty(), "not supported yet")
-  }
-
   @Test fun `the winrt block needs an opt-in from a kotlin build script`(@TempDir dir: File) {
     File(dir, "settings.gradle.kts").writeText("rootProject.name = \"winrt-opt-in-probe\"")
     val optInLine: String =

@@ -799,6 +799,11 @@ class Tier1WinRTRuntimeClassTest {
         "RUNTIME_CLASS",
         "Microsoft.UI.Xaml.Controls.Button",
       ),
+      Triple(
+        "microsoft.ui.xaml.data.PropertyChangedEventArgs",
+        "RUNTIME_CLASS",
+        "Microsoft.UI.Xaml.Data.PropertyChangedEventArgs",
+      ),
       Triple("windows.foundation.Uri", "RUNTIME_CLASS", "Windows.Foundation.Uri"),
       Triple(
         "windows.foundation.collections.IObservableVector",
@@ -1137,6 +1142,12 @@ class Tier1WinRTRuntimeClassTest {
         "Button.kt" to runtimeClass(
           "microsoft.ui.xaml.controls", "Button", "Microsoft.UI.Xaml.Controls.Button",
           "216c183d-d07a-5aa5-b8a4-0300a2683e87",
+        ),
+        // ADR-246 slice 10: a class CsWinRT maps to a .NET one, so no C# names it as projected.
+        "PropertyChangedEventArgs.kt" to runtimeClass(
+          "microsoft.ui.xaml.data", "PropertyChangedEventArgs",
+          "Microsoft.UI.Xaml.Data.PropertyChangedEventArgs",
+          "63d0c952-396b-54f4-af8c-ba8724a427bf",
         ),
         "IObservableVector.kt" to """
           package windows.foundation.collections
