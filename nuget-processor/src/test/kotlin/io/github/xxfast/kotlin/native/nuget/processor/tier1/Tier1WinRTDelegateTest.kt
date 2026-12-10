@@ -373,6 +373,34 @@ class Tier1WinRTDelegateTest {
     }
   }
 
+  /**
+   * CsWinRT marks a deprecated SDK type `[Obsolete]`, with a message (CS0618) or without one
+   * (CS0612). A member over one of any kind (a delegate, a runtime class, an interface, an enum, a
+   * struct) still binds, and the generated file compiles with warnings as errors.
+   */
+  @Test
+  fun `members over deprecated SDK types compile on every gate branch`() {
+    val kinds = Regex("""public (delegate|sealed class|enum|struct|interface) """)
+    val deprecated: String = "#pragma warning disable CS0618, CS0612\n" +
+      STUBS.replace(kinds) { match ->
+        val message: String = if (match.groupValues[1] == "delegate") "" else "(\"deprecated\")"
+        "[global::System.Obsolete$message] ${match.value}"
+      }
+    assertTrue(
+      "[global::System.Obsolete] public delegate void FedHandler" in deprecated &&
+        Regex("""Obsolete\("deprecated"\)\] public sealed class MediaSource\b""")
+          .containsMatchIn(deprecated),
+      "expected the stubs marked obsolete:\n$deprecated",
+    )
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(matrix, deprecated, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+    gatedBranchBuilds(marked, deprecated).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
   /** `nuget_func_from_managed` carries arity 0 to 3: a fourth parameter skips, named. */
   @Test
   fun `a delegate of arity four skips with WINRT_UNSUPPORTED_SHAPE naming it`() {
