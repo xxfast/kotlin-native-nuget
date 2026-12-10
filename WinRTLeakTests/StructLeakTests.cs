@@ -88,8 +88,15 @@ public class StructLeakTests
             _ = perch.Lookup(new Dictionary<SizeInt32, string> { [new SizeInt32(640, 480)] = "mylo" });
             _ = perch.CountPresent(perch.Maybes());
             _ = new Point(1, 2).Offset(3);
+            _ = new Point(1, 2).Horizontal;
+            _ = ((Point?)new Point(1, 2)).HasLocation;
+            _ = ((Point?)null).HasLocation;
             using var sighting = new Sighting(new Point(5, 6), "Mylo");
             _ = sighting.At;
+            using var copied = sighting.Copy(at: new Point(7, 8));
+            _ = perch.Place(new Point(1, 2));
+            _ = perch.MaybePlace(new Point(1, 2));
+            _ = perch.MaybePlace(null);
         }
         return Task.CompletedTask;
     }
