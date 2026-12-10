@@ -591,6 +591,28 @@ class Tier1WinRTDelegateTest {
   }
 
   /**
+   * Review of #632: a delegate absent from the pinned C# references is hidden too, and `ABSENT`
+   * comes last, so a delegate with a refusal of its own (arity four) keeps that code.
+   */
+  @Test
+  fun `a delegate absent from the C# references skips as hidden, after its own refusals`() {
+    assertSkipped(
+      "SKIPPED_WINRT_HIDDEN_FROM_CSHARP",
+      "bowl",
+      "fun bowl(): windows.pets.FedHandler = windows.pets.FedHandler { }",
+      table = nameTable(ROWS, hidden = mapOf("windows.pets.FedHandler" to "ABSENT")),
+      naming = listOf("Windows.Pets.FedHandler"),
+    )
+    assertSkipped(
+      "SKIPPED_WINRT_UNSUPPORTED_SHAPE",
+      "wide",
+      "fun wide(handler: windows.pets.WideHandler): Int = 0",
+      table = nameTable(ROWS, hidden = mapOf("windows.pets.WideHandler" to "ABSENT")),
+      naming = listOf("windows.pets.WideHandler", "3"),
+    )
+  }
+
+  /**
    * ADR-245 decision 1: `include(...)` and `admit(...)` never wrap a `kotlin-winrt` delegate, the
    * runtime jar's generic ones included, which carry no `@WindowsRuntimeType`.
    */
