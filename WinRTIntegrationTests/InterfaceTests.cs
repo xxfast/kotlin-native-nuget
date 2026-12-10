@@ -142,6 +142,10 @@ public class InterfaceTests
         Assert.Equal(24u, ((IBuffer)pantry.SystemAsAny(24)).Capacity);
     }
 
+    // CsWinRT 2.x only (WinRTIntegrationTests3 defines CSWINRT3): 3.0 has no `WinRTExposedType`,
+    // and its generated vtables give every C# implementation its interfaces, so there is no
+    // pretender to build there.
+#if !CSWINRT3
     /// <summary>
     /// A C# implementation CsWinRT exposes as <c>IInspectable</c> only: <c>WinRTExposedType</c>
     /// with no details leaves <c>IBuffer</c> off its COM vtable, so Kotlin's query fails.
@@ -200,6 +204,7 @@ public class InterfaceTests
         Assert.Equal(unchecked((int)0x80004002), exception.HResult);
         Assert.True(exception.Data.Contains("KotlinType"));
     }
+#endif
 
     [Fact]
     public void ANullInterfaceArgument_IsRefusedBeforeItCrosses()

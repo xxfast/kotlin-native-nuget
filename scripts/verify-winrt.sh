@@ -2,10 +2,12 @@
 set -euo pipefail
 
 # ADR-245 / ADR-246 (issue #623): builds and packs the `kotlin-winrt` fixture (test-winrt-library),
-# then runs WinRTIntegrationTests and WinRTLeakTests against the packed TestWinRTLibrary package.
+# then runs WinRTIntegrationTests (CsWinRT 2.x), its CsWinRT 3.0 twin WinRTIntegrationTests3 and
+# WinRTLeakTests against the packed TestWinRTLibrary package.
 # scripts/verify.sh runs it last on a Windows host; it also runs on its own.
 #
-# Windows only: the consumers target net10.0-windows10.0.19041.0 and load the real Windows Runtime.
+# Windows only: the consumers target net10.0-windows10.0.19041.0 (the twin
+# net10.0-windows10.0.26100.1) and load the real Windows Runtime.
 # Elsewhere this script says so and exits 0.
 #
 # Environment:
@@ -14,6 +16,9 @@ set -euo pipefail
 #   WINRT_GRADLE_HEAP  Gradle heap for the pack; defaults to 8g. The mingwX64 debug link of the
 #                      whole Windows SDK projection needs it (about 3 minutes at 8g; the release
 #                      link needs about 20g, which is why the fixture declares DEBUG only).
+#                      Measured on the pack: the heap peaks at 4.6 GB and the whole JVM at
+#                      10.7 GB (the link's native memory is outside the heap), so a 16 GB host
+#                      should stop its other Gradle daemons first, as the CI leg does.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -35,6 +40,7 @@ cache="$(cd "$NUGET_PACKAGES" && pwd)"
 test -n "$cache" && test "$cache" != /
 rm -rf "$cache/xxfast.kotlin.native.interop"
 rm -rf WinRTIntegrationTests/obj WinRTIntegrationTests/bin
+rm -rf WinRTIntegrationTests3/obj WinRTIntegrationTests3/bin
 rm -rf WinRTLeakTests/obj WinRTLeakTests/bin
 
 echo "==> Contract: pack Xxfast.Kotlin.Native.Interop into build/nuget"
@@ -57,6 +63,11 @@ gated
 
 echo "==> Behaviour: WinRT consumer tests (dotnet test in WinRTIntegrationTests)"
 dotnet test "$ROOT/WinRTIntegrationTests"
+
+# The same rows on CsWinRT 3.0, as an executable (the project file says why). Its exit code is
+# the result.
+echo "==> Behaviour: the same rows on CsWinRT 3.0 (dotnet run in WinRTIntegrationTests3)"
+dotnet run --project "$ROOT/WinRTIntegrationTests3"
 
 # COM reference counts and NugetMarshal.LiveHandles are process-global: the leak rows get their
 # own process, as LeakTests does.
