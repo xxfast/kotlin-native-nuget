@@ -505,7 +505,7 @@ private class WinRTMemberPass(
   }
 
   /**
-   * Whether a generated declaration the floor compiles uses the machinery [use] finds: outside every
+   * Whether a generated declaration the floor compiles uses what [use] finds: outside every
    * gated member, every `winrt` region, and every region under [windowsOnly]. The shared helpers
    * are not asked: they carry their own `byte[]` buffers (`KotlinTypeName`), and each one that
    * reads bytes for a declaration's sake is there because that declaration names them. The lambda

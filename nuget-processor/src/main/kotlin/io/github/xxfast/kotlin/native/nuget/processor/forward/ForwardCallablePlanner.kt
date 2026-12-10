@@ -4077,7 +4077,8 @@ internal class ForwardCallablePlanner(
       (if (delegateResults) result.winrtDelegateOrSelf() else result).sealedAsHandle()
     val declaredView: ForwardValueClassView? = declaredResult.valueClassViewOrNull()
     val plannedResult: BridgeType = declaredView?.planned ?: declaredResult
-    // ADR-245 decision 10: a `Result` of a delegate is the delegate, once `getOrThrow()` unwrapped it.
+    // ADR-245 decision 10: a `Result` of a delegate is the delegate, once `getOrThrow()`
+    // unwrapped it.
     val declaredPayload: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
       ?.let { payload -> if (delegateResults) payload.winrtDelegateOrSelf() else payload }
     // ADR-245 decision 9: a `Result` of a WinRT struct is planned as the struct's bytes, the view

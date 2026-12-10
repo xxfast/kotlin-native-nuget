@@ -1058,8 +1058,11 @@ internal object ForwardCirPropertyProjection {
         // ADR-245 decision 10: a delegate has no conversion of its own; its `Invoke` is minted.
         if (value.delegate != null) {
           value.csharpDelegateHandle(name, nullable = this is BridgeType.Nullable && !nonNull)
-        } else if (this is BridgeType.Nullable) "(($wrapper?)$name)?._handle ?? NugetKotlinHandle.Null"
-        else "(($wrapper)$name)._handle"
+        } else if (this is BridgeType.Nullable) {
+          "(($wrapper?)$name)?._handle ?? NugetKotlinHandle.Null"
+        } else {
+          "(($wrapper)$name)._handle"
+        }
       }
       // ADR-040 sub-decision B: the setter's static parameter type is `IFoo`, so extraction goes
       // through the shared reflective helper rather than a direct `._handle` field read.
