@@ -5,6 +5,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticFlowM
 import io.github.xxfast.kotlin.native.nuget.processor.forward.matchedByTypeAtAny
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtTryUnboxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumBoxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticFlowOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.staticFlowRouteMembers
 import com.google.devtools.ksp.symbol.ClassKind
@@ -1372,6 +1374,15 @@ internal fun translate(
           context.symbols.winrtAdoptAnyExport(),
           types.filter { type -> type.wire.matchedByTypeAtAny }
             .map { type -> type.csharpType }.distinct(),
+        )
+      },
+      winrtEnums = classifier.winrtEnums.map { enum ->
+        CirWinRTEnum(
+          csharpType = enum.csharpType,
+          kotlinName = enum.qualifiedName,
+          raw = enum.underlying.forwardPublicCsharpType(),
+          boxEntry = context.symbols.winrtEnumBoxExport(enum),
+          unboxEntry = context.symbols.winrtEnumUnboxExport(enum),
         )
       },
     ),

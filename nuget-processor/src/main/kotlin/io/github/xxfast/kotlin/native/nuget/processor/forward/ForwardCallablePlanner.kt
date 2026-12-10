@@ -303,9 +303,10 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  `Metadata.TYPE_NAME` was read for it), so no C# spelling can be checked. */
   WINRT_UNNAMED_TYPE(droppedFromCSharp = true),
 
-  /** ADR-245 decisions 1 and 13: a `kotlin-winrt` kind or position this slice does not cross: an
-   *  interface, enum, struct, delegate or type-parameterised type, or a value class over a runtime
-   *  class at an erased or extension position. */
+  /** ADR-245 decisions 1 and 13: a `kotlin-winrt` kind or position that does not cross yet: a
+   *  struct, delegate or type-parameterised type, an interface with no `TYPE_HANDLE` or wrap, an
+   *  enum with no `Int` or `UInt` `abiValue`, or a value class over a runtime class at an erased
+   *  or extension position. */
   WINRT_UNSUPPORTED_SHAPE(droppedFromCSharp = true),
 
   /** ADR-245 decision 13 / ADR-246 decision 6: a `kotlin-winrt` type outside the Windows SDK

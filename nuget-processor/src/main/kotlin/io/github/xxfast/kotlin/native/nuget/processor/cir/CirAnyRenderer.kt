@@ -58,6 +58,12 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
         appendLine("            [\"${entry.kotlinName}\"] = static handle => ${entry.construct()},")
       }
     }
+  // ADR-245 decision 7: a boxed `kotlin-winrt` enum reports its Kotlin class, read as the C# enum.
+  helper.winrtEnums.forEach { enum ->
+    region("            ", enum.regionKey, winrt = true) {
+      appendLine("            [\"${enum.kotlinName}\"] = static handle => ${enum.read},")
+    }
+  }
   appendLine("        };")
   appendLine()
   appendLine("        private static unsafe string? KotlinTypeName(IntPtr handle)")

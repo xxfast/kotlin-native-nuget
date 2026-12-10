@@ -35,6 +35,34 @@ internal object KotlinWinRTContract {
   /** The `guidSignature` prefix of an interface (its IID alone, no name; slice 6). */
   const val INTERFACE_PREFIX: String = "{"
 
+  /** The `guidSignature` prefix of an enum, `enum(<WinRT name>;i4)` or `;u4` (slice 7). */
+  const val ENUM_PREFIX: String = "enum("
+
+  /** The interfaces every `kotlin-winrt` enum implements: `i4` enums, and `u4` flags enums. */
+  val ENUM_VALUES: Set<String> =
+    setOf("$RUNTIME_PACKAGE.WinRTInt32EnumValue", "$RUNTIME_PACKAGE.WinRTUInt32EnumValue")
+
+  /**
+   * The base of every exception `kotlin-winrt` throws for a failed WinRT call; its `hResult`
+   * (an `HResult?`, `.value` the `Int`) is the `HRESULT` the call returned (decision 7).
+   */
+  const val RUNTIME_EXCEPTION: String = "$RUNTIME_PACKAGE.WinRTRuntimeException"
+
+  /**
+   * The exception `kotlin-winrt` throws for `RO_E_CLOSED`, and with no `HRESULT` at all when its
+   * own reference was released before the call; both reach C# as `RO_E_CLOSED`.
+   */
+  const val OBJECT_DISPOSED_EXCEPTION: String = "$RUNTIME_PACKAGE.WinRTObjectDisposedException"
+
+  /** `RO_E_CLOSED`, 0x80000013: the object has been closed. */
+  const val RO_E_CLOSED: Int = 0x80000013.toInt()
+
+  /**
+   * The prefix of the mapped-type key (ADR-177) a WinRT exception crosses under, the `HRESULT`'s
+   * decimal value after it. Never a Kotlin FQN, so no row or exported class can share it.
+   */
+  const val HRESULT_KEY: String = "winrt:hresult:"
+
   /** An interface companion's IID, the interface a CCW answers `QueryInterface` for. */
   const val IID: String = "IID"
 

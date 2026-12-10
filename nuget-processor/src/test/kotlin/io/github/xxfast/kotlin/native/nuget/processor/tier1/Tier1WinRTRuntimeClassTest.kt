@@ -686,16 +686,17 @@ class Tier1WinRTRuntimeClassTest {
     assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
     val cs: String = code(result.generatedCSharp)
     assertTrue("public string Title()" in cs, "expected the plain member to bind:\n$cs")
-    listOf("corner", "verdict").forEach { name ->
-      assertTrue(
-        result.kspWarnings.any { warning -> "[nuget:" in warning && "Projector.$name" in warning },
-        "expected a named diagnostic for $name; kspWarnings=${result.kspWarnings}",
-      )
-      val pascal: String = name.replaceFirstChar { it.uppercase() }
-      assertTrue(" $pascal(" !in cs && " ${pascal}Async(" !in cs, "expected $name absent:\n$cs")
-    }
-    // Slice 5: a runtime class at a `suspend`, collection or `Result` position binds.
-    listOf("OpenLaterAsync(", "Reels(", "Attempt(").forEach { head ->
+    // Slice 8's struct, by its exact code (the slice 4 test gap).
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "Projector.corner" in warning
+      },
+      "expected SKIPPED_WINRT_UNSUPPORTED_SHAPE for corner; kspWarnings=${result.kspWarnings}",
+    )
+    assertTrue(" Corner(" !in cs, "expected corner absent:\n$cs")
+    // Slice 5: a runtime class at a `suspend`, collection or `Result` position binds; slice 7: an
+    // enum binds.
+    listOf("OpenLaterAsync(", "Reels(", "Attempt(", "Verdict(").forEach { head ->
       assertTrue(" $head" in cs, "expected `$head` to bind:\n$cs")
     }
   }
@@ -859,6 +860,9 @@ class Tier1WinRTRuntimeClassTest {
         "ENUM",
         "Windows.Security.Cryptography.Certificates.ChainValidationResult",
       ),
+      Triple("windows.storage.FileAttributes", "ENUM", "Windows.Storage.FileAttributes"),
+      Triple("microsoft.ui.xaml.Visibility", "ENUM", "Microsoft.UI.Xaml.Visibility"),
+      // `windows.media.core.MediaSourceState` is annotated and missing here on purpose.
       Triple(
         "windows.storage.streams.InMemoryRandomAccessStream",
         "RUNTIME_CLASS",
@@ -1018,6 +1022,28 @@ class Tier1WinRTRuntimeClassTest {
           declaredReferenceArrayElementType: kotlin.reflect.KClass<*>? = null,
         ): ComObjectReference = ComObjectReference()
       }
+
+      interface WinRTInt32EnumValue {
+        val abiValue: Int
+      }
+
+      interface WinRTUInt32EnumValue {
+        val abiValue: UInt
+      }
+
+      @JvmInline
+      value class HResult(val value: Int)
+
+      open class WinRTRuntimeException(
+        message: String,
+        val hResult: HResult? = null,
+        cause: Throwable? = null,
+      ) : RuntimeException(message, cause)
+
+      class WinRTObjectDisposedException(
+        message: String,
+        hResult: HResult? = null,
+      ) : WinRTRuntimeException(message, hResult)
 
       """
 
@@ -1184,16 +1210,74 @@ class Tier1WinRTRuntimeClassTest {
           ${type("struct(Windows.Foundation.Point;f4;f4)")}
           class Point(val x: Float, val y: Float)
         """.trimIndent(),
-        "ChainValidationResult.kt" to """
-          package windows.security.cryptography.certificates
+        "ChainValidationResult.kt" to int32Enum(
+          "windows.security.cryptography.certificates", "ChainValidationResult",
+          "Windows.Security.Cryptography.Certificates.ChainValidationResult",
+          "Success" to 0, "Untrusted" to 1, "Revoked" to 2, annotated = annotated,
+        ),
+        // A `u4` flags enum, as `kotlin-winrt` 0.1.0 projects `Windows.Storage.FileAttributes`.
+        "FileAttributes.kt" to """
+          package windows.storage
 
+          import io.github.composefluent.winrt.runtime.WinRTUInt32EnumValue
           import io.github.composefluent.winrt.runtime.WindowsRuntimeType
 
-          ${type("enum(Windows.Security.Cryptography.Certificates.ChainValidationResult;i4)")}
           @JvmInline
-          value class ChainValidationResult(val abiValue: Int)
+          ${type("enum(Windows.Storage.FileAttributes;u4)")}
+          value class FileAttributes(override val abiValue: UInt) : WinRTUInt32EnumValue {
+            infix fun or(other: FileAttributes): FileAttributes =
+              FileAttributes(abiValue or other.abiValue)
+
+            companion object Metadata {
+              const val TYPE_NAME: String = "Windows.Storage.FileAttributes"
+
+              val Normal: FileAttributes = FileAttributes(0u)
+              val ReadOnly: FileAttributes = FileAttributes(1u)
+              val Archive: FileAttributes = FileAttributes(32u)
+            }
+          }
         """.trimIndent(),
+        // Missing from [TABLE] on purpose.
+        "MediaSourceState.kt" to int32Enum(
+          "windows.media.core", "MediaSourceState", "Windows.Media.Core.MediaSourceState",
+          "Initial" to 0, "Opening" to 1, annotated = annotated,
+        ),
+        // Outside the Windows SDK projection, as `Button` is.
+        "Visibility.kt" to int32Enum(
+          "microsoft.ui.xaml", "Visibility", "Microsoft.UI.Xaml.Visibility",
+          "Visible" to 0, "Collapsed" to 1, annotated = annotated,
+        ),
       )
+    }
+
+    /** An `i4` enum as `kotlin-winrt` 0.1.0 projects `ChainValidationResult`, entries included. */
+    private fun int32Enum(
+      pkg: String,
+      name: String,
+      winrt: String,
+      vararg entries: Pair<String, Int>,
+      annotated: Boolean = true,
+    ): String {
+      val annotation: String =
+        if (annotated) "@WindowsRuntimeType(guidSignature = \"enum($winrt;i4)\")" else ""
+      val members: String = entries
+        .joinToString("\n          ") { (entry, value) -> "val $entry: $name = $name($value)" }
+      return """
+      package $pkg
+
+      import io.github.composefluent.winrt.runtime.WinRTInt32EnumValue
+      import io.github.composefluent.winrt.runtime.WindowsRuntimeType
+
+      @JvmInline
+      $annotation
+      value class $name(override val abiValue: Int) : WinRTInt32EnumValue {
+        companion object Metadata {
+          const val TYPE_NAME: String = "$winrt"
+
+          $members
+        }
+      }
+      """.trimIndent()
     }
 
     /**
@@ -1219,6 +1303,15 @@ class Tier1WinRTRuntimeClassTest {
               uint Length { get; set; }
           }
       }
+      namespace Windows.Security.Cryptography.Certificates
+      {
+          public enum ChainValidationResult { Success = 0, Untrusted = 1, Revoked = 2 }
+      }
+      namespace Windows.Storage
+      {
+          [System.Flags]
+          public enum FileAttributes : uint { Normal = 0, ReadOnly = 1, Archive = 32 }
+      }
       namespace WinRT
       {
           public interface IWinRTObject { }
@@ -1227,6 +1320,18 @@ class Tier1WinRTRuntimeClassTest {
           {
               public static System.IntPtr FromManaged(T o, bool unwrapObject = true) => default;
               public static T FromAbi(System.IntPtr ptr) => default!;
+          }
+
+          public static class ExceptionHelpers
+          {
+              public static System.Exception GetExceptionForHR(int hr) => new System.Exception();
+          }
+      }
+      namespace WindowsRuntime.InteropServices.Marshalling
+      {
+          public static class RestrictedErrorInfoExceptionMarshaller
+          {
+              public static System.Exception? ConvertToManaged(int value) => null;
           }
       }
       namespace WindowsRuntime { public abstract class WindowsRuntimeObject { } }

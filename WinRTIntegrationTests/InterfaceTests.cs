@@ -155,17 +155,19 @@ public class InterfaceTests
     }
 
     // Review of #632: a failed interface query is a C# exception at every way in, the bound boxer
-    // a Kotlin lambda's argument goes through included, never a host abort.
+    // a Kotlin lambda's argument goes through included, never a host abort. Slice 7 maps its
+    // E_NOINTERFACE as CsWinRT does a failed cast: an InvalidCastException.
     [Fact]
     public void AnObjectWithoutTheInterface_FailsItsQueryAsAnException()
     {
         using var pantry = new Pantry(32);
         var pretender = new Pretender();
 
-        Assert.Throws<KotlinException>(() => pantry.CapacityOf(pretender));
+        AssertNoInterface(Assert.Throws<InvalidCastException>(() => pantry.CapacityOf(pretender)));
         Func<IBuffer, bool> check = pantry.Checker();
-        Assert.Throws<KotlinException>(() => check(pretender));
-        Assert.Throws<KotlinException>(() => pantry.TotalCapacity([pretender]));
+        AssertNoInterface(Assert.Throws<InvalidCastException>(() => check(pretender)));
+        AssertNoInterface(
+            Assert.Throws<InvalidCastException>(() => pantry.TotalCapacity([pretender])));
 
         Assert.True(check(new Tray(40)));
         Assert.Equal(40, pantry.CapacityOf(new Tray(40)));
@@ -178,8 +180,8 @@ public class InterfaceTests
     {
         using var pantry = new Pantry(32);
 
-        await Assert.ThrowsAsync<KotlinException>(
-            async () => await pantry.CapacityOfBothAsync(new Pretender(), new Tray(40)));
+        AssertNoInterface(await Assert.ThrowsAsync<InvalidCastException>(
+            async () => await pantry.CapacityOfBothAsync(new Pretender(), new Tray(40))));
         Assert.Equal(80, await pantry.CapacityOfBothAsync(new Tray(40), new Tray(40)));
     }
 
@@ -187,9 +189,16 @@ public class InterfaceTests
     [Fact]
     public async Task AnObjectWithoutTheInterface_AsASuspendReceiver_FailsAsAnException()
     {
-        await Assert.ThrowsAsync<KotlinException>(
-            async () => await new Pretender().CapacityWithAsync(new Tray(40)));
+        AssertNoInterface(await Assert.ThrowsAsync<InvalidCastException>(
+            async () => await new Pretender().CapacityWithAsync(new Tray(40))));
         Assert.Equal(80, await new Tray(40).CapacityWithAsync(new Tray(40)));
+    }
+
+    // E_NOINTERFACE, with the Kotlin side named, so the row cannot pass on a C#-side cast failure.
+    private static void AssertNoInterface(InvalidCastException exception)
+    {
+        Assert.Equal(unchecked((int)0x80004002), exception.HResult);
+        Assert.True(exception.Data.Contains("KotlinType"));
     }
 
     [Fact]
