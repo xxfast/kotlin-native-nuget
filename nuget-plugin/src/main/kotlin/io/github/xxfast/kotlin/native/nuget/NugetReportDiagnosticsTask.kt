@@ -9,7 +9,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -49,14 +52,43 @@ public abstract class NugetReportDiagnosticsTask : DefaultTask() {
   @get:PathSensitive(PathSensitivity.RELATIVE)
   public abstract val diagnosticsFiles: ConfigurableFileCollection
 
+  // ADR-246 decision 6: the package framework, for the warnings [packageWarnings] owes on every
+  // pack rather than only when the setting was first read.
+  @get:Input
+  public abstract val targetFramework: Property<String>
+
+  // ADR-245: the resolved `kotlin-winrt` runtime version; absent without `kotlin-winrt`.
+  @get:Optional
+  @get:Input
+  public abstract val winrtRuntimeVersion: Property<String>
+
   init {
+    targetFramework.convention(DEFAULT_TARGET_FRAMEWORK)
     outputs.upToDateWhen { false }
   }
 
   @TaskAction
   public fun report() {
+    packageWarnings(targetFramework.get(), winrtRuntimeVersion.orNull).forEach(logger::warn)
     forwardDiagnosticLines(diagnosticsFiles.files).forEach { line -> logger.warn(line) }
   }
+}
+
+/**
+ * The warnings a package owes on every pack: a CsWinRT 3.0 package framework ([targetFramework]
+ * ending `.1`), and a `kotlin-winrt` ([winrtRuntime]) outside the range this plugin was built
+ * against (ADR-245).
+ */
+internal fun packageWarnings(targetFramework: String, winrtRuntime: String?): List<String> {
+  val cswinrt3: String? = targetFramework.takeIf { packageFramework(it)?.cswinrt3 == true }?.let {
+    "w: [nuget] nuget { targetFramework = \"$it\" } packs for CsWinRT 3 consumers only: a " +
+      "consumer on any other framework, a `.0` Windows one included, fails restore with NU1202. " +
+      "CsWinRT 3 is a preview, so this package may need a repack when it ships."
+  }
+  val guard: String? = winrtRuntime?.let { version ->
+    kotlinWinRTWarning(version, floor = KOTLIN_WINRT_FLOOR, tested = KOTLIN_WINRT_TESTED)
+  }
+  return listOfNotNull(cswinrt3, guard)
 }
 
 private const val DIAGNOSTICS_FILE: String = "NugetDiagnostics.json"

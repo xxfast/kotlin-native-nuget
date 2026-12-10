@@ -504,7 +504,8 @@ class NugetWinRTPackageFrameworkTest {
       }
       val stage = project.tasks.getByName(NugetTaskNames.STAGE_INTEROP) as NugetStageInteropTask
       assertFalse(stage.winrtSuperset.get())
-      assertEquals(setOf("linux-x64", "osx-arm64"), stage.localContractDirs.get().keys)
+      // Which producers are local depends on the host; none of them is a Windows one.
+      assertTrue(stage.localContractDirs.get().keys.none { it.startsWith("win-") })
       val root: File = Files.createTempDirectory("stage-unix").toFile()
       val bytes: ByteArray = "#nullable enable\nnamespace Demo { }\n".toByteArray()
       listOf("linux-x64", "osx-arm64").forEach { rid ->

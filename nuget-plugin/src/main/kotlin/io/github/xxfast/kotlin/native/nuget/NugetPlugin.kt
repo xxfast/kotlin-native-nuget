@@ -152,6 +152,10 @@ private fun projectionSdkBuild(modules: Provider<Map<String, String>>): Provider
     }
   }
 
+/** ADR-245: the resolved `winrt-runtime` version the version guard reads, else absent. */
+private fun winrtRuntimeVersion(modules: Provider<Map<String, String>>): Provider<String> =
+  modules.map { found -> found["winrt-runtime"] ?: found["winrt-runtime-mingwx64"] }
+
 // One supported native target as packNuget sees it: the shared library it would pack, and whether
 // this host can link it.
 private class LocalLibrary(
@@ -706,6 +710,13 @@ private fun registerKspArgs(project: Project, extension: NugetExtension) {
   // ADR-246 decision 3: every target's producer marks its regions when the module's mingwX64
   // classpath resolves kotlin-winrt, so the stage task can compare keys across producers.
   arg("nuget.winrtSuperset", winrtSuperset(extension.winrtModules).map { it.toString() })
+  // ADR-246 decision 6: the WinRT namespaces a declared C# projection package covers.
+  arg(
+    "nuget.winrtProjections",
+    extension.winrtProjections.map { declared ->
+      declared.map { it.namespace }.distinct().joinToString(",")
+    },
+  )
 
   // ADR-088: the same channel as `nuget.boundPackages`, carrying what a flat package list
   // cannot — the ORIGINAL C# full name per bound interface, and whether a Kotlin class can
@@ -836,6 +847,8 @@ private fun registerPublish(
   // declared KSP output, so it is there even when `kspKotlin{Target}` is FROM-CACHE or
   // UP-TO-DATE; this task is never up-to-date and re-emits it ahead of every packNuget.
   val superset: Provider<Boolean> = winrtSuperset(extension.winrtModules)
+  val projectionPackages: Provider<Map<String, String>> =
+    extension.winrtProjections.map(::winrtProjectionPackages)
   val projectDir: File = project.layout.projectDirectory.asFile
   // ADR-246 decision 7: kspOutputDir is the first producer by RID, so a WinRT module's
   // Windows-only diagnostics come from every `win-` producer too.
@@ -851,6 +864,8 @@ private fun registerPublish(
       task.description = "Reports declarations the forward bridge could not generate"
       task.diagnosticsFiles.from(kspOutputDir)
       task.diagnosticsFiles.from(windowsDiagnostics)
+      task.targetFramework.set(extension.validatedTargetFramework)
+      task.winrtRuntimeVersion.set(winrtRuntimeVersion(extension.winrtModules))
       task.dependsOn(kspTask)
     }
 
@@ -885,6 +900,7 @@ private fun registerPublish(
         "Compiles the generated C# bindings with dotnet before ${NugetTaskNames.PACK} stages them"
       task.generatedCsDirs.from(stageInterop.flatMap { it.stagedDir })
       task.gateBranchesFile.set(stageInterop.flatMap { it.gateBranchesFile })
+      task.winrtProjections.set(projectionPackages)
       task.projectDir.set(project.layout.buildDirectory.dir("nuget-compile"))
       task.targetFramework.set(extension.validatedTargetFramework)
       task.dotnetSearchPath.set(project.providers.environmentVariable("PATH"))
@@ -959,6 +975,8 @@ private fun registerPublish(
       task.outputDir.set(project.layout.buildDirectory.dir("nuget"))
       task.runtimesOutputDir.set(project.layout.buildDirectory.dir(RUNTIMES_OUTPUT_DIR))
       task.targetFramework.set(extension.validatedTargetFramework)
+      task.winrtProjections.set(projectionPackages)
+      task.gateFrameworkFile.set(stageInterop.flatMap { it.gateFrameworkFile })
 
       task.dependsOn(kspTask)
       task.dependsOn(reportDiagnostics)

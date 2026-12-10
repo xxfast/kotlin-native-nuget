@@ -20,8 +20,10 @@ public abstract class NugetExtension @Inject constructor(objects: ObjectFactory)
   /**
    * ADR-184: the lowest .NET a C# consumer can use. Names the reverse restore project, the
    * `project.assets.json` target read for bound DLLs, the pre-pack compile check, and the packed
-   * `contentFiles/cs/<tfm>/` + `lib/<tfm>/_._` layout, so a lower consumer gets NU1202. Exactly
-   * `netX.0` with X >= 10; the plugin reads it through [validatedTargetFramework].
+   * `contentFiles/cs/<tfm>/` + `lib/<tfm>/_._` layout, so a lower consumer gets NU1202. `netX.0`
+   * with X >= 10, or, to ship to Windows consumers only (ADR-246), `netX.0-windows10.0.<B>.0` or
+   * the CsWinRT 3.0 form `netX.0-windows10.0.26100.1`; the plugin reads it through
+   * [validatedTargetFramework].
    */
   public abstract val targetFramework: Property<String>
 
@@ -59,6 +61,12 @@ public abstract class NugetExtension @Inject constructor(objects: ObjectFactory)
   @OptIn(ExperimentalNugetWinRTApi::class)
   internal val minWindowsSdkBuild: Provider<Int>
     get() = winrtConfig.minWindowsSdkBuild
+
+  // ADR-246 decision 6: [winrtConfig]'s projections, validated lazily like [targetFramework], so
+  // declaring one never fails a host or a target that reads none.
+  @OptIn(ExperimentalNugetWinRTApi::class)
+  internal val winrtProjections: Provider<List<WinRTProjection>>
+    get() = winrtConfig.projections.map(::validateWinRTProjections)
 
   /** ADR-246: the `kotlin-winrt` superset package's settings. */
   @ExperimentalNugetWinRTApi
@@ -116,28 +124,71 @@ internal const val DEFAULT_TARGET_FRAMEWORK = "net10.0"
 
 private const val MINIMUM_TARGET_FRAMEWORK_MAJOR = 10
 
-private val TARGET_FRAMEWORK_FORM = Regex("""net(\d+)\.0""")
-private val WINDOWS_TARGET_FRAMEWORK = Regex("""net\d+\.0-windows.*""")
+private val TARGET_FRAMEWORK_FORM = Regex("""net(\d+)\.0(?:-windows10\.0\.(\d+)\.([01]))?""")
+private val WINDOWS_TARGET_FRAMEWORK = Regex("""net\d+\.0-windows.*""", RegexOption.IGNORE_CASE)
 
 /**
- * ADR-184: exactly `netX.0`, X >= 10. The exact form keeps the `project.assets.json` target key
- * identical to the csproj value; platform TFMs, netstandard and .NET Framework are out of scope.
+ * A package target framework: `netX.0`, or the Windows-only opt-in of ADR-246 decision 6,
+ * `netX.0-windows10.0.<B>.0`, whose `.1` revision is the CsWinRT 3.0 projection.
+ */
+internal class PackageFramework(val major: Int, val windowsBuild: Int?, val cswinrt3: Boolean) {
+  /** This framework's platform on another .NET [major]. */
+  fun at(major: Int): String {
+    val build: Int = windowsBuild ?: return "net$major.0"
+    return "net$major.0-windows10.0.$build.${if (cswinrt3) 1 else 0}"
+  }
+}
+
+/** [value] read as a [PackageFramework], or null for any other spelling. Checks no range. */
+internal fun packageFramework(value: String): PackageFramework? {
+  val parts: List<String> = TARGET_FRAMEWORK_FORM.matchEntire(value)?.groupValues ?: return null
+  val major: Int = parts[1].toIntOrNull() ?: return null
+  if (parts[2].isEmpty()) return PackageFramework(major, windowsBuild = null, cswinrt3 = false)
+  val build: Int = parts[2].toIntOrNull() ?: return null
+  return PackageFramework(major, build, cswinrt3 = parts[3] == "1")
+}
+
+/**
+ * ADR-184: `netX.0`, X >= 10. The exact form keeps the `project.assets.json` target key identical
+ * to the csproj value. ADR-246 decision 6 adds the four-part Windows forms, for which the key
+ * equals the csproj value too; netstandard and .NET Framework stay out of scope.
  */
 internal fun validateTargetFramework(value: String): String {
-  val major: Int? = TARGET_FRAMEWORK_FORM.matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()
-  if (major != null && major >= MINIMUM_TARGET_FRAMEWORK_MAJOR) return value
-  // ADR-246 decision 7: a Windows-only package is a later slice; a kotlin-winrt module packs
-  // net10.0 and gates its Windows-only members behind `#if` instead.
+  val framework: PackageFramework? = packageFramework(value)
+  val supported: Boolean = framework != null && framework.major >= MINIMUM_TARGET_FRAMEWORK_MAJOR
+  if (framework != null && supported) {
+    val build: Int = framework.windowsBuild ?: return value
+    if (build < MIN_WINDOWS_SDK_BUILD) {
+      throw GradleException(
+        "[nuget] targetFramework '$value' names Windows SDK build $build, which is before the " +
+          "first Windows 10 build. Use netX.0-windows10.0.<B>.0 with <B> at or after " +
+          "$MIN_WINDOWS_SDK_BUILD.",
+      )
+    }
+    if (framework.cswinrt3 && build != CSWINRT3_WINDOWS_BUILD) {
+      throw GradleException(
+        "[nuget] targetFramework '$value' is not supported. The `.1` revision is the CsWinRT 3 " +
+          "projection, which this plugin pins for Windows SDK build $CSWINRT3_WINDOWS_BUILD " +
+          "only: use net${framework.major}.0$CSWINRT3_FRAMEWORK_SUFFIX, or the `.0` revision " +
+          "net${framework.major}.0-windows10.0.$build.0.",
+      )
+    }
+    return value
+  }
+  // ADR-246 decision 6: any other Windows spelling is named, since the assets key and the nuspec
+  // group both need the four-part form.
   val windows: String = if (!WINDOWS_TARGET_FRAMEWORK.matches(value)) "" else {
-    " A Windows package target framework is not supported yet (a later ADR-246 slice); a " +
-      "kotlin-winrt module ships its Windows-only members behind " +
-      "#if WINDOWS10_0_<B>_0_OR_GREATER in the $DEFAULT_TARGET_FRAMEWORK package."
+    " A Windows-only package is spelled netX.0-windows10.0.<B>.0, four parts with <B> the " +
+      "Windows SDK build (for example $DEFAULT_TARGET_FRAMEWORK-windows10.0.19041.0), or " +
+      "$DEFAULT_TARGET_FRAMEWORK$CSWINRT3_FRAMEWORK_SUFFIX for CsWinRT 3. Keep " +
+      "$DEFAULT_TARGET_FRAMEWORK to ship to every platform: a kotlin-winrt module's " +
+      "Windows-only members are then behind #if WINDOWS10_0_<B>_0_OR_GREATER."
   }
   throw GradleException(
     "[nuget] targetFramework '$value' is not supported. Use the form netX.0 with " +
       "X >= $MINIMUM_TARGET_FRAMEWORK_MAJOR, for example nuget { targetFramework = " +
       "\"$DEFAULT_TARGET_FRAMEWORK\" }. The generated C# needs C# 14 (ADR-188), the default " +
-      "language of net10.0, so net10.0 is the floor; platform TFMs, netstandard and .NET " +
-      "Framework are not supported (ADR-184).$windows"
+      "language of net10.0, so net10.0 is the floor; netstandard and .NET Framework are not " +
+      "supported (ADR-184).$windows"
   )
 }

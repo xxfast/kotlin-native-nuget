@@ -3,10 +3,12 @@ package io.github.xxfast.kotlin.native.nuget
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
@@ -79,6 +81,17 @@ public abstract class PackNugetTask : DefaultTask() {
   @get:Input
   public abstract val targetFramework: Property<String>
 
+  // ADR-246 decision 6: the NuGet packages that project a declared WinRT namespace, id to version.
+  // A Windows consumer needs them to compile the gated members, so they are listed for it alone.
+  @get:Input
+  public abstract val winrtProjections: MapProperty<String, String>
+
+  // ADR-246 decision 6: nugetStageInterop's [GATE_FRAMEWORK_FILE], the framework whose dependency
+  // group holds [winrtProjections]. Empty text, or no file, when nothing is gated.
+  @get:Optional
+  @get:InputFile
+  public abstract val gateFrameworkFile: RegularFileProperty
+
   @get:OutputDirectory
   public abstract val outputDir: DirectoryProperty
 
@@ -91,6 +104,7 @@ public abstract class PackNugetTask : DefaultTask() {
   init {
     targetFramework.convention(DEFAULT_TARGET_FRAMEWORK)
     localContractDirs.convention(emptyMap())
+    winrtProjections.convention(emptyMap())
   }
 
   // ADR-180: whether any native target maps to a supported RID, linkable here or not. False means no
@@ -394,20 +408,16 @@ public abstract class PackNugetTask : DefaultTask() {
     ).joinToString("\n")
 
     val ranges: Map<String, String> = dependencyRanges(dependencyVersions)
-    val dependenciesBlock: String = if (ranges.isEmpty()) {
-      ""
-    } else {
-      val entries: String = ranges.entries.joinToString("\n") { (depId, depVersion) ->
-        "        <dependency id=\"$depId\" version=\"$depVersion\" />"
+    val gateFramework: String? =
+      gateFrameworkFile.orNull?.asFile?.takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null }
+    val groups: String = nuspecDependencyGroups(tfm, gateFramework, ranges, winrtProjections.get())
+      .entries.joinToString("\n") { (framework, dependencies) ->
+        val entries: String = dependencies.entries.joinToString("\n") { (depId, depVersion) ->
+          "        <dependency id=\"$depId\" version=\"$depVersion\" />"
+        }
+        "      <group targetFramework=\"$framework\">\n$entries\n      </group>"
       }
-      """
-        |    <dependencies>
-        |      <group targetFramework="$tfm">
-        |$entries
-        |      </group>
-        |    </dependencies>
-      """.trimMargin()
-    }
+    val dependenciesBlock = "    <dependencies>\n$groups\n    </dependencies>"
 
     return """
       |<?xml version="1.0" encoding="utf-8"?>
@@ -509,4 +519,21 @@ public abstract class PackNugetTask : DefaultTask() {
     |  <lastModifiedBy>nuget-gradle-plugin</lastModifiedBy>
     |</coreProperties>
   """.trimMargin()
+}
+
+/**
+ * ADR-246 decision 6: the nuspec dependency groups, framework to id to version range. [ranges] is
+ * what every consumer needs. The [projections] packages join it only in the group of
+ * [gateFramework], the lowest framework that compiles the gated members: a consumer below it never
+ * compiles a WinRT type, so it never restores a Windows-only package.
+ */
+internal fun nuspecDependencyGroups(
+  tfm: String,
+  gateFramework: String?,
+  ranges: Map<String, String>,
+  projections: Map<String, String>,
+): Map<String, Map<String, String>> {
+  if (gateFramework == null || projections.isEmpty()) return mapOf(tfm to ranges)
+  if (gateFramework == tfm) return mapOf(tfm to ranges + projections)
+  return mapOf(tfm to ranges, gateFramework to ranges + projections)
 }
