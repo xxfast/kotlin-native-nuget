@@ -152,6 +152,57 @@ internal object KotlinWinRTContract {
   val UNPROJECTED_NAMESPACES: List<String> = listOf("Windows.UI.Xaml.")
 
   /**
+   * ADR-246 decision 6: whether a consumer's C# can spell the WinRT type [name] as `global::` plus
+   * that name: a Windows SDK type outside [UNPROJECTED_NAMESPACES], or one in a [declared]
+   * projection namespace (`nuget { winrt { projection(...) } }`, the KSP option
+   * `nuget.winrtProjections`). A declared namespace covers itself and everything under it, matched
+   * on a segment boundary, so `Microsoft.U` never admits `Microsoft.UI`.
+   */
+  fun isProjected(name: String, declared: Set<String>): Boolean {
+    val sdk: Boolean = name.startsWith(WINDOWS_NAMESPACE) &&
+      UNPROJECTED_NAMESPACES.none { prefix -> name.startsWith(prefix) }
+    return sdk || declared.any { namespace -> name.startsWith("$namespace.") }
+  }
+
+  /**
+   * ADR-246 decision 6: the `Microsoft.UI.Xaml` names C# does not have, from CsWinRT's mapping
+   * table (`mapped_types` in `src/cswinrt/helpers.h`): CsWinRT maps each to a .NET type of another
+   * name (`PropertyChangedEventArgs` is `System.ComponentModel.PropertyChangedEventArgs`) or
+   * leaves it out of the projection (the `*Helper` classes and their interfaces). The Windows SDK
+   * rows of that table are [MAPPED_CLASSES], `IClosable` and the generic interfaces; these are
+   * reachable only through a declared projection, and none is carried.
+   */
+  val UNNAMEABLE_TYPES: Set<String> = mapOf(
+    "Microsoft.UI.Xaml" to listOf(
+      "CornerRadiusHelper", "DurationHelper", "GridLengthHelper", "ThicknessHelper",
+      "ICornerRadiusHelper", "ICornerRadiusHelperStatics", "IDurationHelper",
+      "IDurationHelperStatics", "IGridLengthHelper", "IGridLengthHelperStatics",
+      "IThicknessHelper", "IThicknessHelperStatics", "IXamlServiceProvider",
+    ),
+    "Microsoft.UI.Xaml.Controls.Primitives" to listOf(
+      "GeneratorPositionHelper", "IGeneratorPositionHelper", "IGeneratorPositionHelperStatics",
+    ),
+    "Microsoft.UI.Xaml.Data" to listOf(
+      "DataErrorsChangedEventArgs", "INotifyDataErrorInfo", "INotifyPropertyChanged",
+      "PropertyChangedEventArgs", "PropertyChangedEventHandler",
+    ),
+    "Microsoft.UI.Xaml.Input" to listOf("ICommand"),
+    "Microsoft.UI.Xaml.Interop" to listOf(
+      "IBindableIterable", "IBindableVector", "INotifyCollectionChanged",
+      "NotifyCollectionChangedAction", "NotifyCollectionChangedEventArgs",
+      "NotifyCollectionChangedEventHandler",
+    ),
+    "Microsoft.UI.Xaml.Media" to listOf("IMatrixHelper", "IMatrixHelperStatics", "MatrixHelper"),
+    "Microsoft.UI.Xaml.Media.Animation" to listOf(
+      "IKeyTimeHelper", "IKeyTimeHelperStatics", "IRepeatBehaviorHelper",
+      "IRepeatBehaviorHelperStatics", "KeyTimeHelper", "RepeatBehaviorHelper",
+    ),
+    "Microsoft.UI.Xaml.Media.Media3D" to listOf(
+      "IMatrix3DHelper", "IMatrix3DHelperStatics", "Matrix3DHelper",
+    ),
+  ).flatMap { (namespace, names) -> names.map { name -> "$namespace.$name" } }.toSet()
+
+  /**
    * ADR-245 decision 6: the WinRT runtime classes CsWinRT maps to a .NET class, by WinRT name, to
    * the .NET spelling. From CsWinRT's mapping table ("net mappings of WinRT types"): every other
    * mapped type there is a struct, an interface or a delegate, which this route does not carry,
@@ -159,7 +210,8 @@ internal object KotlinWinRTContract {
    * `NotifyCollectionChangedEventArgs`),
    * which CsWinRT maps from `Microsoft.UI.Xaml` by default and from `Windows.UI.Xaml` only in a
    * UWP projection. Neither XAML namespace reaches a Windows SDK consumer, so both skip as
-   * [UNPROJECTED_NAMESPACES] before this table is read.
+   * [UNPROJECTED_NAMESPACES] before this table is read; under a declared `Microsoft.UI`
+   * projection they skip as [UNNAMEABLE_TYPES].
    */
   val MAPPED_CLASSES: Map<String, String> = mapOf("Windows.Foundation.Uri" to "System.Uri")
 
