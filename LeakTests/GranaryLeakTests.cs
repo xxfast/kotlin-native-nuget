@@ -168,6 +168,82 @@ public class GranaryLeakTests
         return new WeakReference(goat);
     }
 
+    // Release site: none of the bridge's own, which is the point. A `Dispatchers.Default` worker
+    // keeps the last task it took while parked on its queue, until it parks there again, and a
+    // task reaches its call's captured arguments. An idle worker so pinned a finished call's goat
+    // (one call per worker at most) until unrelated work reached that worker: no GC round frees
+    // it, which is how the row above failed on CI. Which worker keeps which task is a race, so
+    // this storm is wider than the pool, to make workers park on the queue. Every goat must go.
+    [Trait("Direction", "Reverse")]
+    [Fact]
+    public void SuspendStorm_LeavesNoArgumentWithAnIdleWorker()
+    {
+        WeakReference[] goats = Storm();
+
+        int alive = goats.Length;
+        DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            NugetMarshal.GcCollect();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            alive = goats.Count(goat => goat.IsAlive);
+            if (alive == 0) return;
+            Thread.Sleep(25);
+        }
+
+        Assert.Fail(
+            $"{alive} of {goats.Length} C# goats stayed reachable after their suspend calls " +
+            "finished: an idle dispatcher worker still holds a finished call's arguments");
+    }
+
+    // No async frame: every await is a blocking wait, and the herd and the calls are cleared
+    // before returning, so nothing C# keeps can reach a goat.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference[] Storm()
+    {
+        const int Rounds = 10;
+        const int Width = 64;
+        var goats = new List<WeakReference>();
+        for (int round = 0; round < Rounds; round++)
+        {
+            var herd = new MarkedGoat[Width];
+            for (int i = 0; i < Width; i++)
+            {
+                herd[i] = new MarkedGoat();
+                goats.Add(new WeakReference(herd[i]));
+            }
+
+            var calls = new Task[Width];
+            using (var granary = new Granary())
+            using (var cancellation = new CancellationTokenSource())
+            {
+                // Even rounds complete, odd rounds are cancelled while parked.
+                bool cancelled = round % 2 == 1;
+                Parallel.For(0, Width, i => calls[i] = cancelled
+                    ? granary.HoldAsync(herd[i], cancellation.Token)
+                    : granary.EchoAsync(herd[i]));
+                if (cancelled)
+                {
+                    Thread.Sleep(20);
+                    cancellation.Cancel();
+                }
+                try
+                {
+                    Task.WaitAll(calls);
+                }
+                catch (AggregateException) when (cancelled)
+                {
+                }
+                Assert.All(calls, call => Assert.Equal(cancelled, call.IsCanceled));
+            }
+            Array.Clear(calls);
+            Array.Clear(herd);
+        }
+        return goats.ToArray();
+    }
+
     // Release site: a `Flow` element out, a C# `IAsyncEnumerable` element in, and a C#-implemented
     // interface slot's results.
     [Trait("Direction", "Reverse")]
