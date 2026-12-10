@@ -1094,7 +1094,13 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
       "the kotlin-winrt name table has no WinRT name for ${detail?.let { "`$it`" } ?: "its type"}"
 
     ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
-      "${detail?.let { "`$it`" } ?: "its WinRT type"} is not carried at this position yet"
+      if (detail?.contains(GENERIC_REFUSAL_SEPARATOR) == true) {
+        // ADR-245 decision 10: a delegate's refusal says which limit it met.
+        val (type: String, why: String) = detail.split(GENERIC_REFUSAL_SEPARATOR, limit = 2)
+        "`$type` is not carried here: $why"
+      } else {
+        "${detail?.let { "`$it`" } ?: "its WinRT type"} is not carried at this position yet"
+      }
 
     ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
       "no C# projection is declared for the WinRT type ${detail?.let { "`$it`" } ?: "it uses"}"
@@ -1675,7 +1681,8 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
 
   ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
     "a WinRT runtime class, interface or enum crosses at every position a Kotlin class does; " +
-        "WinRT structs and delegates, a generic WinRT type, an interface kotlin-winrt projects " +
+        "a WinRT delegate anywhere but a parameter, a return or a property of a synchronous " +
+        "member, a generic WinRT type, an interface kotlin-winrt projects " +
         "with no TYPE_HANDLE or wrap (IClosable), an enum projected without an Int or UInt " +
         "abiValue, and a value class over a runtime class at a suspend, Flow, Result, Any or " +
         "extension position come in later releases. expose the runtime class, interface or " +

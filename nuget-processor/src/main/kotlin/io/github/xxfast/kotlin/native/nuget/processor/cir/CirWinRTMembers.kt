@@ -211,6 +211,12 @@ private class CodeOnlyScan(private val text: String) {
 
 private const val INDENT_STEP: Int = 4
 
+/** The region holding the file's `#pragma warning disable` for the experimental id. */
+private const val PRAGMA_KEY: String = "helper:pragma.${KotlinWinRTContract.EXPERIMENTAL_ID}"
+
+/** C#: the warnings a use of an `[Obsolete]` type raises, with a message and without one. */
+private const val OBSOLETE_WARNINGS: String = "CS0618, CS0612"
+
 /** An interface bridge's own regions (`helper:bridge.<interface>`). */
 private const val BRIDGE_KEY: String = "helper:bridge."
 
@@ -303,7 +309,7 @@ private class WinRTMemberPass(
     pragma()
     demoteGatedCrefs()
     val text: String = text()
-    return if ("NugetWinRT." in text) text.withHelper() else text
+    return (if ("NugetWinRT." in text) text.withHelper() else text).withObsoleteScoped()
   }
 
   /**
@@ -763,7 +769,7 @@ private class WinRTMemberPass(
     }
     after.getOrPut(close) { mutableListOf() } += listOf(
       "",
-      regionOpen("", "helper:pragma.${KotlinWinRTContract.EXPERIMENTAL_ID}", winrt = true),
+      regionOpen("", PRAGMA_KEY, winrt = true),
       "#pragma warning disable ${KotlinWinRTContract.EXPERIMENTAL_ID}",
       REGION_CLOSE,
     )
@@ -774,6 +780,39 @@ private class WinRTMemberPass(
       before[index]?.let(::addAll)
       add(replaced[index] ?: line)
       after[index]?.let(::addAll)
+    }
+  }.joinToString("\n")
+
+  /**
+   * The obsolete warnings off inside every outermost `winrt` region and back on at its close.
+   * CsWinRT marks a deprecated SDK type `[Obsolete]`, and a member of any kind may name one:
+   * that is the author's choice, made in Kotlin, and the consumer's own use still warns in their
+   * code. Every WinRT spelling sits in a `winrt` region, so nothing outside one loses a warning
+   * (#635 review 7): an ordinary member over an obsolete managed type keeps its own.
+   */
+  private fun String.withObsoleteScoped(): String = buildList {
+    val open: ArrayDeque<Boolean> = ArrayDeque()
+    this@withObsoleteScoped.split('\n').forEach { line ->
+      val text: String = line.trim()
+      val indent: String = line.takeWhile { it == ' ' }
+      val outermost: Boolean = open.none { it }
+      when {
+        text.startsWith("$REGION_OPEN ") || text == REGION_ELSE -> {
+          val winrt: Boolean = text.startsWith("$REGION_OPEN $REGION_WINRT_TAG ") &&
+            !text.endsWith(" $PRAGMA_KEY")
+          open.addLast(winrt)
+          add(line)
+          if (winrt && outermost) add("$indent#pragma warning disable $OBSOLETE_WARNINGS")
+        }
+
+        text == REGION_CLOSE -> {
+          val winrt: Boolean = open.removeLastOrNull() == true
+          if (winrt && open.none { it }) add("$indent#pragma warning restore $OBSOLETE_WARNINGS")
+          add(line)
+        }
+
+        else -> add(line)
+      }
     }
   }.joinToString("\n")
 

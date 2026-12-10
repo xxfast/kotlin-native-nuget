@@ -46,6 +46,7 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       )
       appendLine("        public TResult Invoke()")
       appendLine("        {")
+      appendDisposedGuard()
       appendLine("            IntPtr result = $funcNativeRef.Invoke0(_handle);")
       appendLine("            return $marshalRef.FromHandle<TResult>(result);")
       appendLine("        }")
@@ -75,6 +76,7 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       )
       appendLine("        public TResult Invoke($methodParams)")
       appendLine("        {")
+      appendDisposedGuard()
       // Boundary nullability part A1: `NugetMarshal.Wrap<T>` in place of the private `WrapArg<T>`
       // copy. Three defects in one substitution: `Wrap<T>` returns `IntPtr.Zero` for a null (the
       // copy passed a null string straight into `export_nuget_wrap_string(value: String)`, an
@@ -116,6 +118,7 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       )
       appendLine("        public void Invoke()")
       appendLine("        {")
+      appendDisposedGuard()
       // `nuget_func0_invoke` returns `StableRef.create(fn.invoke() as Any)`, a live ref to the
       // `Unit` singleton for a Unit lambda. Discarding the pointer would leak one per call.
       appendLine("            IntPtr result = $funcNativeRef.Invoke0(_handle);")
@@ -148,6 +151,7 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       )
       appendLine("        public void Invoke($actionMethodParams)")
       appendLine("        {")
+      appendDisposedGuard()
       // Boundary nullability part A1, the Unit-returning twin; see `KotlinFunc.Invoke` above.
       appendBoxedArguments(arity, marshalRef, funcNativeRef, "IntPtr result") {
         appendLine("                result = $funcNativeRef.Invoke$arity($actionInvokeArgs);")
@@ -459,6 +463,15 @@ private fun StringBuilder.appendBoxedArguments(
   }
   (0 until arity).forEach { i -> appendLine("                if (!owned$i) GC.KeepAlive(arg$i);") }
   appendLine("            }")
+}
+
+/**
+ * #635 review 2: a wrapper C# disposed reads the shared null handle, and the invoke export
+ * dereferences whatever it is handed. A delegate bound to the wrapper (`new D(wrapper.Invoke)`)
+ * outlives a `Dispose()` of its target, so the call is refused here, by name.
+ */
+private fun StringBuilder.appendDisposedGuard() {
+  appendLine("            ObjectDisposedException.ThrowIf(_handle.IsInvalid, this);")
 }
 
 /**

@@ -1133,8 +1133,9 @@ internal class ForwardPropertyPlanner(
     }
     // ADR-236: a function-type property crosses as the lambda handle on every owner.
     val declaredKsType: KSType = typeOverride ?: prop.type.resolve()
+    // ADR-245 decision 10: and a `kotlin-winrt` delegate property as that same handle.
     val declaredType: BridgeType = classifier.lambdaPropertyOrNull(declaredKsType)
-      ?: classifier.classify(declaredKsType).sealedAsHandle()
+      ?: classifier.classify(declaredKsType).winrtDelegateOrSelf().sealedAsHandle()
         // ADR-226: a nullable value class over a nullable-admitting underlying is its box handle.
         // ADR-234: and a non-null one over a nullable underlying.
         .asPropertyValueClassBoxHandle()

@@ -827,7 +827,17 @@ internal class ForwardBridgeTypeClassifier(
     val names: Map<String, WinRTName> = context.winrtNames ?: return null
     val signature: String? = declaration.winrtSignature()
     val row: WinRTName? = names[qualifiedName]
-    if (signature == null && row == null) return null
+    if (signature == null && row == null) {
+      // `EventHandler<T>` and `TypedEventHandler<S, R>` live in the runtime jar with no annotation
+      // and no table row, and only the kotlin-winrt compiler plugin can lower a lambda into one.
+      if (!declaration.isProjectedDelegate()) return null
+      return BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = "only the kotlin-winrt compiler plugin can build a generic WinRT delegate",
+        boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        isGenericRefusal = true,
+      )
+    }
 
     fun refuse(reason: ForwardPlanSkipReason, why: String): BridgeType =
       BridgeType.Unsupported(rendered = qualifiedName, reason = why, boundRefusal = reason)
@@ -853,11 +863,15 @@ internal class ForwardBridgeTypeClassifier(
       }
       return winrtStruct(declaration, qualifiedName, requireNotNull(signature), row)
     }
-    val crossable: Boolean = runtimeClass || projectedInterface || projectedEnum
+    // Slice 9: a delegate's signature is its IID alone, as an interface's is.
+    val projectedDelegate: Boolean = signature?.startsWith(KotlinWinRTContract.DELEGATE_PREFIX)
+      ?: (row?.kind == DELEGATE)
+    val crossable: Boolean =
+      runtimeClass || projectedInterface || projectedEnum || projectedDelegate
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
       return refuse(
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-        "only a non-generic WinRT runtime class, interface, enum or struct crosses yet",
+        "only a non-generic WinRT runtime class, interface, enum, struct or delegate crosses yet",
       )
     }
     if (row == null) {
@@ -895,6 +909,7 @@ internal class ForwardBridgeTypeClassifier(
         "CsWinRT does not project `${row.name}` under its WinRT name",
       )
     }
+    if (projectedDelegate) return winrtDelegate(declaration, qualifiedName, row.name)
     // `IClosable` is projected with neither (and CsWinRT maps it to `IDisposable`): nothing on
     // the Kotlin side to read one through.
     if (projectedInterface && !declaration.hasInterfaceProjection()) {
@@ -935,6 +950,77 @@ internal class ForwardBridgeTypeClassifier(
       winrtSpellings += bound.csharpType
       winrtTypes += bound
     }
+  }
+
+  /** #635 review 9: the delegates whose signature is being classified, by qualified name. */
+  private val winrtDelegatesInFlight: MutableSet<String> = mutableSetOf()
+
+  /**
+   * ADR-245 decision 10: a `kotlin-winrt` delegate, a `fun interface` over
+   * `WinRTProjectedDelegate` named by the table, spelled as the CsWinRT delegate. It rides the
+   * returned-lambda handle over its `invoke`'s signature, whose parameters and result cross erased
+   * like any lambda's, so a delegate of more than [MAX_WINRT_DELEGATE_ARITY] parameters, or with
+   * one no erased position carries, is refused by name.
+   *
+   * The answer is always a refusal: a delegate that can cross carries its handle in
+   * [BridgeType.Unsupported.winrtDelegate], which only a parameter, a return and a property of a
+   * synchronous member promote ([winrtDelegateOrSelf]). Every other position reads the refusal.
+   */
+  private fun winrtDelegate(
+    declaration: KSClassDeclaration,
+    qualifiedName: String,
+    name: String,
+  ): BridgeType {
+    fun refuse(why: String, lambda: BridgeType.ReturnedLambda? = null): BridgeType =
+      BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = why,
+        boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        isGenericRefusal = true,
+        winrtDelegate = lambda,
+      )
+
+    val invoke: KSFunctionDeclaration = declaration.declarations
+      .filterIsInstance<KSFunctionDeclaration>()
+      .singleOrNull { function -> function.isAbstract && function.simpleName.asString() == "invoke" }
+      ?: return refuse("kotlin-winrt projects the delegate `$name` with no `invoke` to call")
+    val parameters: List<KSValueParameter> = invoke.parameters
+    if (parameters.size > MAX_WINRT_DELEGATE_ARITY) {
+      return refuse(
+        "the WinRT delegate `$name` takes ${parameters.size} parameters, and a delegate crosses " +
+          "with at most $MAX_WINRT_DELEGATE_ARITY",
+      )
+    }
+    val resolved: List<KSType?> =
+      parameters.map { parameter -> parameter.type.resolve() } + invoke.returnType?.resolve()
+    // #635 review 9: a signature that names its own delegate, directly or through another one,
+    // would classify it again without end. The inner occurrence is refused, which refuses the
+    // delegate that holds it.
+    if (!winrtDelegatesInFlight.add(qualifiedName)) return refuse(SELF_REFERENTIAL_DELEGATE)
+    val lambda: BridgeType.ReturnedLambda = try {
+      lambdaHandle(resolved, suspend = false)
+        .copy(delegate = WinRTDelegate(qualifiedName, "global::$name"))
+    } finally {
+      winrtDelegatesInFlight -= qualifiedName
+    }
+    val unnameable: Int? = lambda.unnameableTypeArgumentIndex()
+    if (unnameable != null) {
+      val refused: BridgeType = lambda.typeArguments[unnameable].unwrapNullable()
+      val self: Boolean = refused is BridgeType.Unsupported &&
+        refused.rendered == qualifiedName && refused.reason == SELF_REFERENTIAL_DELEGATE
+      if (self) return refuse("the WinRT delegate `$name` $SELF_REFERENTIAL_DELEGATE")
+      val type: String = lambda.kotlinTypeArguments[unnameable]
+      val slot: String = parameters.getOrNull(unnameable)?.name?.asString()
+        ?.let { parameter -> "parameter `$parameter` (`$type`)" } ?: "result `$type`"
+      return refuse("the $slot of the WinRT delegate `$name` has no crossing")
+    }
+    recordBoxed(lambda.typeArguments)
+    winrtSpellings += "global::$name"
+    return refuse(
+      "a WinRT delegate crosses only as a parameter, a return or a property of a synchronous " +
+        "member of a class, an object or a file",
+      lambda,
+    )
   }
 
   /**
@@ -1727,6 +1813,14 @@ internal class ForwardBridgeTypeClassifier(
     if (qualifiedName !in LAMBDA_TYPES && !suspend) return null
     val resolved: List<KSType?> = expanded.arguments.map { argument -> argument.type?.resolve() }
     if (resolved.isEmpty()) return null
+    return lambdaHandle(resolved, suspend).also { lambda -> recordBoxed(lambda.typeArguments) }
+  }
+
+  /**
+   * The lambda handle over [resolved], a function's parameter types then its result: a function
+   * type's arguments (ADR-236), or a `kotlin-winrt` delegate's `invoke` (ADR-245 decision 10).
+   */
+  private fun lambdaHandle(resolved: List<KSType?>, suspend: Boolean): BridgeType.ReturnedLambda {
     val typeArguments: List<BridgeType> = resolved.map { argument ->
       if (argument == null) {
         BridgeType.Unsupported("an unresolved type argument", "unresolved")
@@ -1765,7 +1859,6 @@ internal class ForwardBridgeTypeClassifier(
         }
       }
     }
-    recordBoxed(typeArguments)
     val kotlinTypeArguments: List<String> = resolved.map { argument ->
       val declaration = argument?.expandAliases()?.declaration
       declaration?.qualifiedName?.asString() ?: declaration?.simpleName?.asString()
@@ -2620,6 +2713,28 @@ private const val INTERFACE: String = "INTERFACE"
 /** ADR-245 decision 1: the name table's kind for an enum (slice 7). */
 private const val ENUM: String = "ENUM"
 
+/** ADR-245 decision 1: the name table's kind for a delegate (slice 9). */
+private const val DELEGATE: String = "DELEGATE"
+
+/** #635 review 9: why a delegate whose signature reaches itself is refused. */
+private const val SELF_REFERENTIAL_DELEGATE: String = "names itself in its own signature"
+
+/**
+ * ADR-245 decision 10: the most parameters a WinRT delegate crosses with, the arities
+ * `nuget_func_from_managed` and the `KotlinFunc`/`KotlinAction` wrappers carry.
+ */
+private const val MAX_WINRT_DELEGATE_ARITY: Int = 3
+
+/**
+ * ADR-245 decision 10: whether this is a `kotlin-winrt` delegate, a `fun interface` over
+ * [KotlinWinRTContract.PROJECTED_DELEGATE], the runtime jar's unannotated generic ones included.
+ */
+internal fun KSClassDeclaration.isProjectedDelegate(): Boolean =
+  classKind == ClassKind.INTERFACE && Modifier.FUN in modifiers &&
+    getAllSuperTypes().any { supertype ->
+      supertype.declaration.qualifiedName?.asString() == KotlinWinRTContract.PROJECTED_DELEGATE
+    }
+
 /**
  * ADR-245 slice 6: whether this `kotlin-winrt` interface's companion declares every member the
  * wire reads it through ([KotlinWinRTContract.INTERFACE_MEMBERS]); `IClosable`'s does not.
@@ -2665,5 +2780,5 @@ internal fun KSClassDeclaration.isKotlinWinRTDeclaration(): Boolean {
   }
   return annotated || getAllSuperTypes().any { supertype ->
     supertype.declaration.qualifiedName?.asString() == KotlinWinRTContract.WINRT_OBJECT
-  }
+  } || isProjectedDelegate()
 }
