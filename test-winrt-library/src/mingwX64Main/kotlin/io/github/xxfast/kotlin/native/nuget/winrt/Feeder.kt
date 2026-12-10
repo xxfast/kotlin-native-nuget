@@ -89,12 +89,6 @@ class Feeder(private val onServed: DeferralCompletedHandler?) {
   fun tryBowl(present: Boolean): Result<DeferralCompletedHandler> =
     if (present) Result.success(bowl()) else Result.failure(IllegalStateException("no bowl"))
 
-  /** A defaulted nullable delegate: C# may leave it out. */
-  fun ringOr(handler: DeferralCompletedHandler? = null): Boolean {
-    handler?.invoke()
-    return handler != null
-  }
-
   /**
    * Arity 2, a runtime class and a `Boolean`: WinRT rings [handler] when the named event C# made
    * is set, or after [timeoutMillis].
