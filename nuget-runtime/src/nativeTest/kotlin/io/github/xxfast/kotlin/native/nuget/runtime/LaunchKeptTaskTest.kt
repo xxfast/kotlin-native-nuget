@@ -39,10 +39,10 @@ private val keptTaskCallback =
   }
 
 /**
- * Runs on `Dispatchers.Default` and keeps every task it was handed. kotlinx.coroutines' native
- * `Dispatchers.Default` worker does the same to one task: it parks on its queue through a reusable
- * continuation, which holds the task it was last resumed with until that worker parks on the queue
- * again. Which worker and which task is a race there; here it is every task, so the test is exact.
+ * Runs on `Dispatchers.Default` and keeps every task it was handed. A `Dispatchers.Default` worker
+ * on Linux and Windows keeps one: the task its reusable task-queue continuation was last resumed
+ * with, until that worker next waits on the queue. Which worker and which task is a race there;
+ * here it is every task, so the test is exact.
  */
 private class KeepingDispatcher : CoroutineDispatcher() {
   private val tasks: AtomicReference<List<Runnable>> = AtomicReference(emptyList())

@@ -29,15 +29,17 @@ import kotlinx.coroutines.launch
 // helper is `inline` (a runtime bump must be able to change the body, ADR-127) and neither carries
 // `@CName`: the 66 `nuget_*` names and the whole callback wire protocol are unchanged.
 
-// A dispatcher may keep a task after running it. kotlinx.coroutines' native `Dispatchers.Default`
-// does (1.10.2): a worker parks on its queue through a reusable continuation, which holds the task
-// it was last resumed with until that worker parks on the queue again. A task reaches its
-// coroutine's continuations, and through them whatever the export's body captured, which is every
-// argument of the call. An idle worker so pinned a finished call's arguments, a C# object's
-// `GCHandle` among them, until unrelated work reached that same worker: one call per worker at
-// most, but no GC round frees it. So every coroutine launched for C# dispatches through
+// A dispatcher may keep a task after running it. kotlinx.coroutines' `Dispatchers.Default` on
+// Linux and Windows does (1.10.2; Apple's is GCD): a worker waiting on its task queue suspends
+// through a reusable continuation, which holds the task it was last resumed with until that worker
+// next waits there. An idle worker waits on a different channel, so nothing clears it. A task
+// reaches its coroutine's continuations, and through them whatever the export's body captured,
+// which is every argument of the call. An idle worker so pinned a finished call's arguments, a C#
+// object's `GCHandle` among them, until unrelated work reached that same worker: one call per
+// worker at most, but no GC round frees it. So every coroutine launched for C# dispatches through
 // [ForgetfulDispatcher], whose tasks drop the real one before running it: all a dispatcher can
-// keep is the empty shell.
+// keep is the empty shell. A body that switches dispatcher itself (`withContext(Dispatchers.IO)`)
+// hands that one plain tasks, which this does not cover.
 private class ForgetfulTask(task: Runnable) : Runnable {
   private val task: AtomicReference<Runnable?> = AtomicReference(task)
 
