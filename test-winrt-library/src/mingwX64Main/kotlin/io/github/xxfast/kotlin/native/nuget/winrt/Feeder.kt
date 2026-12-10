@@ -2,6 +2,9 @@
 
 package io.github.xxfast.kotlin.native.nuget.winrt
 
+import windows.devices.perception.provider.PerceptionFaceAuthenticationGroup
+import windows.devices.perception.provider.PerceptionStartFaceAuthenticationHandler
+import windows.devices.perception.provider.PerceptionStopFaceAuthenticationHandler
 import windows.foundation.Deferral
 import windows.foundation.DeferralCompletedHandler
 import windows.system.threading.ThreadPoolTimer
@@ -102,6 +105,19 @@ class Feeder(private val onServed: DeferralCompletedHandler?) {
     notifier.enable()
     return notifier
   }
+
+  /**
+   * A delegate with a result, over SDK types CsWinRT marks `[Obsolete]`: Kotlin invokes [start]
+   * over a real group and returns its answer.
+   */
+  fun authenticate(
+    start: PerceptionStartFaceAuthenticationHandler,
+    stop: PerceptionStopFaceAuthenticationHandler,
+  ): Boolean = start(PerceptionFaceAuthenticationGroup(listOf("oreo"), start, stop))
+
+  /** A Kotlin-made delegate with a result, which C# invokes. */
+  fun gate(open: Boolean): PerceptionStartFaceAuthenticationHandler =
+    PerceptionStartFaceAuthenticationHandler { open }
 
   /** A real WinRT object that keeps [handler] until C# completes it. */
   fun deferral(handler: DeferralCompletedHandler): Deferral = Deferral(handler)

@@ -1,4 +1,5 @@
 using TestWinRTLibrary;
+using Windows.Devices.Perception.Provider;
 using Windows.Foundation;
 using Windows.System.Threading;
 using Windows.System.Threading.Core;
@@ -223,6 +224,35 @@ public class DelegateTests
         Assert.False(timedOut);
         notifier.Terminate();
     }
+
+    // The Perception provider types are deprecated in the SDK, so CsWinRT marks them obsolete:
+    // the generated members over them still compile, and only this test's own use warns.
+#pragma warning disable CS0618
+    /// <summary>A delegate with a result, C# made: Kotlin invokes it and returns its answer.</summary>
+    [Fact]
+    public void ACSharpHandlerWithAResult_AnswersKotlin()
+    {
+        using var feeder = new Feeder(null);
+        PerceptionFaceAuthenticationGroup? seen = null;
+
+        Assert.True(feeder.Authenticate(group => { seen = group; return true; }, _ => { }));
+        Assert.IsType<PerceptionFaceAuthenticationGroup>(seen);
+        Assert.False(feeder.Authenticate(_ => false, _ => { }));
+    }
+
+    /// <summary>A delegate with a result, Kotlin made: C# invokes it over a real group.</summary>
+    [Fact]
+    public void AKotlinHandlerWithAResult_AnswersCSharp()
+    {
+        using var feeder = new Feeder(null);
+        PerceptionStartFaceAuthenticationHandler open = feeder.Gate(true);
+        PerceptionStartFaceAuthenticationHandler shut = feeder.Gate(false);
+        var group = new PerceptionFaceAuthenticationGroup(["oreo"], open, _ => { });
+
+        Assert.True(open(group));
+        Assert.False(shut(group));
+    }
+#pragma warning restore CS0618
 
     /// <summary>A defaulted nullable delegate may be left out, passed null, or passed.</summary>
     [Fact]
