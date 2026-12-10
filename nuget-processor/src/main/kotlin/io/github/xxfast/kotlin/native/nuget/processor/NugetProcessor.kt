@@ -39,6 +39,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.withoutRegionMarkers
 import io.github.xxfast.kotlin.native.nuget.processor.cir.withWinRTMembers
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowArgumentExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addBoundInterfaceBoxExports
+import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTAnyExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addRetainHandleExport
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetMappedTypeFunction
@@ -109,6 +110,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.staticFlowRouteMem
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addStaticFlowExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addValueClassExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedDeclaration
+import io.github.xxfast.kotlin.native.nuget.processor.forward.BOUND_SKIP_REASONS
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.COMPANION_OWNER_INTERFACE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardCarrierlessCompanion
@@ -683,10 +685,15 @@ internal fun warnDroppedForwardProperties(
       // The KIND stays the position one: `SKIPPED_UNSUPPORTED_PROPERTY` names *where* the drop
       // happened, which is still true, nine Tier 1 tests and the kind's own KDoc define it that
       // way, and `toDiagnosticKind()` deliberately `error()`s on the legacy-route reasons a
-      // property can genuinely hold.
+      // property can genuinely hold. ADR-245: a bound or WinRT refusal is the exception, since
+      // the position kind would hide which wire failed; it reads its own code.
       ForwardDiagnostic(
-        kind = ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_PROPERTY
-          .escalatedForStrictDependencyTypes(dropped.reason, strictDependencyTypes),
+        kind = if (dropped.reason in BOUND_SKIP_REASONS) {
+          dropped.reason.toDiagnosticKind(ForwardSkipPosition.RETURN)
+        } else {
+          ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_PROPERTY
+            .escalatedForStrictDependencyTypes(dropped.reason, strictDependencyTypes)
+        },
         symbol = dropped.node,
         declaration = dropped.symbol,
         reason = dropped.reason.diagnosticReason(dropped.detail),
@@ -744,7 +751,11 @@ internal fun warnDroppedForwardExtensionReceivers(
       ForwardDiagnostic(
         // ADR-188 amendment: the nullable-receiver twin is the one refusal on this route that
         // fails generation; it reads its ERROR kind off the reason.
-        kind = if (dropped.reason == ForwardPlanSkipReason.NULLABLE_RECEIVER_TWIN) {
+        // ADR-245: and a bound or WinRT refusal reads its own code, as on the property route.
+        kind = if (
+          dropped.reason == ForwardPlanSkipReason.NULLABLE_RECEIVER_TWIN ||
+          dropped.reason in BOUND_SKIP_REASONS
+        ) {
           dropped.reason.toDiagnosticKind()
         } else {
           ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_PROPERTY
@@ -1415,8 +1426,7 @@ internal fun warnRefusedLegacyRouteMembers(
       iface.getAllFunctions()
         .filter { method -> method.getVisibility() == Visibility.PUBLIC }
         .forEach { method ->
-          fun BridgeType.Unsupported.named(): Boolean =
-            isBoundInterfacePosition || winrtRefusal != null
+          fun BridgeType.Unsupported.named(): Boolean = boundRefusal != null
           // A parameter first, as the class walk reads them (a `suspend fun take(box: FeedBox)`).
           val input: BridgeType.Unsupported? = classifier
             .legacyRefusedParameterShape(method.parameters)
@@ -1435,7 +1445,7 @@ internal fun warnRefusedLegacyRouteMembers(
           val refused: Pair<String, BridgeType.Unsupported?> =
             classifier.legacyRefusedFlowElementShape(property.type.resolve()) ?: return@forEach
           val position: BridgeType.Unsupported = refused.second ?: return@forEach
-          if (!position.isBoundInterfacePosition && position.winrtRefusal == null) return@forEach
+          if (position.boundRefusal == null) return@forEach
           add(
             refusedFlowProperty(
               property, "$owner.${property.simpleName.asString()}", refused, ownerDeclaration,
@@ -4128,6 +4138,8 @@ internal class NugetProcessor(
     )
     // ADR-239: a bound C# interface at an erased position, once the routes above recorded it.
     builder.addBoundInterfaceBoxExports(forwardClassifier.boundInterfaces, context.symbols)
+    // ADR-245 decision 5: a WinRT object at an `Any` position, once any WinRT type was reached.
+    builder.addWinRTAnyExports(forwardClassifier.winrtTypes, context.symbols)
     if (forwardClassifier.boxesThrowable || exportedExceptions.isNotEmpty()) {
       builder.addThrowableBoxExports(context.symbols)
     }

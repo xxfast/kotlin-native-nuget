@@ -247,9 +247,9 @@ internal enum class ForwardDiagnosticKind(
   SKIPPED_ACTUAL_TYPEALIAS_TARGET(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-088: a bound C# interface (an ADR-070 stub) at a position not yet marshalled: since
-   *  ADR-245 slice 2 that is a collection component. Explicitly NOT `SKIPPED_UNSUPPORTED_TYPE`:
-   *  the type is fully bridgeable at parameter, return and property positions, so the message
-   *  names the position and the original C# type rather than blaming the type. */
+   *  ADR-245 slice 5 that is a value class over one at an erased position. Explicitly NOT
+   *  `SKIPPED_UNSUPPORTED_TYPE`: the type is bridgeable, so the message names the position and
+   *  the original C# type rather than blaming the type. */
   SKIPPED_BOUND_TYPE_POSITION(ForwardDiagnosticSeverity.WARNING),
 
   /** ROADMAP Phase 3 (issue #54): a sealed base at an INPUT position (a bare parameter, a nullable
@@ -258,17 +258,18 @@ internal enum class ForwardDiagnosticKind(
    *  return or property position, so the message blames the position and names the sealed type. */
   SKIPPED_SEALED_POSITION(ForwardDiagnosticSeverity.WARNING),
 
-  /** ADR-088: a bound C# interface at a RETURN position with no `mint{Iface}Bridge` (ADR-085
-   *  inadmissible), so a Kotlin implementation of it cannot be handed back to C#. */
+  /** ADR-088: a bound C# interface with no `mint{Iface}Bridge` (ADR-085 inadmissible) at a
+   *  return or erased position (a collection, `suspend`, `Flow`, lambda, `Result`), so a Kotlin
+   *  implementation of it cannot be handed back to C#. Only a plain parameter takes one. */
   SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-245 decision 1: a `kotlin-winrt` projected type the plugin's name table does not list,
    *  so no WinRT name, and so no C# spelling, is known for it. */
   SKIPPED_WINRT_UNNAMED_TYPE(ForwardDiagnosticSeverity.WARNING),
 
-  /** ADR-245 decision 13: a WinRT kind or position a later slice carries (an interface, enum,
-   *  struct or delegate, or a runtime class at a collection, `suspend`, `Flow`, `Result` or
-   *  `Any` position). */
+  /** ADR-245 decision 13: a WinRT kind or position a later slice carries: an interface, enum,
+   *  struct, delegate or generic WinRT type, a module's own `kotlin-winrt` object, or a value
+   *  class over a runtime class at an erased or extension position. */
   SKIPPED_WINRT_UNSUPPORTED_SHAPE(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-245 decision 6: a WinRT type outside the Windows SDK projection a
@@ -1071,7 +1072,7 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
       "a bound C# interface is not marshalled at this position"
 
     ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE ->
-      "it returns a bound C# interface that Kotlin cannot implement"
+      "a bound C# interface that Kotlin cannot implement crosses only as a plain parameter"
 
     // ADR-245: the WinRT type is named when the classifier knew it.
     ForwardPlanSkipReason.WINRT_UNNAMED_TYPE ->
@@ -1508,9 +1509,9 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "no supertype declares"
 
   ForwardPlanSkipReason.BOUND_INTERFACE_POSITION ->
-    "a bound C# interface is marshalled at parameter, return and property positions, nullable " +
-        "ones included, but not yet as a collection element, a suspend result, a Flow element " +
-        "or an Any value; expose the value at one of those positions instead"
+    "a bound C# interface crosses at every position a Kotlin interface does, but a value class " +
+        "over one has no box pair for a collection, suspend, Flow, Result or Any position yet; " +
+        "expose the bound value itself there instead"
 
   // Names the sealed type, because the reason line cannot. ADR-105 scope (d) closed the position
   // half of this reason and ADR-112 narrowed it again: what is left is a sealed type with no
@@ -1646,10 +1647,10 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "in its place"
 
   ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
-    "a WinRT runtime class crosses as a parameter, return, property, receiver or lambda value; " +
-        "WinRT interfaces, enums, structs and delegates, and runtime classes in collections, " +
-        "suspend results, Flow elements, Result and Any, come in later releases. expose the " +
-        "value at one of the supported positions instead"
+    "a WinRT runtime class crosses at every position a Kotlin class does; WinRT interfaces, " +
+        "enums, structs and delegates, a generic WinRT type, and a value class over a runtime " +
+        "class at a suspend, Flow, Result, Any or extension position come in later releases. " +
+        "expose the runtime class itself instead"
 
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +

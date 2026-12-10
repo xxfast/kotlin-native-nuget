@@ -27,6 +27,8 @@ internal sealed class LoopbackServer : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly List<string> _log = new();
 
+    private static readonly TimeSpan StallBudget = TimeSpan.FromSeconds(20);
+
     private LoopbackServer(X509Certificate2? certificate)
     {
         _certificate = certificate;
@@ -45,6 +47,14 @@ internal sealed class LoopbackServer : IDisposable
     /// <summary>A manifest URL under a fresh path, so no cache can answer it.</summary>
     public string ManifestUrl(string name) =>
         $"{Scheme}://127.0.0.1:{Port}/{name}-{Guid.NewGuid():N}/live.m3u8";
+
+    /// <summary>
+    /// A manifest URL the server never answers: it logs the request, then waits for the client to
+    /// close the connection and logs <c>closed GET /stall-...</c>. A cancelled WinRT open shows up
+    /// there.
+    /// </summary>
+    public string StallUrl(string name) =>
+        $"{Scheme}://127.0.0.1:{Port}/stall-{name}-{Guid.NewGuid():N}/live.m3u8";
 
     public IReadOnlyList<string> Requests
     {
@@ -107,6 +117,11 @@ internal sealed class LoopbackServer : IDisposable
                 string session = lines.FirstOrDefault(line =>
                     line.StartsWith("X-Session:", StringComparison.OrdinalIgnoreCase)) ?? "(no X-Session)";
                 lock (_log) _log.Add($"{lines[0]} | {session}");
+                if (lines[0].Contains("/stall-", StringComparison.Ordinal))
+                {
+                    await AwaitCloseAsync(stream, buffer, lines[0]);
+                    return;
+                }
 
                 bool manifest = lines[0].Contains(".m3u8", StringComparison.Ordinal);
                 byte[] body = manifest ? Encoding.ASCII.GetBytes(Manifest) : new byte[188 * 4];
@@ -122,6 +137,28 @@ internal sealed class LoopbackServer : IDisposable
             {
                 lock (_log) _log.Add($"server: {exception.GetType().Name} {exception.Message}");
             }
+        }
+    }
+
+    /// <summary>Holds a stalled request open until the client closes it, then logs that.</summary>
+    private async Task AwaitCloseAsync(Stream stream, byte[] buffer, string request)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        budget.CancelAfter(StallBudget);
+        try
+        {
+            while (await stream.ReadAsync(buffer, budget.Token) > 0)
+            {
+            }
+            lock (_log) _log.Add($"closed {request}");
+        }
+        catch (IOException)
+        {
+            lock (_log) _log.Add($"closed {request}");
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_log) _log.Add($"still open {request}");
         }
     }
 

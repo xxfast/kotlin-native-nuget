@@ -280,4 +280,56 @@ class Tier1CollectionHandleCleanupTest {
     val adopt: String = cs.substringAfter("public int Adopt(").substringBefore("\n        }")
     assertFalse("finally" in adopt, "expected no try/finally scope without a temporary handle")
   }
+
+  /**
+   * ADR-245 slice 5: a library collection whose own `get`, `size` or iterator throws reaches C#
+   * as an exception. Every runtime read and count takes the trailing error slot and throws the
+   * built exception, so the marshal helpers' catch releases what was already read.
+   */
+  @Test
+  fun `every collection read and count throws the Kotlin error`() {
+    val result: Tier1Result = Tier1Harness.run(
+      """
+      package tier1.collectionreaderror
+
+      class Pantry {
+        fun bowls(): List<String> = emptyList()
+        fun tags(): Set<String> = emptySet()
+        fun labels(): Map<String, String> = emptyMap()
+      }
+      """.trimIndent(),
+    )
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val cs: String = result.generatedCSharp
+    mapOf(
+      "nuget_list_count" to "int CountOrFail(IntPtr handle, out IntPtr error);",
+      "nuget_list_get" to "IntPtr GetOrFail(IntPtr handle, int index, out IntPtr error);",
+      "nuget_set_count" to "int CountOrFail(IntPtr handle, out IntPtr error);",
+      "nuget_set_element_at" to
+        "IntPtr ElementAtOrFail(IntPtr handle, int index, out IntPtr error);",
+      "nuget_map_count" to "int CountOrFail(IntPtr handle, out IntPtr error);",
+      "nuget_map_key_at" to "IntPtr KeyAtOrFail(IntPtr handle, int index, out IntPtr error);",
+      "nuget_map_value_at" to "IntPtr ValueAtOrFail(IntPtr handle, int index, out IntPtr error);",
+    ).forEach { (entry, extern) ->
+      assertContains(cs, "EntryPoint = \"$entry\")]\n        private static extern $extern")
+    }
+    listOf("NugetListNative", "NugetSetNative", "NugetMapNative").forEach { native ->
+      val helper: String = cs.substringAfter("internal static class $native")
+        .substringBefore("\n    }\n")
+      assertContains(
+        helper,
+        "if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);",
+      )
+      // PR #631 review 8: the slot starts zeroed, so `[module: SkipLocalsInit]` cannot make a
+      // good read look failed.
+      val calls: Int = helper.split("OrFail(handle").size - 1
+      val zeroed: Int = helper.split("IntPtr error = IntPtr.Zero;").size - 1
+      assertTrue(
+        calls > 0 && zeroed == calls,
+        "expected every read to start its error slot zeroed:\n$helper",
+      )
+    }
+    val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, "")
+    assertTrue(build.succeeded, "expected the C# to compile: ${build.log}")
+  }
 }

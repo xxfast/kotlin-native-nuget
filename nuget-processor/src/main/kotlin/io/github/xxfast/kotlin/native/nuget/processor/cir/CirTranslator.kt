@@ -2,6 +2,9 @@ package io.github.xxfast.kotlin.native.nuget.processor.cir
 
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticFlowMember
+import io.github.xxfast.kotlin.native.nuget.processor.forward.matchedByTypeAtAny
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtTryUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticFlowOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.staticFlowRouteMembers
 import com.google.devtools.ksp.symbol.ClassKind
@@ -1361,6 +1364,14 @@ internal fun translate(
           context.symbols.boundBoxExport(bound),
           context.symbols.boundUnboxExport(bound),
           bound.wire,
+        )
+      },
+      winrtAny = classifier.winrtTypes.takeIf { it.isNotEmpty() }?.let { types ->
+        CirWinRTAny(
+          context.symbols.winrtTryUnboxExport(),
+          context.symbols.winrtAdoptAnyExport(),
+          types.filter { type -> type.wire.matchedByTypeAtAny }
+            .map { type -> type.csharpType }.distinct(),
         )
       },
     ),

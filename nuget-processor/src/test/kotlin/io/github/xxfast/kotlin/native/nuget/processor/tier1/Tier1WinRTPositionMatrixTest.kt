@@ -215,51 +215,41 @@ class Tier1WinRTPositionMatrixTest {
     }
   }
 
-  /** Later-slice shapes skip with `WINRT_UNSUPPORTED_SHAPE` naming the WinRT type. */
+  /**
+   * ADR-245 slice 5: the shapes slice 4 refused (a collection, `suspend`, `Flow`, `Result`, a
+   * `suspend` lambda and a `Flow` source of a runtime class, and an interface awaiting or emitting
+   * one) bind, and a C# class implementing `ILoader` crosses.
+   */
   @Test
-  fun `later-slice shapes skip naming the WinRT type`() {
-    listOf(
-      "attempt", "batch", "index", "stream", "relay", "register", "later", "await", "drain", "open",
-      "fetch", "fetchMaybe", "streamMaybe",
-    ).map { member -> "Editor.$member" }.plus(
-      // An interface's own `suspend` and `Flow` members, nullable or not, on `ILoader`.
-      listOf("Loader.load", "Loader.loadMaybe", "Loader.watch", "Loader.queue"),
-    ).forEach { member ->
-      assertTrue(
-        matrix.kspWarnings.any { warning ->
-          val skipped: Boolean = "SKIPPED_WINRT_UNSUPPORTED_SHAPE" in warning
-          val namesMember: Boolean = "$member:" in warning
-          skipped && namesMember && "`windows.media.core.MediaSource`" in warning
-        },
-        "expected WINRT_UNSUPPORTED_SHAPE naming MediaSource for $member; " +
-          "kspWarnings=${matrix.kspWarnings}",
-      )
+  fun `async, collection and Result shapes bind`() {
+    val skipped: List<String> = matrix.kspWarnings.filter { warning ->
+      "[nuget:SKIPPED_" in warning && listOf("Editor.", "Loader").any { owner -> owner in warning }
     }
-    // A C# implementer of `ILoader` cannot cross, and the refusal says why in WinRT terms.
-    assertTrue(
-      matrix.kspWarnings.any { warning ->
-        val skipped: Boolean = "SKIPPED_UNIMPLEMENTABLE_INTERFACE" in warning
-        val namesLoader: Boolean = "winrtmatrix.Loader:" in warning
-        val inWinRTTerms: Boolean = "awaits or emits a WinRT runtime class" in warning
-        skipped && namesLoader && inWinRTTerms && "C# interface" !in warning
-      },
-      "expected the ILoader implementer bridge refused; kspWarnings=${matrix.kspWarnings}",
-    )
-    // A position closed to every type, WinRT or not, keeps its own reason: a `Flow` parameter of
-    // a plain class method.
-    listOf("Editor.feed:").forEach { member ->
-      assertTrue(
-        matrix.kspWarnings.any { warning -> "[nuget:SKIPPED_" in warning && member in warning },
-        "expected $member to skip by name; kspWarnings=${matrix.kspWarnings}",
-      )
-    }
+    assertTrue(skipped.isEmpty(), "expected every Editor and Loader member to bind: $skipped")
     val cs: String = code(matrix.generatedCSharp)
-    listOf("Attempt(", "Batch(", "Index(", "Stream(", "Relay(", "Register(", "LaterAsync(",
-      "AwaitAsync(", "DrainAsync(", "OpenAsync(", "FetchAsync(", "FetchMaybeAsync(",
-      "StreamMaybe(", "LoadAsync(", "LoadMaybeAsync(", "Watch(").forEach { head ->
-      assertTrue(" $head" !in cs, "expected `$head` absent:\n$cs")
+    listOf(
+      "public $MEDIA? Attempt()",
+      "public void Batch(IReadOnlyList<$MEDIA> sources)",
+      "IReadOnlyDictionary<string, $MEDIA> Index()",
+      "public KotlinFlow<$MEDIA> Stream()",
+      "public KotlinFlow<$MEDIA> Relay(",
+      "public void Register(",
+      "public Task LaterAsync(",
+      "public Task AwaitAsync(",
+      "public Task DrainAsync(",
+      "public Task OpenAsync($MEDIA source",
+      "public Task<$MEDIA> FetchAsync(",
+      "public Task<$MEDIA?> FetchMaybeAsync(",
+      "public KotlinFlow<$MEDIA?> StreamMaybe()",
+      "public void Feed(",
+      "Task<$MEDIA> LoadAsync(",
+      "Task<$MEDIA?> LoadMaybeAsync(",
+      "KotlinFlow<$MEDIA> Watch()",
+    ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(matrix, CSWINRT_STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
     }
-    assertTrue("public Task<int> RestAsync(" in cs, "expected a plain suspend member to bind:\n$cs")
   }
 
   /**
@@ -356,40 +346,41 @@ class Tier1WinRTPositionMatrixTest {
   /**
    * ADR-245 decision 4 in a callback delegate: Kotlin hands over one owned pointer per runtime
    * class payload, and a read can throw (a value class whose `init` C# re-runs). So each pointer
-   * slot is zeroed before its read (`NugetWinRT.Claim`), and the `finally` frees the slots no read
-   * reached, each by its own wire. A delegate with no runtime-class payload keeps its text.
+   * slot is zeroed before its read (copied into a scratch local first), and the `finally` frees
+   * the slots no read reached, each by its own wire.
    */
   @Test
   fun `a runtime-class callback claims every pointer slot and frees the unread ones`() {
     val cs: String = matrix.generatedCSharp
     val bodies: List<String> = cs.lines().map { line -> line.trim() }
-      .filter { line -> line.startsWith("try { look(") }
+      .filter { line -> line.startsWith("try { IntPtr nugetClaimed") && "look(" in line }
     val release = "global::System.Runtime.InteropServices.Marshal.Release"
     val adopt = "NugetWinRT.Adopt<$MEDIA>"
-    fun claim(slot: String, read: String) =
-      "NugetWinRT.Claim(ref $slot, static nugetClaimed => $read(nugetClaimed))"
+    fun claim(slot: String, read: String, index: Int = slot.drop(1).toInt()) =
+      "nugetClaimed = $slot; $slot = IntPtr.Zero; var nugetPayload$index = $read(nugetClaimed);"
 
-    val pair = "try { look(${claim("a0", adopt)}, ${claim("a1", adopt)}); }"
     assertEquals(
-      "$pair finally { if (a0 != IntPtr.Zero) $release(a0); if (a1 != IntPtr.Zero) $release(a1); }",
-      bodies.single { body -> body.startsWith(pair) },
+      "try { IntPtr nugetClaimed; ${claim("a0", adopt)} ${claim("a1", adopt)} " +
+        "look(nugetPayload0, nugetPayload1); }" +
+        " finally { if (a0 != IntPtr.Zero) $release(a0); if (a1 != IntPtr.Zero) $release(a1); }",
+      bodies.single { body -> "look(nugetPayload0, nugetPayload1);" in body },
     )
     // A mixed payload list: the string box is claimed too and disposed as a box; the scalar is
     // by value and needs neither.
-    val mixed: String = bodies.single { body -> "FromHandle<string>" in body }
     assertEquals(
-      "try { look(${claim("a0", "NugetMarshal.FromHandle<string>")}, " +
-        "${claim("a1", adopt)}, a2); }" +
+      "try { IntPtr nugetClaimed; ${claim("a0", "NugetMarshal.FromHandle<string>")} " +
+        "${claim("a1", adopt)} look(nugetPayload0, nugetPayload1, a2); }" +
         " finally { if (a0 != IntPtr.Zero) NugetMarshal.Dispose(a0); " +
         "if (a1 != IntPtr.Zero) $release(a1); }",
-      mixed,
+      bodies.single { body -> "FromHandle<string>" in body },
     )
     // A result alone has no slot to claim: nothing was given if the delegate throws.
     assertTrue("return NugetWinRT.Give(make());" in cs, "expected the bare result body:\n$cs")
-    // The claim's own parameter moves off a user lambda spelled like it.
+    // The scratch local moves off a user lambda spelled like it.
     assertTrue(
-      "nugetClaimed(NugetWinRT.Claim(ref a0, static nugetClaimed_ => $adopt(nugetClaimed_)))" in cs,
-      "expected the claim parameter renamed off the user's `nugetClaimed`:\n$cs",
+      "try { IntPtr nugetClaimed_; nugetClaimed_ = a0; a0 = IntPtr.Zero; " +
+        "var nugetPayload0 = $adopt(nugetClaimed_); nugetClaimed(nugetPayload0); }" in cs,
+      "expected the scratch local renamed off the user's `nugetClaimed`:\n$cs",
     )
   }
 
@@ -441,7 +432,7 @@ class Tier1WinRTPositionMatrixTest {
 
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
     val body: String = result.generatedCSharp.lines().map { line -> line.trim() }
-      .single { line -> line.startsWith("try { look(") }
+      .single { line -> line.startsWith("try { IntPtr nugetClaimed") && "look(" in line }
     val release = "global::System.Runtime.InteropServices.Marshal.Release"
     assertTrue(
       body.endsWith(
@@ -541,25 +532,32 @@ class Tier1WinRTPositionMatrixTest {
     )
     val winrt = "SKIPPED_WINRT_UNSUPPORTED_SHAPE"
     val bound = "SKIPPED_BOUND_TYPE_POSITION"
-    // Item 3: each C#-implemented slot names its member, and the implementer is refused.
+    fun bound(declaration: String) = assertTrue(
+      review.kspWarnings.none { warning -> "[nuget:" in warning && "$declaration:" in warning },
+      "expected $declaration to bind; kspWarnings=${review.kspWarnings}",
+    )
+    // Item 3: a value class over a bound type in a C#-implemented slot names its member, and the
+    // implementer is refused. Slice 5 carries a collection of either in a slot, so those bind.
     mapOf(
-      "ListScreen.show" to winrt, "BatchScreen.next" to winrt, "ReelScreen.nextReel" to winrt,
-      "StreamScreen.stream" to winrt, "FeedsScreen.feeds" to bound, "BoxScreen.nextBox" to bound,
-      "BoxScreen.takeBox" to bound, "BoxScreen.boxes" to bound,
+      "ReelScreen.nextReel" to winrt, "StreamScreen.stream" to winrt,
+      "BoxScreen.nextBox" to bound, "BoxScreen.takeBox" to bound, "BoxScreen.boxes" to bound,
     ).forEach { (declaration, kind) -> skipped(kind, declaration) }
-    listOf("ListScreen", "BatchScreen", "ReelScreen", "StreamScreen", "FeedsScreen", "BoxScreen",
-      "ReelSlotScreen", "BoxSlotScreen").forEach { screen ->
-      skipped("SKIPPED_UNIMPLEMENTABLE_INTERFACE", "winrtreview.$screen")
+    listOf("ReelScreen", "StreamScreen", "BoxScreen", "ReelSlotScreen", "BoxSlotScreen")
+      .forEach { screen -> skipped("SKIPPED_UNIMPLEMENTABLE_INTERFACE", "winrtreview.$screen") }
+    listOf("ListScreen.show", "BatchScreen.next", "FeedsScreen.feeds").forEach(::bound)
+    listOf("ListScreen", "BatchScreen", "FeedsScreen").forEach { screen ->
+      bound("tier1.winrtreview.$screen")
     }
-    // Item 9: a value class over a runtime class at every async or container position.
-    listOf("attempt", "reels", "stream", "open", "take").forEach { member ->
+    // Item 9: a value class over a runtime class at an async or `Result` position; slice 5 carries
+    // a list of one.
+    listOf("attempt", "stream", "open", "take").forEach { member ->
       skipped(winrt, "Loader.$member")
     }
+    bound("Loader.reels")
     // The bound-interface twin: a suspend result or parameter and a Flow element.
     listOf("next", "take", "stream").forEach { member -> skipped(bound, "BoxLoader.$member") }
-    // Item 4: a collection payload has no callback crossing for any element, so its own reason.
-    skipped("SKIPPED_UNSUPPORTED_INPUT", "Batcher.batch")
-    skipped("SKIPPED_UNSUPPORTED_RETURN", "Batcher.batches")
+    // Item 4: slice 5 carries a collection payload and a returned lambda's collection result.
+    listOf("Batcher.batch", "Batcher.batches").forEach(::bound)
     val cs: String = code(review.generatedCSharp)
     // A Kotlin-backed `I...SlotScreen` still declares its viewed slot as the struct it returns.
     listOf(
@@ -616,7 +614,8 @@ class Tier1WinRTPositionMatrixTest {
    * included; a generic bridge's `BridgeState<T>.Create` call gates its caller, and the interface
    * keeps `INugetBridgeable<I>` on the Windows branch only; an overload beside a gated one
    * (`Open(string)` beside `Open(MediaSource)`) keeps its own callers ungated. A top-level
-   * extension over `Reel` skips by name and leaves no extension block on either branch. Read off
+   * extension over `Reel` skips by name and leaves no extension block on either branch, as does a
+   * suspend member extension over it. Read off
    * the real gate's `net10.0` text; the builds are the cell above.
    */
   @Test
@@ -660,9 +659,12 @@ class Tier1WinRTPositionMatrixTest {
         "<c>Reel</c>" in floorDocs && "<c>OuterReel</c>" in floorDocs && "<c>the shelf one</c>" in floorDocs,
       "expected the ungated docs to demote their gated crefs:\n$floorDocs",
     )
-    listOf(".title:", ".length:").forEach { name ->
+    // And a member extension on the legacy route (`Cutter.trim`).
+    listOf(".title:", ".length:", ".trim:").forEach { name ->
       assertTrue(
-        review.kspWarnings.any { warning -> "SKIPPED_" in warning && name in warning },
+        review.kspWarnings.any { warning ->
+          "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && name in warning
+        },
         "expected `$name` to skip by name; kspWarnings=${review.kspWarnings}",
       )
     }
@@ -903,6 +905,7 @@ class Tier1WinRTPositionMatrixTest {
       }
       fun Reel.title(): String = ""
       val Reel.length: Int get() = 0
+      class Cutter { suspend fun Reel.trim(): String = "" }
       @JvmInline value class OuterReel(val inner: Reel)
       class Shelf { fun outer(): OuterReel = error("none") }
 

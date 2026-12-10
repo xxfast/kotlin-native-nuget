@@ -12,6 +12,9 @@ import com.squareup.kotlinpoet.FunSpec
 import io.github.xxfast.kotlin.native.nuget.processor.cir.LAMBDA_TYPES
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
+import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardWriteClassifier
+import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedInterfaceBridgePair
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isValueClass
 
@@ -307,6 +310,8 @@ internal fun KSClassDeclaration.forwardArmInterfaceBridgePairs(
  * it returns something other than `Unit`, or takes a payload the void thunk has no wire for (a
  * nullable, a type parameter, `Char`, `Instant`, `Duration`, `Uuid`, `ByteArray`, a collection or a
  * value class).
+ * ADR-245 slice 5: or a bound C# interface or WinRT object, which the void thunk spelled by its
+ * bare name (CS0234) and read as no box at all.
  * The C# half mints the delegate into a Kotlin lambda with `nuget_func_from_managed` (ADR-236's
  * setter mechanism), which reads every payload with `NugetMarshal.FromHandle<T>` and boxes every
  * result with `NugetMarshal.Wrap`, and hands that lambda's handle to the subscribe export.
@@ -316,12 +321,19 @@ internal fun KSType.usesManagedListener(): Boolean {
   if (components.lastOrNull()?.declaration?.qualifiedName?.asString() != "kotlin.Unit") return true
   return components.dropLast(1).any { payload ->
     val name: String = payload.declaration.qualifiedName?.asString().orEmpty()
+    val isValueClassPayload: Boolean =
+      (payload.declaration as? KSClassDeclaration)?.isValueClass() == true
     payload.isMarkedNullable || payload.declaration is KSTypeParameter ||
         name in MANAGED_LISTENER_PAYLOADS ||
         name.startsWith("kotlin.collections.") ||
-        (payload.declaration as? KSClassDeclaration)?.isValueClass() == true
+        isValueClassPayload ||
+        payload.isBoundPayload()
   }
 }
+
+/** ADR-245 slice 5: whether the module's classifier reads [this] as a bound type. */
+private fun KSType.isBoundPayload(): Boolean =
+  ForwardWriteClassifier.current?.classify(this)?.unwrapNullable() is BridgeType.BoundInterface
 
 private val MANAGED_LISTENER_PAYLOADS: Set<String> = setOf(
   "kotlin.Char", "kotlin.time.Instant", "kotlin.time.Duration", "kotlin.uuid.Uuid",
