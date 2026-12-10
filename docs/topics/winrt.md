@@ -152,6 +152,39 @@ A flags enum such as `FileAttributes` (`u4`) crosses as a `uint`-backed enum and
 
 Three enum shapes skip: an enum missing from the plugin's name table (`SKIPPED_WINRT_UNNAMED_TYPE`), one outside the Windows SDK projection such as `Microsoft.UI.Xaml.Visibility` (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one without an `Int` or `UInt` `abiValue` (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`; no Windows SDK enum has that shape). If the name table and the enum's own `@WindowsRuntimeType` signature disagree, the build fails with an error naming both names.
 
+## Structs
+
+A blittable `kotlin-winrt` struct crosses as the CsWinRT struct, by value, at every position an enum does, plus data class components, extension receivers, a value class over a struct and interface members. A struct is a copy: it has no identity, no owner and nothing to dispose. Members that take or return one are experimental and Windows-only like the rest.
+
+```kotlin
+class Perch(var spot: Point) {
+  var window: SizeInt32 = SizeInt32(640, 480)
+  var lastNap: MediaTimeRange? = null
+
+  fun grow(size: SizeInt32): SizeInt32 = SizeInt32(size.width * 2, size.height + 1)
+  fun nap(): MediaTimeRange = MediaTimeRange(1500.milliseconds, 2750.milliseconds)
+  fun sizes(): List<SizeInt32> = listOf(SizeInt32(1, 2), SizeInt32(3, 4))
+  fun distinctSizes(): Set<SizeInt32> = setOf(SizeInt32(1, 2), SizeInt32(1, 2), SizeInt32(5, 6))
+  suspend fun later(): SizeInt32 = SizeInt32(13, 14)
+}
+```
+
+```C#
+public global::Windows.Graphics.SizeInt32 Grow(global::Windows.Graphics.SizeInt32 size)
+public global::Windows.Media.MediaTimeRange Nap()
+public IReadOnlyList<global::Windows.Graphics.SizeInt32> Sizes()
+```
+
+`perch.DistinctSizes()` returns two sizes, because Kotlin and C# both compare these structs by value. A Kotlin `Duration` field is a `TimeSpan`. Nullable structs, `Map` keys and values, `Flow`, `StateFlow`, `MutableStateFlow`, `Result`, `Any` and lambdas in both directions all carry the struct too.
+
+The C# name is the WinRT name under `global::`. The seven `Windows.Foundation.Numerics` structs (`Matrix3x2`, `Matrix4x4`, `Plane`, `Quaternion`, `Vector2`, `Vector3`, `Vector4`) are `System.Numerics.<name>`, because that is what CsWinRT projects them as.
+
+Only a struct whose fields are all plain numbers can cross. The admitted fields are the integer types, `Float`, `Double`, `Boolean`, an enum, a `Duration` (`TimeSpan`) and a nested struct that passes the same test. A string, `IReference`, object, `Char` or GUID field, or a nested `DateTime`, `HResult` or `EventRegistrationToken`, refuses the whole struct with `SKIPPED_WINRT_NON_BLITTABLE_STRUCT`. In the 19041 SDK that is 5 of the 91 value structs: `ProfileUsage`, `StorePackageUpdateStatus`, `AccessListEntry`, `SortEntry` and `HttpProgress`. Expose the fields you need as separate members instead.
+
+`Any` carries a struct as the C# struct only where a bound member of the module names that struct; otherwise it arrives as an opaque Kotlin object, as an enum does.
+
+The other struct shapes skip with the codes in [What skips today](#what-skips-today): an API contract marker such as `Windows.Foundation.FoundationContract` has no fields (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`), one outside `Windows.*` or under `Windows.UI.Xaml` has no declared projection (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one your C# cannot name is `SKIPPED_WINRT_HIDDEN_FROM_CSHARP`.
+
 ## WinRT failures
 
 A WinRT failure thrown in Kotlin reaches C# as the exception CsWinRT gives a C# caller of the same API, on every branch, the plain `net10.0` floor included. The exception carries Kotlin's message (not the one CsWinRT would format), `HResult` set to the code, and the cause chain as inner exceptions; a mapped cause keeps the chain below it. The Kotlin type and stack trace are in `Data["KotlinType"]` and `Data["KotlinStackTrace"]`. This holds for a sync member, `suspend` and `Flow`. A stale restricted error info left on the thread is never consulted, and a non-failure code (0, 1) stays the generic `KotlinException`.
@@ -264,7 +297,7 @@ These interface shapes skip:
 
 | Kotlin | Diagnostic |
 |---|---|
-| a WinRT type your C# cannot name, such as `IAppInfoStatics`, a runtime class's statics interface that is internal in the 26100 C# projection | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
+| a WinRT type your C# cannot name: a runtime class's statics interface that is internal (`IAppInfoStatics`), or a type missing from a C# Windows SDK projection (`Windows.Devices.AllJoyn` types, `IStorageProviderUICommand`) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
 | `IClosable` (`kotlin-winrt` projects it with no `TYPE_HANDLE` or `wrap`), and any generic WinRT interface | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | an interface the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
 | a non-`Windows.*` interface with no declared projection | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
@@ -285,15 +318,30 @@ Kotlin type.
 | `value class MaybeReel(val source: MediaSource?)`, a nullable handle underlying | `SKIPPED_UNSUPPORTED_TYPE` |
 | a top-level extension over a value class over a runtime class | `SKIPPED_UNSUPPORTED_TYPE` |
 | a class of yours that subclasses a runtime class or implements `IWinRTObject`, and a `kotlin-winrt` declaration an `include(...)` or `admit(...)` reaches | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
-| a WinRT interface, enum, struct or delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| a WinRT delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
-| a WinRT type of any kind that the consumer's C# cannot name (today only a runtime class's statics or factory interface) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
+| a WinRT type of any kind that the consumer's C# cannot name, see [Types your C# cannot name](#types-your-c-cannot-name) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
 | a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
 | a Kotlin interface C# implements, with a slot over a value class over a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
 
 A position that cannot cross is named by its wire: `SKIPPED_WINRT_UNSUPPORTED_SHAPE` for a WinRT type, and for a bound C# interface `SKIPPED_BOUND_TYPE_POSITION`, or `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE` when Kotlin cannot implement the interface so it cannot go out. The generic input, return and property codes stay only for a nullable map key and a nullable handle underlying.
 
 The warnings are listed in the [Forward overview](forward-overview.md#where-these-messages-appear).
+
+## Types your C# cannot name {id="types-your-c-cannot-name"}
+
+`kotlin-winrt` projects every Windows SDK type, but a C# projection does not always contain or expose the same ones. A member over a type your C# cannot name is skipped with `SKIPPED_WINRT_HIDDEN_FROM_CSHARP`, and the warning gives one of two reasons, whatever the type's kind (runtime class, interface, enum, struct or delegate):
+
+- `ACTIVATION`: a runtime class's statics or factory interface, which CsWinRT may make internal (`IAppInfoStatics`).
+- `ABSENT`: a `Windows.*` type that is not public in both C# projections the package compiles against, the CsWinRT 2 reference for Windows SDK build 19041 (`Microsoft.Windows.SDK.NET.Ref` `10.0.19041.57`) and the CsWinRT 3 reference. Examples are the `Windows.Devices.AllJoyn` types (gone from the CsWinRT 3 reference) and `IStorageProviderUICommand` (newer than 19041).
+
+Both are decided at build time from data the plugin ships, so no .NET SDK or network access is involved and every host skips the same members. `Windows.Foundation.Uri` is never marked, because it crosses as `System.Uri`. A type from a declared non-`Windows.*` projection is never marked either.
+
+Limits:
+
+- A type missing from only one of the two projections is skipped for both, so a member that would compile on one branch is still absent.
+- With `minWindowsSdkBuild` above 19041, types added to the SDK after 19041 are still skipped, though your C# can name them.
+- With `minWindowsSdkBuild` below 19041, a type newer than the build you target still fails the C# compile check (`nugetCompileInterop`, `CS0234`). Raise the floor or do not export a member over it.
 
 ## Limits
 
@@ -303,7 +351,7 @@ The warnings are listed in the [Forward overview](forward-overview.md#where-thes
 - A bound C# interface on the GCHandle wire has no equality across crossings: a C# object that crosses into Kotlin twice is two unequal Kotlin proxies, so `Set.contains` and `Map.get` on a crossed key miss. Compare by a domain key, as `Granary.isHoused` does by name. The COM wire, where a `kotlin-winrt` object matches, is not affected. See [the bridgeable subset](bridgeable-subset.md#bound-interface-identity).
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty
   interface on the `net10.0` floor.
-- Some SDK types exist in the Kotlin projection but not in a C# projection: `Windows.Devices.AllJoyn` types are absent from the CsWinRT 3 26100 reference, and `IStorageProviderUICommand` is absent from the 19041 C# projection. A member over such a type, whether a runtime class, an interface or an enum, does not skip. The package fails its C# compile check (`nugetCompileInterop`, `CS0234`). Do not export a member over one of these types.
+- A member over a Windows SDK type that a C# projection lacks skips; see [Types your C# cannot name](#types-your-c-cannot-name) for the two reasons and their limits.
 - A projection substituted by an included build under another name yields unnamed types, so every
   member using one skips with `SKIPPED_WINRT_UNNAMED_TYPE`.
 - Adding an ignorable certificate error to `HttpBaseProtocolFilter` from Kotlin fails with

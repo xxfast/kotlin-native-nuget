@@ -153,7 +153,7 @@ class NugetWinRTNameTableTest {
       .filter { line -> line.isNotBlank() && !line.startsWith("#") }
       .map { line -> line.split('\t') }
     assertTrue(
-      entries.all { it.size == 3 || (it.size == 4 && it[3] == "ACTIVATION") },
+      entries.all { it.size == 3 || (it.size == 4 && it[3] in setOf("ACTIVATION", "ABSENT")) },
       "expected three tab-separated fields per entry, and a hidden row's reason as a fourth",
     )
     assertEquals(entries.sortedBy { it[0] }, entries, "expected entries sorted by Kotlin FQN")
@@ -161,7 +161,8 @@ class NugetWinRTNameTableTest {
     val byName: Map<String, List<String>> = entries.associateBy { it[0] }
     listOf(
       listOf("windows.media.core.MediaSource", "RUNTIME_CLASS", "Windows.Media.Core.MediaSource"),
-      listOf("windows.foundation.Uri", "RUNTIME_CLASS", "Windows.Foundation.Uri"),
+      // CsWinRT maps it to `System.Uri`, so no reference has it; the processor exempts it.
+      listOf("windows.foundation.Uri", "RUNTIME_CLASS", "Windows.Foundation.Uri", "ABSENT"),
       listOf("windows.web.http.HttpClient", "RUNTIME_CLASS", "Windows.Web.Http.HttpClient"),
       listOf(
         "windows.storage.streams.InMemoryRandomAccessStream",
@@ -193,7 +194,26 @@ class NugetWinRTNameTableTest {
         "Windows.Networking.Vpn.IVpnRouteFactory",
         "ACTIVATION",
       ),
-      listOf("windows.ui.composition.IVisual", "INTERFACE", "Windows.UI.Composition.IVisual"),
+      // Exclusive to its runtime classes, so CsWinRT keeps it internal.
+      listOf(
+        "windows.ui.composition.IVisual",
+        "INTERFACE",
+        "Windows.UI.Composition.IVisual",
+        "ABSENT",
+      ),
+      // Absent from the 19041 reference, and from the 26100 CsWinRT 3 one.
+      listOf(
+        "windows.storage.provider.IStorageProviderUICommand",
+        "INTERFACE",
+        "Windows.Storage.Provider.IStorageProviderUICommand",
+        "ABSENT",
+      ),
+      listOf(
+        "windows.devices.alljoyn.AllJoynAuthenticationMechanism",
+        "ENUM",
+        "Windows.Devices.AllJoyn.AllJoynAuthenticationMechanism",
+        "ABSENT",
+      ),
       listOf(
         "windows.system.threading.TimerElapsedHandler",
         "DELEGATE",
@@ -219,11 +239,12 @@ class NugetWinRTNameTableTest {
       kinds,
       "expected every annotated type with a TYPE_NAME, and only those",
     )
-    // Review of #632: every interface a runtime class activates through is marked hidden from C#.
+    // Review of #632: every interface a runtime class activates through is marked hidden from C#,
+    // and every other Windows SDK type the pinned C# references do not both make public.
     assertEquals(
-      1201,
-      entries.count { it.size == 4 },
-      "expected the activation interfaces marked, and nothing else",
+      mapOf("ACTIVATION" to 1201, "ABSENT" to 3643),
+      entries.filter { it.size == 4 }.groupingBy { it[3] }.eachCount(),
+      "expected the activation interfaces and the absent types marked, and nothing else",
     )
   }
 

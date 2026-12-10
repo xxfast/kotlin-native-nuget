@@ -319,11 +319,6 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  widens to a `DateTimeOffset`. */
   WINRT_NON_BLITTABLE_STRUCT(droppedFromCSharp = true),
 
-  /** Review of #632: a `kotlin-winrt` interface a runtime class activates through (its
-   *  `StaticInterfaces` or `ActivationFactory` names it, as `AppInfo` names `IAppInfoStatics`).
-   *  CsWinRT makes such an interface internal in some SDK builds and generations, so a member
-   *  naming it breaks the consumer's build where it does. */
-  WINRT_ACTIVATION_INTERFACE(droppedFromCSharp = true),
   /** Review of #632: a `kotlin-winrt` type the name table marks hidden from C#, whatever its kind
    *  (`KotlinWinRTContract.HIDDEN_REASONS`): the consumer's C# projection cannot name it, so a
    *  member naming it would break the consumer's build. Today an activation interface, one a
@@ -3686,15 +3681,19 @@ internal class ForwardCallablePlanner(
       "Forward planner default flags do not line up with the declared parameters"
     }
     val roles: MutableList<ForwardDefaultRole> = declared.mapIndexed { index, (_, type) ->
+      // ADR-235: a WIRE value class (a WinRT struct, one over a `ByteArray`) is planned as its
+      // underlying once widened, so its default routes the way that underlying's does. Asked of
+      // the declared value class, the nullable probe refused it and the parameter was dropped.
+      val wire: BridgeType = type.valueClassViewOrNull()?.planned ?: type
       when {
         !defaults.flags[index] -> ForwardDefaultRole.REQUIRED
         index in defaults.marked -> ForwardDefaultRole.UNROUTABLE
         type.optInMarkerDetail() != null -> ForwardDefaultRole.REQUIRED
         type is BridgeType.Nullable ->
-          if (type.inputSkipReason() == null) ForwardDefaultRole.OPTIONAL
+          if (wire.inputSkipReason() == null) ForwardDefaultRole.OPTIONAL
           else ForwardDefaultRole.UNROUTABLE
 
-        BridgeType.Nullable(type).inputSkipReason() == null -> ForwardDefaultRole.NULLABLE
+        BridgeType.Nullable(wire).inputSkipReason() == null -> ForwardDefaultRole.NULLABLE
         presence && type is BridgeType.Callback && type.inputSkipReason() == null ->
           ForwardDefaultRole.PRESENCE
 
@@ -6582,9 +6581,14 @@ internal fun BridgeType.isUndeclared(): Boolean {
 
 /** ADR-154's 2026-10-08 amendment: a type refused for its own sake, at every position, so a
  *  nullable spelling of it takes the type's reason rather than [ForwardPlanSkipReason.NULLABLE].
- *  The undeclared flags above, plus a dependency type the closure did not admit. */
-internal fun BridgeType.isRefusedAnywhere(): Boolean =
-  isUndeclared() || (this as? BridgeType.Unsupported)?.isUnexportedDependency == true
+ *  The undeclared flags above, plus a dependency type the closure did not admit. ADR-245: and a
+ *  bound or `kotlin-winrt` type's wire limit (`WINRT_NON_BLITTABLE_STRUCT`, `WINRT_HIDDEN_FROM_CSHARP`,
+ *  ...), which no nullable spelling lifts either. */
+internal fun BridgeType.isRefusedAnywhere(): Boolean {
+  val unsupported: BridgeType.Unsupported? = this as? BridgeType.Unsupported
+  return isUndeclared() || unsupported?.isUnexportedDependency == true ||
+    unsupported?.boundRefusal != null
+}
 
 /** The undeclared type's qualified name, when this (possibly nullable-wrapped, possibly
  *  collection-wrapped) type is the direct reason a callable was dropped by
@@ -6958,7 +6962,7 @@ internal fun BridgeType.hotFlowInputDetail(): String? =
  *  flagged refusal above it (opt-in marker, typealias target, scope, nesting) is more specific and
  *  keeps its own wording. `null` for every type that is not [BridgeType.Unsupported], which is
  *  every type whose refusal is about a position rather than the type itself. */
-internal fun BridgeType.unsupportedTypeDetail(): String? =
+internal fun BridgeType.unsupportedTypeDetail(): String? = winrtHiddenDetail() ?:
   (unwrapNullable() as? BridgeType.Unsupported)?.let { unsupported ->
     // ADR-208: a generic class refused at its use site carries the reason after the name, the
     // ADR-199 SEALED_POSITION detail's shape.
@@ -6970,6 +6974,28 @@ internal fun BridgeType.unsupportedTypeDetail(): String? =
       unsupported.rendered
     }
   }
+
+/**
+ * Review of #632: a WinRT type the name table hides from C#, with why (ACTIVATION or ABSENT), in
+ * the ADR-199 `<type>: <why>` shape. Descends one collection level, like [undeclaredTypeDetail],
+ * so `List<IStorageProviderUICommand>` names its element and the reason too.
+ */
+internal fun BridgeType.winrtHiddenDetail(): String? {
+  val unwrapped: BridgeType = unwrapNullable()
+  val candidates: List<BridgeType?> = (unwrapped as? BridgeType.Collection)
+    ?.let { collection -> listOf(collection.element, collection.key, collection.value) }
+    ?: listOf(unwrapped)
+  val hidden: BridgeType.Unsupported = candidates
+    .mapNotNull { candidate -> candidate?.unwrapNullable() as? BridgeType.Unsupported }
+    .firstOrNull { unsupported ->
+      unsupported.boundRefusal == ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP
+    }
+    ?: return null
+  // Only when the hidden type is what skipped the whole type (a map's other slot may fail first);
+  // asked last, so a type with no hidden component never reaches [skipReason].
+  if (skipReason() != ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP) return null
+  return "${hidden.rendered}$GENERIC_REFUSAL_SEPARATOR${hidden.reason}"
+}
 
 /**
  * ADR-164: the most defaulted parameters one callable widens. The Kotlin dispatch has one arm per

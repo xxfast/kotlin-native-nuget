@@ -281,9 +281,6 @@ internal enum class ForwardDiagnosticKind(
    *  `HSTRING`, `IReference` or object field, or a nested `DateTime`), so no byte copy carries it. */
   SKIPPED_WINRT_NON_BLITTABLE_STRUCT(ForwardDiagnosticSeverity.WARNING),
 
-  /** Review of #632: a WinRT interface a runtime class activates through, which the consumer's
-   *  C# projection may make internal (`IAppInfoStatics` for 26100 and in CsWinRT 3). */
-  SKIPPED_WINRT_ACTIVATION_INTERFACE(ForwardDiagnosticSeverity.WARNING),
   /** Review of #632: a WinRT type the consumer's C# projection cannot name, which the name table
    *  marks whatever its kind (an activation interface: `IAppInfoStatics` for 26100). */
   SKIPPED_WINRT_HIDDEN_FROM_CSHARP(ForwardDiagnosticSeverity.WARNING),
@@ -737,8 +734,6 @@ internal fun ForwardPlanSkipReason.toDiagnosticKind(
   ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT ->
     ForwardDiagnosticKind.SKIPPED_WINRT_NON_BLITTABLE_STRUCT
 
-  ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
-    ForwardDiagnosticKind.SKIPPED_WINRT_ACTIVATION_INTERFACE
   ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
     ForwardDiagnosticKind.SKIPPED_WINRT_HIDDEN_FROM_CSHARP
 
@@ -1113,12 +1108,14 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
     ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT ->
       "the WinRT struct ${detail?.let { "`$it` " } ?: ""}has a field C# does not read as its own bytes"
 
-    ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
-      "${detail?.let { "`$it`" } ?: "its WinRT interface"} is a runtime class's activation " +
-        "interface, which a consumer's C# projection may not make public"
+    // Review of #632: the type, then why the table hid it (ACTIVATION or ABSENT).
     ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
-      "the consumer's C# projection cannot name the WinRT type " +
-        (detail?.let { "`$it`" } ?: "it uses")
+      "the consumer's C# projection cannot name the WinRT type " + when {
+        detail == null -> "it uses"
+        GENERIC_REFUSAL_SEPARATOR in detail -> detail.split(GENERIC_REFUSAL_SEPARATOR, limit = 2)
+          .let { (type: String, why: String) -> "`$type`$GENERIC_REFUSAL_SEPARATOR$why" }
+        else -> "`$detail`"
+      }
 
     // The type is what failed, so the sentence names it. Without this arm the author read
     // "its UNSUPPORTED type combination is not supported", which names a reason constant and no
@@ -1700,14 +1697,11 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "every field is a number, a bool, an enum or such a struct; a string, IReference or " +
         "DateTime field has no byte copy, so expose those fields instead"
 
-  ForwardPlanSkipReason.WINRT_ACTIVATION_INTERFACE ->
-    "a runtime class's statics or factory interface is internal in some CsWinRT projections " +
-        "(IAppInfoStatics for 26100 and in CsWinRT 3), so a consumer may not be able to name " +
-        "it; call it in Kotlin and expose the result, or the runtime class itself, instead"
   ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
-    "the kotlin-winrt name table marks it hidden from C# (a runtime class's statics or factory " +
-        "interface, internal in some CsWinRT projections: IAppInfoStatics for 26100 and in " +
-        "CsWinRT 3); call it in Kotlin and expose the result, or the runtime class, instead"
+    "the kotlin-winrt name table marks it hidden from C#: a runtime class's statics or factory " +
+        "interface CsWinRT makes internal, or a type the pinned C# Windows SDK references do not " +
+        "make public. call it in Kotlin and expose the result, or another Windows SDK type, " +
+        "instead"
 
   ForwardPlanSkipReason.SHADOWED_BY_MEMBER ->
     "rename the extension property so the member no longer shadows it, or expose a top-level " +

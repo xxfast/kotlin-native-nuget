@@ -48,9 +48,21 @@ internal fun collectionCreateArgument(
       val keyType: String = componentWireCsharpType(key, csharpType)
       val valueType: String = componentWireCsharpType(value, csharpType)
       val lambda: String = lambdaParameter(depth)
-      "$SELECT($name, $lambda => new KeyValuePair<$keyType, $valueType>(" +
-          "${componentWireExpression("$lambda.Key", key, csharpType, depth, root)}, " +
-          "${componentWireExpression("$lambda.Value", value, csharpType, depth, root)}))"
+      val keyWire: String = componentWireExpression("$lambda.Key", key, csharpType, depth, root)
+      val valueWire: String =
+        componentWireExpression("$lambda.Value", value, csharpType, depth, root)
+      // A key that mints a handle (bytes, a struct's bytes, a nested collection) is minted before
+      // the value's own guard or nested build runs; a throw there never reaches `CreateMap`, whose
+      // fill loop is what releases a pair's handles, so the key is released here. A key is never
+      // nullable at an input (ADR-083), so a minted one is never null.
+      if (keyType == "IntPtr" && valueWire != "$lambda.Value") {
+        val minted = "${lambda}Key"
+        "$SELECT($name, $lambda => { IntPtr $minted = $keyWire; " +
+          "try { return new KeyValuePair<IntPtr, $valueType>($minted, $valueWire); } " +
+          "catch { NugetMapNative.Dispose($minted); throw; } })"
+      } else {
+        "$SELECT($name, $lambda => new KeyValuePair<$keyType, $valueType>($keyWire, $valueWire))"
+      }
     }
   }
 
