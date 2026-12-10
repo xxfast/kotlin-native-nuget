@@ -1109,7 +1109,8 @@ internal object ForwardCirPlanProjection {
     copy(name = optionalLocal, default = null)
 
   private fun ForwardPublicParameter.optionalPrelude(): List<ForwardCirHandleStep> {
-    fun step(local: String) = ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
+    fun step(local: String): ForwardCirHandleStep =
+      ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
     val optional: ForwardCirHandleStep? =
       step("var ${optionalValue().csharpName} = $csharpName.Value;").takeIf { isOptional }
     val view: ForwardValueClassView = view ?: return listOfNotNull(optional)

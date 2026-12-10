@@ -221,7 +221,8 @@ internal fun isBlittableWinRTStruct(signature: String): Boolean {
     at += KotlinWinRTContract.STRUCT_PREFIX.length
     val nameEnd: Int = signature.indexOfAny(charArrayOf(';', ')'), at)
     if (nameEnd < 0) return false
-    var blittable: Boolean = signature.substring(at, nameEnd) !in KotlinWinRTContract.NON_BLITTABLE_STRUCTS
+    var blittable: Boolean =
+      signature.substring(at, nameEnd) !in KotlinWinRTContract.NON_BLITTABLE_STRUCTS
     at = nameEnd
     var fields = 0
     while (at < signature.length && signature[at] == ';') {

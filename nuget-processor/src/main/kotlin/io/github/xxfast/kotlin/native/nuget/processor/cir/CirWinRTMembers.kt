@@ -94,7 +94,10 @@ private fun List<String>.withoutUnusedBytes(): List<String> {
     when {
       text.startsWith("$REGION_OPEN ") -> {
         val words: List<String> = text.removePrefix(REGION_OPEN).trim().split(Regex("\\s+"))
-        open.addLast(words.firstOrNull { it != REGION_WINRT_TAG && !it.startsWith("abi:") }.orEmpty())
+        val name: String = words
+          .firstOrNull { word -> word != REGION_WINRT_TAG && !word.startsWith("abi:") }
+          .orEmpty()
+        open.addLast(name)
         open.toList()
       }
 
@@ -147,7 +150,8 @@ private class CodeOnlyScan(private val text: String) {
           at = text.length
         }
 
-        char == '\'' || char == '"' -> literal(char, verbatim = false, interpolated = false, prefix = 0)
+        char == '\'' || char == '"' ->
+          literal(char, verbatim = false, interpolated = false, prefix = 0)
         prefix > 0 -> {
           val marks: String = text.substring(at, at + prefix)
           literal('"', verbatim = '@' in marks, interpolated = '$' in marks, prefix = prefix)

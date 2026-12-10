@@ -74,7 +74,8 @@ internal object ForwardCirPropertyProjection {
   fun extension(plan: ForwardPropertyPlan, libraryName: String): List<CirMember> {
     require(plan.position == ForwardPropertyPosition.EXTENSION) { "Expected extension property plan" }
     val receiver = plan.receiver as ForwardPropertyReceiver.Value
-    val publicReceiver: String = (receiver.view?.declared ?: receiver.type).forwardPublicCsharpType()
+    val publicReceiver: String = (receiver.view?.declared ?: receiver.type)
+      .forwardPublicCsharpType()
     // ADR-132 (2026-09-20): spelled through the SHARED nullable-string-wire rule, not off the bare
     // wire type. A `String?` / `Uuid?` / `ValueClass(String)?` receiver hands the import a nullable
     // expression, and `STRING -> "string"` made that a CS8604 under the generated file's

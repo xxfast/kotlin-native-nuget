@@ -6564,8 +6564,8 @@ internal fun BridgeType.isUndeclared(): Boolean {
 /** ADR-154's 2026-10-08 amendment: a type refused for its own sake, at every position, so a
  *  nullable spelling of it takes the type's reason rather than [ForwardPlanSkipReason.NULLABLE].
  *  The undeclared flags above, plus a dependency type the closure did not admit. ADR-245: and a
- *  bound or `kotlin-winrt` type's wire limit (`WINRT_NON_BLITTABLE_STRUCT`, `WINRT_HIDDEN_FROM_CSHARP`,
- *  ...), which no nullable spelling lifts either. */
+ *  bound or `kotlin-winrt` type's wire limit (`WINRT_NON_BLITTABLE_STRUCT`,
+ *  `WINRT_HIDDEN_FROM_CSHARP`, ...), which no nullable spelling lifts either. */
 internal fun BridgeType.isRefusedAnywhere(): Boolean {
   val unsupported: BridgeType.Unsupported? = this as? BridgeType.Unsupported
   return isUndeclared() || unsupported?.isUnexportedDependency == true ||

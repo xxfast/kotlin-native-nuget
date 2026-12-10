@@ -4,6 +4,7 @@ import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.KModifier
+import com.squareup.kotlinpoet.ParameterizedTypeName
 import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import com.squareup.kotlinpoet.TypeVariableName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
@@ -201,7 +202,8 @@ private fun FileSpec.Builder.addWinRTStructHelpers() {
     addImport("kotlinx.cinterop", member)
   }
   val t = TypeVariableName("T")
-  val adapter = ClassName.bestGuess(KotlinWinRTContract.STRUCT_ADAPTER).parameterizedBy(t)
+  val adapter: ParameterizedTypeName =
+    ClassName.bestGuess(KotlinWinRTContract.STRUCT_ADAPTER).parameterizedBy(t)
   val address: String = KotlinWinRTContract.RAW_ADDRESS
   addFunction(
     FunSpec.builder(WINRT_STRUCT_OF)
