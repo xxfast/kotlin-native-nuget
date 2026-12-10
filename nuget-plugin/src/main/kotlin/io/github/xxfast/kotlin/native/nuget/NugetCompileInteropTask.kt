@@ -107,6 +107,16 @@ internal const val CSWINRT3_SDK_PACKAGE_VERSION: String = "10.0.26100.88-preview
 internal const val CSWINRT3_PACKAGE_VERSION: String = "3.0.0-preview.261104.1"
 
 /**
+ * Review of #632: the 19041 gate branch's Windows SDK reference, pinned like the CsWinRT 3 one,
+ * because the WinRT name table's `ABSENT` marks were read from it. Any other gate build keeps the
+ * version its .NET SDK bundles.
+ */
+internal const val WINRT_19041_SDK_PACKAGE_VERSION: String = "10.0.19041.57"
+
+/** The gate branch framework suffix [WINRT_19041_SDK_PACKAGE_VERSION] pins. */
+private const val WINRT_19041_FRAMEWORK_SUFFIX: String = "-windows10.0.19041.0"
+
+/**
  * ADR-246 decision 7: one gate branch's csproj, the floor's property set plus
  * `EnableWindowsTargeting` and, for a `.1` framework, the CsWinRT 3.0 pins.
  */
@@ -130,9 +140,17 @@ private fun checkCsproj(
   windows: Boolean?,
 ): String {
   val noWarn: String = if (windows == true) "CS1591;NETSDK1229" else "CS1591"
+  // Only the gate branches carry one framework: the floor's list is never asked.
+  val sdk19041Line: String =
+    if (windows == false && targetFrameworks.single().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
+      "\n    <WindowsSdkPackageVersion>" +
+        "$WINRT_19041_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
+    } else {
+      ""
+    }
   val windowsLines: String = when (windows) {
     null -> ""
-    false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>"
+    false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" + sdk19041Line
     true -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" +
       "\n    <WindowsSdkPackageVersion>$CSWINRT3_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
   }

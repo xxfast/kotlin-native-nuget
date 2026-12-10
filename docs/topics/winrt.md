@@ -146,6 +146,68 @@ A `Flow` of WinRT objects holds each queued element until you read it. Disposing
 drops an element it queued but never handed out, so an unread object is not kept alive by a
 disposed enumerator.
 
+## Interfaces
+
+A non-generic `kotlin-winrt` interface (`IBuffer`, `IMediaPlaybackSource`) crosses at every position a runtime class does, as the CsWinRT projected interface over the same COM object. Its members are `[Experimental("KNNUGETWINRT001")]` and Windows-only, like a runtime class.
+
+```kotlin
+private class Bowl(override val capacity: UInt) : IBuffer {
+  override var length: UInt = 0u
+}
+
+class Pantry(capacity: Int) {
+  private val bowl: IBuffer = Bowl(capacity.toUInt())
+
+  fun bowl(): IBuffer = bowl
+  fun isOwnBowl(candidate: IBuffer): Boolean = candidate === bowl
+  fun capacityOf(candidate: IBuffer): Int = candidate.capacity.toInt()
+}
+```
+
+```C#
+public global::Windows.Storage.Streams.IBuffer Bowl()
+public bool IsOwnBowl(global::Windows.Storage.Streams.IBuffer candidate)
+```
+
+A Kotlin class that implements the interface can be returned or passed at an interface-typed position. C# gets a CsWinRT object that casts to the interface, the same C# object on every crossing of the same Kotlin object, and handing it back gives Kotlin its own instance (`===`). A projected runtime class at an interface position arrives as the real class: `Buffer` for `IBuffer`, `MediaSource` for `IMediaPlaybackSource`.
+
+A C# class that implements the projected interface can be passed into Kotlin. Kotlin reads and writes through it, and handing it back gives C# the very object. Declare it `partial`, as CsWinRT's source generator wants:
+
+```C#
+private sealed partial class Tray(uint capacity) : IBuffer
+{
+    public uint Capacity => capacity;
+    public uint Length { get; set; }
+}
+
+var tray = new Tray(40);
+pantry.CapacityOf(tray);          // 40, read by Kotlin through the interface
+Assert.Same(tray, pantry.Echo(tray));
+```
+
+The class has to expose the interface on its COM vtable. A parameterless `[WinRTExposedType]` does not; the `partial` class above does.
+
+If Kotlin is handed a C# object that does not implement the interface, the call throws a `KotlinException` in C# instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released. The exception is a `StateFlow` value read or a held `MutableStateFlow` or `MutableSharedFlow` acquire that takes an interface argument or receiver: a failed query there still aborts the host.
+
+Kotlin may keep a C# implementation it was given, so each crossing holds one COM reference, owned by the Kotlin wrapper, until Kotlin's garbage collector runs.
+
+At an `Any` position a Kotlin implementation arrives in C# as a Kotlin object, not as the interface, while a projected object arrives as its projected class.
+
+An exported Kotlin class that implements a WinRT interface stays an ordinary class whose C# wrapper does not implement the interface (`SKIPPED_UNEXPORTED_SUPERTYPE`). Expose the value typed as the interface instead.
+
+These interface shapes skip:
+
+| Kotlin | Diagnostic |
+|---|---|
+| a WinRT type your C# cannot name: a runtime class's statics interface that is internal (`IAppInfoStatics`), or a type missing from a C# Windows SDK projection (`Windows.Devices.AllJoyn` types, `IStorageProviderUICommand`) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
+| `IClosable` (`kotlin-winrt` projects it with no `TYPE_HANDLE` or `wrap`), and any generic WinRT interface | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| an interface the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
+| a non-`Windows.*` interface with no declared projection | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
+
+## First WinRT calls from several threads
+
+`kotlin-winrt` 0.1.0 fills its type registry from lazy initialization with no lock. If two threads make their first WinRT calls at the same time, the registry can be corrupted for the rest of the process: every later WinRT access then fails with "There was an error during file or class initialization" (`FileFailedToInitializeException`). Make the first WinRT calls from one thread. This is an upstream defect; it is not reported yet.
+
 ## What skips today
 
 A skipped member is absent from the C# surface, the build still succeeds, and the warning names the
@@ -160,12 +222,28 @@ Kotlin type.
 | a class of yours that subclasses a runtime class or implements `IWinRTObject`, and a `kotlin-winrt` declaration an `include(...)` or `admit(...)` reaches | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a WinRT interface, enum, struct or delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
+| a WinRT type of any kind that the consumer's C# cannot name, see [Types your C# cannot name](#types-your-c-cannot-name) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
 | a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
 | a Kotlin interface C# implements, with a slot over a value class over a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
 
 A position that cannot cross is named by its wire: `SKIPPED_WINRT_UNSUPPORTED_SHAPE` for a WinRT type, and for a bound C# interface `SKIPPED_BOUND_TYPE_POSITION`, or `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE` when Kotlin cannot implement the interface so it cannot go out. The generic input, return and property codes stay only for a nullable map key and a nullable handle underlying.
 
 The warnings are listed in the [Forward overview](forward-overview.md#where-these-messages-appear).
+
+## Types your C# cannot name {id="types-your-c-cannot-name"}
+
+`kotlin-winrt` projects every Windows SDK type, but a C# projection does not always contain or expose the same ones. A member over a type your C# cannot name is skipped with `SKIPPED_WINRT_HIDDEN_FROM_CSHARP`, and the warning gives one of two reasons, whatever the type's kind (runtime class, interface, enum, struct or delegate):
+
+- `ACTIVATION`: a runtime class's statics or factory interface, which CsWinRT may make internal (`IAppInfoStatics`).
+- `ABSENT`: a `Windows.*` type that is not public in both C# projections the package compiles against, the CsWinRT 2 reference for Windows SDK build 19041 (`Microsoft.Windows.SDK.NET.Ref` `10.0.19041.57`) and the CsWinRT 3 reference. Examples are the `Windows.Devices.AllJoyn` types (gone from the CsWinRT 3 reference) and `IStorageProviderUICommand` (newer than 19041).
+
+Both are decided at build time from data the plugin ships, so no .NET SDK or network access is involved and every host skips the same members. `Windows.Foundation.Uri` is never marked, because it crosses as `System.Uri`. A type from a declared non-`Windows.*` projection is never marked either.
+
+Limits:
+
+- A type missing from only one of the two projections is skipped for both, so a member that would compile on one branch is still absent.
+- With `minWindowsSdkBuild` above 19041, types added to the SDK after 19041 are still skipped, though your C# can name them.
+- With `minWindowsSdkBuild` below 19041, a type newer than the build you target still fails the C# compile check (`nugetCompileInterop`, `CS0234`). Raise the floor or do not export a member over it.
 
 ## Limits
 
@@ -175,6 +253,7 @@ The warnings are listed in the [Forward overview](forward-overview.md#where-thes
 - A bound C# interface on the GCHandle wire has no equality across crossings: a C# object that crosses into Kotlin twice is two unequal Kotlin proxies, so `Set.contains` and `Map.get` on a crossed key miss. Compare by a domain key, as `Granary.isHoused` does by name. The COM wire, where a `kotlin-winrt` object matches, is not affected. See [the bridgeable subset](bridgeable-subset.md#bound-interface-identity).
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty
   interface on the `net10.0` floor.
+- A member over a Windows SDK type that a C# projection lacks skips; see [Types your C# cannot name](#types-your-c-cannot-name) for the two reasons and their limits.
 - A projection substituted by an included build under another name yields unnamed types, so every
   member using one skips with `SKIPPED_WINRT_UNNAMED_TYPE`.
 - Adding an ignorable certificate error to `HttpBaseProtocolFilter` from Kotlin fails with

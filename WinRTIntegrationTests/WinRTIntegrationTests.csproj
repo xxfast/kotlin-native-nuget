@@ -32,6 +32,15 @@
     <PackageReference Include="TestWinRTLibrary" Version="$(TestWinRTLibraryVersion)" />
   </ItemGroup>
 
+  <!-- Test classes run one at a time. kotlin-winrt 0.1.0 registers projected types into unlocked
+       maps from lazy companion initialization, so two threads making their first WinRT calls can
+       corrupt its type registry and fail file initialization for the rest of the process
+       (ArrayIndexOutOfBoundsException in WinRTTypeRegistry.registerRuntimeClassInfo). This
+       serializes the suite around that upstream race, it does not fix it. -->
+  <ItemGroup>
+    <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="Kotlin.Native.Interop" />

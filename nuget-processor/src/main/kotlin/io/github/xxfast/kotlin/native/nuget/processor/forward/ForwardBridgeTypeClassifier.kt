@@ -808,7 +808,8 @@ internal class ForwardBridgeTypeClassifier(
    * lists or one carrying `@WindowsRuntimeType`; its `guidSignature` decides the kind where it is
    * readable and the table's kind otherwise. Slice 4 carries a non-generic runtime class whose
    * WinRT name has a C# spelling: a Windows SDK class as `global::` plus its name, a CsWinRT-mapped
-   * one as its .NET class. Every other WinRT type is refused with its own skip code.
+   * one as its .NET class. Slice 6 carries a non-generic interface the same way, named by the
+   * table alone. Every other WinRT type is refused with its own skip code.
    */
   private fun winrtType(declaration: KSClassDeclaration, qualifiedName: String): BridgeType? {
     val names: Map<String, WinRTName> = context.winrtNames ?: return null
@@ -822,17 +823,30 @@ internal class ForwardBridgeTypeClassifier(
     val runtimeClass: Boolean =
       signature?.startsWith(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
         ?: (row?.kind == RUNTIME_CLASS)
-    if (!runtimeClass || declaration.typeParameters.isNotEmpty()) {
+    // Slice 6: an interface's signature is its IID alone, so only the table names it.
+    val projectedInterface: Boolean = signature?.startsWith(KotlinWinRTContract.INTERFACE_PREFIX)
+      ?: (row?.kind == INTERFACE)
+    val crossable: Boolean = runtimeClass || projectedInterface
+    if (!crossable || declaration.typeParameters.isNotEmpty()) {
       return refuse(
         ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-        "only a non-generic WinRT runtime class crosses yet",
+        "only a non-generic WinRT runtime class or interface crosses yet",
       )
     }
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
+    // Review of #632: ACTIVATION refuses here, where it did before ABSENT existed; ABSENT waits
+    // until every refusal below has had its say (the gate at the end).
+    if (row.hidden != KotlinWinRTContract.ABSENT_REASON) {
+      row.hiddenFromCSharp()?.let { why ->
+        return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+      }
+    }
     val signed: String? = signature
-      ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)?.substringBefore(';')
+      ?.takeIf { runtimeClass }
+      ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
+      ?.substringBefore(';')
     if (signed != null && signed != row.name) {
       winrtNameMismatches[qualifiedName] = row.name to signed
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table disagrees with it")
@@ -845,12 +859,32 @@ internal class ForwardBridgeTypeClassifier(
         "`${row.name}` is outside the Windows SDK projection",
       )
     }
+    // `IClosable` is projected with neither (and CsWinRT maps it to `IDisposable`): nothing on
+    // the Kotlin side to read one through.
+    if (projectedInterface && !declaration.hasInterfaceProjection()) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        "kotlin-winrt projects `${row.name}` with no TYPE_HANDLE or wrap to adopt it through",
+      )
+    }
+    // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
+    // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3, `IStorageProviderUICommand` is
+    // absent from the 19041 reference). The table marks it, not the kind. ABSENT last, so every
+    // refusal above keeps its own code.
+    row.hiddenFromCSharp()?.let { why ->
+      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+    }
     val mapped: String? = KotlinWinRTContract.MAPPED_CLASSES[row.name]
+    val kind: ComKind = when {
+      projectedInterface -> ComKind.INTERFACE
+      mapped != null -> ComKind.MAPPED_CLASS
+      else -> ComKind.RUNTIME_CLASS
+    }
     return BridgeType.BoundInterface(
       qualifiedName = qualifiedName,
       csharpType = "global::${mapped ?: row.name}",
       implementable = true,
-      wire = BoundWire.Com(if (mapped != null) ComKind.MAPPED_CLASS else ComKind.RUNTIME_CLASS),
+      wire = BoundWire.Com(kind),
     ).also { bound ->
       classifiedWires += bound.wire
       winrtSpellings += bound.csharpType
@@ -2436,6 +2470,23 @@ private fun KSType.mentionsNullableTypeParameter(name: String): Boolean =
 
 /** ADR-245 decision 1: the name table's kind for a runtime class. */
 private const val RUNTIME_CLASS: String = "RUNTIME_CLASS"
+
+/** ADR-245 decision 1: the name table's kind for an interface (slice 6). */
+private const val INTERFACE: String = "INTERFACE"
+
+/**
+ * ADR-245 slice 6: whether this `kotlin-winrt` interface's companion declares every member the
+ * wire reads it through ([KotlinWinRTContract.INTERFACE_MEMBERS]); `IClosable`'s does not.
+ */
+private fun KSClassDeclaration.hasInterfaceProjection(): Boolean {
+  val companion: KSClassDeclaration = declarations
+    .filterIsInstance<KSClassDeclaration>()
+    .firstOrNull { nested -> nested.isCompanionObject } ?: return false
+  val members: Set<String> = companion.declarations
+    .map { member -> member.simpleName.asString() }
+    .toSet()
+  return KotlinWinRTContract.INTERFACE_MEMBERS.all { member -> member in members }
+}
 
 /**
  * ADR-245 decision 1: this declaration's `@WindowsRuntimeType(guidSignature)`, or null when it

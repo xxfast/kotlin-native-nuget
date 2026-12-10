@@ -149,7 +149,7 @@ class Tier1WinRTReviewFixTest {
       "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE] Skipping tier1.watcher.Watcher:" in warning
     }
     assertTrue(
-      "`Reel`, a value class over a WinRT runtime class" in bridge &&
+      "`Reel`, a value class over a WinRT object" in bridge &&
         "emits a WinRT runtime class" !in bridge,
       "expected the refusal to name the value class:\n$bridge",
     )

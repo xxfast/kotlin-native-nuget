@@ -3,9 +3,15 @@ package io.github.xxfast.kotlin.native.nuget.processor.forward
 import com.google.devtools.ksp.symbol.KSType
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_INTERFACE
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.CREATE_CCW
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.FIND_OBJECT
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.IID
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.OWNED_POINTER
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RAW_ADDRESS
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RELEASE_RAW
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.TO_COM_PTR
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.UNKNOWN_REFERENCE
 
 /*
  * The one place a bound C# interface's wire is spelled (ADR-088, ADR-136, ADR-245). Every C#
@@ -74,7 +80,7 @@ internal val BoundWire.callbackSegment: String
 internal fun BoundWire.asyncSlotRefusal(valueClass: String? = null): Pair<String, String> {
   val noun: String = when (this) {
     BoundWire.GcHandle -> "bound C# interface"
-    is BoundWire.Com -> "WinRT runtime class"
+    is BoundWire.Com -> "WinRT object"
   }
   if (valueClass != null) {
     return "awaits or emits `$valueClass`, a value class over a $noun, which has no box pair " +
@@ -85,8 +91,8 @@ internal fun BoundWire.asyncSlotRefusal(valueClass: String? = null): Pair<String
       "awaits or emits a bound C# interface, which is not marshalled yet" to
         "return the bound interface from a synchronous member instead"
     is BoundWire.Com ->
-      "awaits or emits a WinRT runtime class, which is not carried at this position yet" to
-        "return the runtime class from a synchronous member instead"
+      "awaits or emits a WinRT object, which is not carried at this position yet" to
+        "return the WinRT object from a synchronous member instead"
   }
 }
 
@@ -113,6 +119,9 @@ private fun ComKind.adopt(): String = when (this) {
   ComKind.RUNTIME_CLASS -> "Adopt"
   // A mapped class's .NET type is not the projection's, so it adopts as an object and casts.
   ComKind.MAPPED_CLASS -> "AdoptObject"
+  // An interface's value is any object implementing it: a Kotlin CCW arrives as CsWinRT's
+  // `IInspectable`, castable to the interface, never as a `T` factory's object.
+  ComKind.INTERFACE -> "AdoptObject"
 }
 
 /**
@@ -334,7 +343,19 @@ internal fun BridgeType.BoundInterface.valueExpression(handle: String): String =
   BoundWire.GcHandle ->
     "${qualifiedName.substringBeforeLast('.')}." +
         "nuget${qualifiedName.substringAfterLast('.')}Value($handle)"
-  is BoundWire.Com -> "$qualifiedName.wrap($ACQUIRE_BORROWED($RAW_ADDRESS($handle.toLong()))!!)"
+  is BoundWire.Com -> when (wire.kind) {
+    ComKind.RUNTIME_CLASS, ComKind.MAPPED_CLASS ->
+      "$qualifiedName.wrap($ACQUIRE_BORROWED($RAW_ADDRESS($handle.toLong()))!!)"
+    // Kotlin's own object comes back as itself (a CCW's original, or a projected object already
+    // wrapped); anything else is the projection over its own queried reference. Both borrow, so
+    // the transferred reference is still owed.
+    ComKind.INTERFACE ->
+      "($FIND_OBJECT($RAW_ADDRESS($handle.toLong()), $qualifiedName::class) ?: " +
+        "$qualifiedName.wrap($ACQUIRE_INTERFACE(" +
+        "$UNKNOWN_REFERENCE($TO_COM_PTR($RAW_ADDRESS($handle.toLong())), " +
+        "preventReleaseOnDispose = true), " +
+        "$qualifiedName.$IID)))"
+  }
 }
 
 /**
@@ -392,6 +413,22 @@ internal fun kotlinReleasingStatement(
   return "try { $statement } finally { ${releases.joinToString("; ")} }"
 }
 
+/**
+ * Kotlin: [expression] with every received bound pointer in [pending] released if it throws, then
+ * rethrown. A legacy route takes its owned arguments one statement at a time, each releasing its
+ * own pointer, so a take that throws (an interface query a C# object fails) must also release the
+ * pointers of the takes that never ran (review of #632). [expression] unchanged when none is owed.
+ */
+internal fun kotlinReleasingOnThrow(
+  pending: List<Pair<String, BridgeType>>,
+  expression: String,
+): String {
+  val releases: List<String> = kotlinReleases(pending)
+  if (releases.isEmpty()) return expression
+  return "(try { $expression } catch (nugetFailure: Throwable) { " +
+    "${releases.joinToString("; ")}; throw nugetFailure })"
+}
+
 private fun kotlinReleases(received: List<Pair<String, BridgeType>>): List<String> =
   received.mapNotNull { (handle, type) ->
     val bound: BridgeType.BoundInterface =
@@ -408,16 +445,26 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
     // `getRefPointer()` is owned (`AddRef`'d), for the converting thread's context; C# adopts it
     // and releases it, so a borrowed `pointer` never crosses (ADR-245 decision 4). A live object's
     // reference is never the zero address, so the pointer is non-null like the GCHandle wire's.
-    is BoundWire.Com -> "($invocation).$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>()!!"
+    is BoundWire.Com -> when (wire.kind) {
+      ComKind.RUNTIME_CLASS, ComKind.MAPPED_CLASS ->
+        "($invocation).$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>()!!"
+      // An interface value may be a Kotlin implementation, which has no `nativeObject`: one CCW
+      // call serves both, unwrapping a projected object, and `use` closes only its temporary.
+      ComKind.INTERFACE ->
+        "$CREATE_CCW($invocation, $qualifiedName.$IID).use { nugetCcw -> " +
+          "nugetCcw.getRefPointer().value }.toCPointer<kotlinx.cinterop.CPointed>()!!"
+    }
   }
 
 /**
- * #631 review 1: whether this wire's erased read (the unbox export) can throw, and so reports
- * through an error slot. Taking a COM pointer throws for a reference Kotlin already closed, and
- * an unbox runs lazily, outside any route's `try`; a GCHandle read cannot throw and keeps its
- * one-parameter shape.
+ * Whether this wire's erased box and unbox exports can throw, and so report through an error slot
+ * rather than letting the throw out of `@CName`, which aborts the host. Both run lazily, outside
+ * any route's `try`: the unbox takes a COM pointer, which throws for a reference Kotlin already
+ * closed (#631 review 1); the box adopts what C# gave, and for an interface that is a
+ * QueryInterface a C# object CsWinRT exposes without the interface fails with `E_NOINTERFACE`
+ * (review of #632). A GCHandle read cannot throw and keeps its one-parameter shape.
  */
-internal val BoundWire.unboxReportsFailure: Boolean
+internal val BoundWire.boxPairReportsFailure: Boolean
   get() = when (this) {
     BoundWire.GcHandle -> false
     is BoundWire.Com -> true
@@ -438,21 +485,24 @@ internal fun kotlinPointerOrFail(pointer: String): String = listOf(
   "}",
 ).joinToString("\n", postfix = "\n")
 
-/** C#: the unbox import's parameter list, an error slot where [unboxReportsFailure]. */
-internal fun BoundWire.csharpUnboxParameters(): String =
-  if (unboxReportsFailure) "IntPtr handle, out IntPtr error" else "IntPtr handle"
+/**
+ * C#: a box or unbox import's parameter list, [parameter] (`gcHandle` or `handle`) then an error
+ * slot where [boxPairReportsFailure].
+ */
+internal fun BoundWire.csharpBoxPairParameters(parameter: String): String =
+  if (boxPairReportsFailure) "IntPtr $parameter, out IntPtr error" else "IntPtr $parameter"
 
 /**
- * C#: [import] called on `handle`, its error slot (where [unboxReportsFailure]) checked by
- * `NugetMarshal.Unboxed`, which throws Kotlin's exception before any pointer is adopted.
+ * C#: [import] called on [argument], its error slot (where [boxPairReportsFailure]) checked by
+ * `NugetMarshal.Reported`, which throws Kotlin's exception before any pointer is used.
  */
-internal fun BoundWire.csharpUnboxCall(import: String): String =
-  if (unboxReportsFailure) "Unboxed($import(handle, out IntPtr error), error)"
-  else "$import(handle)"
+internal fun BoundWire.csharpBoxPairCall(import: String, argument: String): String =
+  if (boxPairReportsFailure) "Reported($import($argument, out IntPtr error), error)"
+  else "$import($argument)"
 
-/** C#: `NugetMarshal.Unboxed`, the check [csharpUnboxCall] makes. */
-internal val CSHARP_UNBOXED: List<String> = listOf(
-  "        private static IntPtr Unboxed(IntPtr pointer, IntPtr error) =>",
+/** C#: `NugetMarshal.Reported`, the check [csharpBoxPairCall] makes. */
+internal val CSHARP_REPORTED: List<String> = listOf(
+  "        private static IntPtr Reported(IntPtr pointer, IntPtr error) =>",
   "            error == IntPtr.Zero ? pointer : throw NugetErrorNative.BuildException(error);",
   "",
 )
@@ -492,6 +542,7 @@ internal val BOUND_SKIP_REASONS: Set<ForwardPlanSkipReason> = setOf(
   ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
   ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+  ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP,
 )
 
 /** The refusal of this bound value at [rendered]'s position, named by [positionSkipReason]. */
@@ -667,5 +718,8 @@ internal val BoundWire.matchedByTypeAtAny: Boolean
     is BoundWire.Com -> when (kind) {
       ComKind.RUNTIME_CLASS -> false
       ComKind.MAPPED_CLASS -> true
+      // A projected object implementing it is a CsWinRT object; a C# implementation is a C#
+      // object, boxed as one, as `Any` boxes any C# value (ADR-245 decision 5).
+      ComKind.INTERFACE -> false
     }
   }

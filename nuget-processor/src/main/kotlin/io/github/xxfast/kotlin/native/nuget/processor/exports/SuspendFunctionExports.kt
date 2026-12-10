@@ -29,6 +29,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.suspendResultUnwra
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.ParameterSpec
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyWireLowering
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinReleasingOnThrow
+import io.github.xxfast.kotlin.native.nuget.processor.forward.takesBound
 import com.squareup.kotlinpoet.TypeName
 import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import io.github.xxfast.kotlin.native.nuget.processor.cir.FLOW_TYPES
@@ -260,8 +262,10 @@ private fun FileSpec.Builder.addStaticSuspendExport(
       val read: String = forwardBoundedRead(receiverSlot, bounds, receiver.nullable, variable)
       "val ${names.obj} = $read\n"
     }
-    // ADR-240: the receiver's wire read into the local; a value class re-wraps at the call.
-    is ForwardStaticSuspendReceiver.Wire -> receiver.wirePrelude(receiverSlot, names.obj) + "\n"
+    // ADR-240: the receiver's wire read into the local; a value class re-wraps at the call. A
+    // bound receiver is taken by the shared prelude below instead, among the bound takes.
+    is ForwardStaticSuspendReceiver.Wire ->
+      if (receiver.takesBound) "" else receiver.wirePrelude(receiverSlot, names.obj) + "\n"
     // ADR-238: read by the shared prelude below, as parameter zero.
     is ForwardStaticSuspendReceiver.Parameter,
     is ForwardStaticSuspendReceiver.Scalar, is ForwardStaticSuspendReceiver.Enum, null -> ""
@@ -309,7 +313,10 @@ private fun FileSpec.Builder.addStaticSuspendExport(
       from = offset,
     ) + func.suspendResultUnwrap()
   }
-  val paramPrelude: String = receiverPrelude + names.legacyPrelude(slotNames)
+  val receiverTake: ((List<Pair<String, BridgeType>>) -> String)? =
+    (receiver as? ForwardStaticSuspendReceiver.Wire)?.takeIf { it.takesBound }
+      ?.let { wire -> { pending -> wire.wirePrelude(receiverSlot, names.obj, pending) } }
+  val paramPrelude: String = receiverPrelude + names.legacyPrelude(slotNames, receiverTake)
   val boxed: String = legacyBoxedResult(returnShape)
 
   val body: String = buildSuspendFunctionBody(
@@ -892,9 +899,21 @@ internal fun FunSpec.Builder.addLegacyWireParameter(
 internal fun ForwardStaticSuspendReceiver.Wire.hasValueSlot(slot: String): String? =
   if (shape.fansOut) "${slot}HasValue" else null
 
-/** ADR-240: the receiver's eager read into [local], before any coroutine launches. */
-internal fun ForwardStaticSuspendReceiver.Wire.wirePrelude(slot: String, local: String): String =
-  "val $local = ${legacyWireLowering(slot, shape.planned, hasValueSlot(slot))}"
+/**
+ * ADR-240: the receiver's eager read into [local], before any coroutine launches, releasing the
+ * bound pointers in [pending] if it throws (review of #632).
+ */
+internal fun ForwardStaticSuspendReceiver.Wire.wirePrelude(
+  slot: String,
+  local: String,
+  pending: List<Pair<String, BridgeType>> = emptyList(),
+): String =
+  "val $local = " +
+    kotlinReleasingOnThrow(pending, legacyWireLowering(slot, shape.planned, hasValueSlot(slot)))
+
+/** Review of #632: whether this receiver's read takes a bound reference C# gave. */
+internal val ForwardStaticSuspendReceiver.Wire.takesBound: Boolean
+  get() = shape.takesBound()
 
 /** ADR-240: the receiver's ABI slots, in order. */
 internal fun ForwardStaticSuspendReceiver.Wire.wireParameters(slot: String): List<ParameterSpec> =
