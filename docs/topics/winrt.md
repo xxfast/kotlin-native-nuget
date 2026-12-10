@@ -32,7 +32,10 @@ Uri origin = clip.Origin;                  // Windows.Foundation.Uri crosses as 
   build's repositories. The plugin resolves the metadata reader from there when it reads the
   projection's type names ([`nugetExtractWinRTNames`](gradle-tasks.md#nugetextractwinrtnames)).
 - A C# consumer targets `net10.0-windows10.0.<build>.0`. See
-  [`winrt { }`](nuget-dsl.md#winrt-superset) for which build and for what everyone else sees.
+  [`winrt { }`](nuget-dsl.md#winrt-superset) for which build and for what everyone else sees, and for
+  shipping a Windows-only package instead.
+- To cross a type outside the Windows SDK, such as `Microsoft.UI`, declare its C# package
+  ([Types outside the Windows SDK](#types-outside-the-windows-sdk)).
 - Opt in to the experimental marker (below).
 
 ## Where a runtime class crosses
@@ -125,6 +128,48 @@ that only a `net10.0-windows10.0.<build>.0` consumer satisfies. `net10.0` on any
 ones, and none of the byte-array helpers that a WinRT struct alone needs. A WinRT member on a class the other targets also have (`expect`/`actual`) is gated alone;
 the rest of the class stays. See [`winrt { }`](nuget-dsl.md#winrt-superset).
 
+## Types outside the Windows SDK {id="types-outside-the-windows-sdk"}
+
+A type from another WinRT projection, such as `Microsoft.UI` from the Windows App SDK, crosses once
+you declare the NuGet package that projects its namespace. A declared type crosses exactly like a
+Windows SDK one, of every kind: runtime class, interface, enum, struct and delegate.
+
+```kotlin
+nuget {
+  winrt {
+    projection(namespace = "Microsoft.UI", packageId = "Microsoft.WindowsAppSDK", version = "1.6.250205002")
+  }
+}
+```
+
+```kotlin
+class Panel(val button: Button) {   // microsoft.ui.xaml.controls.Button
+  fun press(next: Button): Boolean = next.isOpen
+  fun visibility(): Visibility = error("none")
+}
+```
+
+```C#
+public Panel(global::Microsoft.UI.Xaml.Controls.Button button)
+public bool Press(global::Microsoft.UI.Xaml.Controls.Button next)
+public global::Microsoft.UI.Xaml.Visibility Visibility()
+```
+
+- The namespace covers itself and everything under it. `Windows.*` namespaces are refused, since every
+  Windows consumer already has them. Declare a namespace once, with one version per package.
+- A Windows consumer restores the package with yours. A consumer of a package that declares the Windows App SDK needs
+  `EnableMsixTooling=true` in its project.
+- Without the declaration the type skips with `SKIPPED_WINRT_UNDECLARED_PROJECTION`.
+- `Microsoft.UI.Xaml` names that CsWinRT maps to a .NET type or leaves out of C#
+  (`INotifyPropertyChanged`, `ICommand`, the `*Helper` classes) skip with
+  `SKIPPED_WINRT_UNSUPPORTED_SHAPE` even when declared.
+- A declared type is never skipped as `ABSENT` ([below](#types-your-c-cannot-name)).
+- A wrong declaration surfaces when a task reads it, not when the build script evaluates. The
+  compile check restores the package, so it needs network access.
+
+Only the `io.github.compose-fluent` projection klibs are read, so the namespace must come from one
+of them.
+
 ## Enums
 
 A `kotlin-winrt` enum crosses as the CsWinRT enum at every position, as a cast in both directions and never a wrapper. It is experimental and Windows-only like the rest. That covers properties, constructor parameters, parameters and returns, nullable ones, `List`, `Set` and `Map` (nullable elements too), `suspend`, `Flow` in and out, `StateFlow`, `MutableStateFlow`, `Result`, `Any`, lambdas both ways, and a stored listener.
@@ -150,7 +195,7 @@ A flags enum such as `FileAttributes` (`u4`) crosses as a `uint`-backed enum and
 
 `Any` carries a `kotlin-winrt` enum as the C# enum only where a bound member of the module names that enum; otherwise it arrives as an opaque Kotlin object. A runtime class or interface crosses `Any` as itself once the module reaches any WinRT type.
 
-Three enum shapes skip: an enum missing from the plugin's name table (`SKIPPED_WINRT_UNNAMED_TYPE`), one outside the Windows SDK projection such as `Microsoft.UI.Xaml.Visibility` (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one without an `Int` or `UInt` `abiValue` (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`; no Windows SDK enum has that shape). If the name table and the enum's own `@WindowsRuntimeType` signature disagree, the build fails with an error naming both names.
+Three enum shapes skip: an enum missing from the plugin's name table (`SKIPPED_WINRT_UNNAMED_TYPE`), one outside the Windows SDK projection and not declared, such as `Microsoft.UI.Xaml.Visibility` (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one without an `Int` or `UInt` `abiValue` (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`; no Windows SDK enum has that shape). If the name table and the enum's own `@WindowsRuntimeType` signature disagree, the build fails with an error naming both names.
 
 ## Structs
 
@@ -190,7 +235,7 @@ Only a struct whose fields are all plain numbers can cross. The admitted fields 
 
 `Any` carries a struct as the C# struct only where a bound member of the module names that struct; otherwise it arrives as an opaque Kotlin object, as an enum does.
 
-The other struct shapes skip with the codes in [What skips today](#what-skips-today): an API contract marker such as `Windows.Foundation.FoundationContract` has no fields (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`), one outside `Windows.*` or under `Windows.UI.Xaml` has no declared projection (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and a struct that is itself nullable (`SortEntry?`) skips with the same code as the struct, not a generic nullable warning. The same holds for a nullable enum, interface or runtime class that is refused.
+The other struct shapes skip with the codes in [What skips today](#what-skips-today): an API contract marker such as `Windows.Foundation.FoundationContract` has no fields (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`), one outside `Windows.*` with no declared projection, or under `Windows.UI.Xaml`, (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and a struct that is itself nullable (`SortEntry?`) skips with the same code as the struct, not a generic nullable warning. The same holds for a nullable enum, interface or runtime class that is refused.
 
 ## WinRT failures
 
@@ -307,7 +352,7 @@ These interface shapes skip:
 | a WinRT type your C# cannot name: a runtime class's statics interface that is internal (`IAppInfoStatics`), or a type missing from a C# Windows SDK projection (`Windows.Devices.AllJoyn` types, `IStorageProviderUICommand`) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
 | `IClosable` (`kotlin-winrt` projects it with no `TYPE_HANDLE` or `wrap`), and any generic WinRT interface | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | an interface the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
-| a non-`Windows.*` interface with no declared projection | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
+| a non-`Windows.*` interface with no declared projection (see [above](#types-outside-the-windows-sdk)) | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
 
 ## First WinRT calls from several threads
 
@@ -328,7 +373,7 @@ Kotlin type.
 | a WinRT delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
 | a WinRT type of any kind that the consumer's C# cannot name, see [Types your C# cannot name](#types-your-c-cannot-name) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
-| a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
+| a type outside `Windows.*` (`Microsoft.UI`) with no declared projection, or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
 | a Kotlin interface C# implements, with a slot over a value class over a runtime class | `SKIPPED_UNIMPLEMENTABLE_INTERFACE` |
 
 A position that cannot cross is named by its wire: `SKIPPED_WINRT_UNSUPPORTED_SHAPE` for a WinRT type, and for a bound C# interface `SKIPPED_BOUND_TYPE_POSITION`, or `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE` when Kotlin cannot implement the interface so it cannot go out. The generic input, return and property codes stay only for a nullable map key and a nullable handle underlying.

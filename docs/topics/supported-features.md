@@ -224,6 +224,8 @@ Primitive types follow the standard [Kotlin/Native C interop mappings](https://k
 | `kotlin-winrt` interface (`IBuffer`) at any position a runtime class crosses | → | the CsWinRT projected interface, `Windows.Storage.Streams.IBuffer` | Same COM object, `[Experimental]`, `-windows` only; `IClosable` and generic interfaces skip, named. | [Windows Runtime objects](winrt.md) |
 | Kotlin class implementing a `kotlin-winrt` interface, typed as that interface | → | a CsWinRT object that casts to it | The same C# object on each crossing; at `Any` it stays a Kotlin object. An exported class's wrapper does not implement it. | [Windows Runtime objects](winrt.md) |
 | C# class implementing a projected interface, passed to Kotlin | ← | the same C# object, read and written by Kotlin | Declare the class `partial`; it comes back as itself. Kotlin holds one COM reference per crossing until its collector runs. | [Windows Runtime objects](winrt.md) |
+| `kotlin-winrt` type from a declared projection (`projection(namespace = "Microsoft.UI", ...)`), any kind | → | the CsWinRT type, `Microsoft.UI.Xaml.Controls.Button` | Crosses like a Windows SDK type; the package is a Windows-group dependency. Undeclared, it skips. CsWinRT-remapped `Microsoft.UI.Xaml` names skip. | [Windows Runtime objects](winrt.md) |
+| `nuget { targetFramework = "net10.0-windows10.0.<build>.0" }` | → | a Windows-only package, or CsWinRT 3.0 with `26100.1` | Opt-in; `net10.0` stays the every-platform default. Only the four-part spelling is accepted; other frameworks get `NU1202`. | [The nuget {} DSL](nuget-dsl.md) |
 
 ## Runtime and packaging
 
