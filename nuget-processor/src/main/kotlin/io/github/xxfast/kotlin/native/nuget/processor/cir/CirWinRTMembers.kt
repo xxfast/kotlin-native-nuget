@@ -242,6 +242,23 @@ private const val READ_BYTES_KEY: String = "helper:NugetMarshal.ReadBytes"
 private fun String.isBytesKey(): Boolean =
   endsWith(BYTES_ARM_SUFFIX) || endsWith(BYTES_HELPER_KEY) || this == READ_BYTES_KEY
 
+/**
+ * Whether this region key holds part of the plain lambda machinery a `kotlin-winrt` delegate rides:
+ * a `KotlinFunc`/`KotlinAction` wrapper, a managed lambda adapter, or their imports.
+ */
+private fun String.isLambdaKey(): Boolean =
+  LAMBDA_KEY_PREFIXES.any { prefix -> startsWith(prefix) } ||
+    LAMBDA_KEY_SUFFIXES.any { suffix -> endsWith(suffix) }
+
+private val LAMBDA_KEY_PREFIXES: List<String> =
+  listOf("helper:KotlinFunc.", "helper:NugetFuncNative.", "helper:NugetManagedFunc.")
+
+private val LAMBDA_KEY_SUFFIXES: List<String> = listOf(".CirFuncHelper", ".CirFuncNativeHelper")
+
+/** A use of the plain lambda machinery: a wrapper, an adapter or the invoke imports, by name. */
+private val LAMBDA_USE: Regex =
+  Regex("""\bKotlin(?:Func|Action)\b|\bNugetManaged(?:Lambda|Func|Action)\b|\bNugetFuncNative\b""")
+
 /** A use of the bytes machinery: a mint, a read, a bytes import, or a `byte[]` at all. */
 private val BYTES_USE: Regex = Regex("""\b(?:CreateBytes|ReadBytes)\(|\bNugetBytesNative\.|\bbyte\[]""")
 
@@ -469,7 +486,12 @@ private class WinRTMemberPass(
     // nothing outside a `winrt` region uses it, it is Windows-only too, so the floor of a module
     // whose only bytes are a struct's is the floor of the same module without the struct.
     val bytes: Set<String> = regions.map { it.key }.filter { key -> key.isBytesKey() }.toSet()
-    if (bytes.isNotEmpty() && !usesBytesOnTheFloor(keys + bytes)) keys += bytes
+    if (bytes.isNotEmpty() && !usesOnTheFloor(keys + bytes, BYTES_USE)) keys += bytes
+    // ADR-245 decision 10 (#635 review 6): a delegate rides the lambda wrappers and the managed
+    // lambda adapters. When nothing outside a `winrt` region uses them, they are Windows-only
+    // too, by the same rule.
+    val lambdas: Set<String> = regions.map { it.key }.filter { key -> key.isLambdaKey() }.toSet()
+    if (lambdas.isNotEmpty() && !usesOnTheFloor(keys + lambdas, LAMBDA_USE)) keys += lambdas
     regions.filter { region -> !region.winrt && region.key in keys }.forEach { region ->
       replaced[region.open] = lines[region.open].replaceFirst(
         "$REGION_OPEN ",
@@ -479,12 +501,13 @@ private class WinRTMemberPass(
   }
 
   /**
-   * Whether a generated declaration the floor compiles uses the bytes machinery: outside every
+   * Whether a generated declaration the floor compiles uses the machinery [use] finds: outside every
    * gated member, every `winrt` region, and every region under [windowsOnly]. The shared helpers
    * are not asked: they carry their own `byte[]` buffers (`KotlinTypeName`), and each one that
-   * reads bytes for a declaration's sake is there because that declaration names them.
+   * reads bytes for a declaration's sake is there because that declaration names them. The lambda
+   * machinery is asked the same way: its helpers name each other.
    */
-  private fun usesBytesOnTheFloor(windowsOnly: Set<String>): Boolean {
+  private fun usesOnTheFloor(windowsOnly: Set<String>, use: Regex): Boolean {
     val gated = BooleanArray(lines.size) { index -> covered[index] }
     fun gate(from: Int, until: Int) = (from until until).forEach { index -> gated[index] = true }
     bodies.flatMap { body -> body.members }.filter { it.gated }.forEach { gate(it.start, it.end) }
@@ -492,7 +515,7 @@ private class WinRTMemberPass(
       .forEach { gate(it.open, it.close + 1) }
     return lines.indices.any { index ->
       val line: String = lines[index]
-      !gated[index] && !isDoc(line) && !isMarker(line) && BYTES_USE.containsMatchIn(code[index])
+      !gated[index] && !isDoc(line) && !isMarker(line) && use.containsMatchIn(code[index])
     }
   }
 
