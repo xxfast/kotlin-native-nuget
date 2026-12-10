@@ -32,7 +32,8 @@ class NugetWinRTPublicTypesTest {
     // the first.
     val downloads: String = WINRT_REFERENCE_PACKAGES.groupBy({ it.first }, { it.second })
       .entries.joinToString("\n") { (id, versions) ->
-        """    <PackageDownload Include="$id" Version="${versions.joinToString(";") { "[$it]" }}" />"""
+        val pinned: String = versions.joinToString(";") { version -> "[$version]" }
+        """    <PackageDownload Include="$id" Version="$pinned" />"""
       }
     val restore = File(dir, "references.csproj")
     restore.writeText(
@@ -64,7 +65,8 @@ class NugetWinRTPublicTypesTest {
       listOf("--set") + set.map { it.absolutePath }
     }
     val read: Pair<Int, String> = run(
-      listOf(dotnet, "run", "--project", reader.absolutePath, "-v", "q", "--", "--type-names") + sets,
+      listOf(dotnet, "run", "--project", reader.absolutePath, "-v", "q", "--", "--type-names") +
+        sets,
       dir,
     )
     assertEquals(0, read.first, "expected the reader to read the references:\n${read.second}")
@@ -79,7 +81,8 @@ class NugetWinRTPublicTypesTest {
     }
     assertEquals(
       generated,
-      // A Windows checkout with core.autocrlf rewrites the resource to CRLF; the loader reads lines.
+      // A Windows checkout with core.autocrlf rewrites the resource to CRLF; the loader reads
+      // lines.
       resource.takeIf { it.isFile }?.readText().orEmpty().replace("\r\n", "\n"),
       "expected $resource to be what the pinned references make public; regenerate it with " +
         "NUGET_REGENERATE_WINRT_PUBLIC_TYPES=1",

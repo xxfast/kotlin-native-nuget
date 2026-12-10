@@ -6920,8 +6920,8 @@ internal fun BridgeType.hotFlowInputDetail(): String? =
  *  flagged refusal above it (opt-in marker, typealias target, scope, nesting) is more specific and
  *  keeps its own wording. `null` for every type that is not [BridgeType.Unsupported], which is
  *  every type whose refusal is about a position rather than the type itself. */
-internal fun BridgeType.unsupportedTypeDetail(): String? = winrtHiddenDetail() ?:
-  (unwrapNullable() as? BridgeType.Unsupported)?.let { unsupported ->
+internal fun BridgeType.unsupportedTypeDetail(): String? = winrtHiddenDetail()
+  ?: (unwrapNullable() as? BridgeType.Unsupported)?.let { unsupported ->
     // ADR-208: a generic class refused at its use site carries the reason after the name, the
     // ADR-199 SEALED_POSITION detail's shape.
     if (unsupported.isArityRefusal) {

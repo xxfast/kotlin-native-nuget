@@ -140,14 +140,17 @@ private fun checkCsproj(
   windows: Boolean?,
 ): String {
   val noWarn: String = if (windows == true) "CS1591;NETSDK1229" else "CS1591"
+  // Only the gate branches carry one framework: the floor's list is never asked.
+  val sdk19041Line: String =
+    if (windows == false && targetFrameworks.single().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
+      "\n    <WindowsSdkPackageVersion>" +
+        "$WINRT_19041_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
+    } else {
+      ""
+    }
   val windowsLines: String = when (windows) {
     null -> ""
-    false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" +
-      (if (targetFrameworks.single().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
-        "\n    <WindowsSdkPackageVersion>$WINRT_19041_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
-      } else {
-        ""
-      })
+    false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" + sdk19041Line
     true -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" +
       "\n    <WindowsSdkPackageVersion>$CSWINRT3_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
   }

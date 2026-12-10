@@ -228,7 +228,7 @@ internal val WINRT_REFERENCE_PACKAGES: List<Pair<String, String>> = listOf(
  * 26100 pack with the CsWinRT 3 runtime reference (`IBuffer` and the other mapped interfaces).
  */
 internal fun winrtReferenceSets(packages: File): List<List<File>> {
-  val sdk = File(packages, "microsoft.windows.sdk.net.ref")
+  val sdk: File = File(packages, "microsoft.windows.sdk.net.ref")
   return listOf(
     listOf(File(sdk, "$WINRT_19041_SDK_PACKAGE_VERSION/lib/net8.0")),
     listOf(
