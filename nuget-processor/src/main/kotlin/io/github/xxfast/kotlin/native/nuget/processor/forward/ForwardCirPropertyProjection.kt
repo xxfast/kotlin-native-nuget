@@ -74,7 +74,8 @@ internal object ForwardCirPropertyProjection {
   fun extension(plan: ForwardPropertyPlan, libraryName: String): List<CirMember> {
     require(plan.position == ForwardPropertyPosition.EXTENSION) { "Expected extension property plan" }
     val receiver = plan.receiver as ForwardPropertyReceiver.Value
-    val publicReceiver: String = receiver.type.forwardPublicCsharpType()
+    val publicReceiver: String = (receiver.view?.declared ?: receiver.type)
+      .forwardPublicCsharpType()
     // ADR-132 (2026-09-20): spelled through the SHARED nullable-string-wire rule, not off the bare
     // wire type. A `String?` / `Uuid?` / `ValueClass(String)?` receiver hands the import a nullable
     // expression, and `STRING -> "string"` made that a CS8604 under the generated file's
@@ -106,7 +107,8 @@ internal object ForwardCirPropertyProjection {
       null -> receiver.type.inputArgument("receiver")
       else -> "receiver.HasValue, " + fanOutInner.inputArgument("receiver.GetValueOrDefault()")
     }
-    val receiverStep: ForwardCirHandleStep? = receiver.type.handleStep("receiver")
+    val receiverStep: ForwardCirHandleStep? =
+      receiver.view?.let(::structReceiverStep) ?: receiver.type.handleStep("receiver")
     val receiverCleanup: String? = receiver.type.handleCleanup("receiver")
     // The flag is a USER-role slot, which `nativeImport` would otherwise also append after the
     // receiver list: it is spelled here, once, in front of the value.
@@ -136,6 +138,25 @@ internal object ForwardCirPropertyProjection {
       },
     )
     return imports + property
+  }
+
+  /**
+   * ADR-245 decision 9: a struct receiver's bytes handle, minted from the struct's own bytes (null
+   * for a null `Point?`, which ships `IntPtr.Zero`). The cleanup and the argument are the
+   * `ByteArray` receiver's, which the plan carries.
+   */
+  private fun structReceiverStep(view: ForwardValueClassView): ForwardCirHandleStep {
+    val bytes: String = view.csharpUnwrap("receiver")
+    val built: String = if (view.isNullable) {
+      "$bytes is byte[] receiverBytes ? NugetMarshal.CreateBytes(receiverBytes) : IntPtr.Zero"
+    } else {
+      "NugetMarshal.CreateBytes($bytes)"
+    }
+    return ForwardCirHandleStep(
+      flat = "IntPtr receiverHandle = $built;",
+      declarations = listOf("IntPtr receiverHandle = IntPtr.Zero;"),
+      statement = "receiverHandle = $built;",
+    )
   }
 
   /**

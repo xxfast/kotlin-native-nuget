@@ -203,10 +203,10 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       )
     }
   }
-  // ADR-245 decision 7: a `kotlin-winrt` enum, its raw value read and cast to the CsWinRT enum.
-  helper.winrtEnums.forEach { enum ->
-    region("            ", enum.regionKey, winrt = true) {
-      appendLine("            [typeof(${enum.csharpType})] = static handle => ${enum.read},")
+  // ADR-245 decision 7: a `kotlin-winrt` value, its raw value read and cast to the CsWinRT value.
+  helper.winrtValues.forEach { value ->
+    region("            ", value.regionKey, winrt = true) {
+      appendLine("            [typeof(${value.csharpType})] = static handle => ${value.read},")
     }
   }
   appendLine("        };")
@@ -236,13 +236,11 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
       )
     }
   }
-  // ADR-245 decision 7: a `kotlin-winrt` enum boxes its raw value, any value, named or not.
-  helper.winrtEnums.forEach { enum ->
-    region("            ", enum.regionKey, winrt = true) {
-      appendLine(
-        "            [typeof(${enum.csharpType})] = static value => " +
-          "${enum.boxName}((${enum.raw})(${enum.csharpType})value),",
-      )
+  // ADR-245 decision 7: a `kotlin-winrt` enum boxes its raw value, any value, named or not; a
+  // struct (decision 9) its ABI bytes.
+  helper.winrtValues.forEach { value ->
+    region("            ", value.regionKey, winrt = true) {
+      appendLine("            [typeof(${value.csharpType})] = static value => ${value.write},")
     }
   }
   appendLine("        };")
@@ -250,15 +248,15 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   helper.enumBoxers.forEach { boxer ->
     region("        ", "decl:${boxer.qualifiedTypeName}.box") { renderDllImport(boxer.boxImport) }
   }
-  helper.winrtEnums.forEach { enum ->
-    region("        ", enum.regionKey, winrt = true) {
+  helper.winrtValues.forEach { value ->
+    region("        ", value.regionKey, winrt = true) {
       val dllImport = "        [DllImport(\"${helper.libraryName}\", " +
         "CallingConvention = CallingConvention.Cdecl, EntryPoint = "
-      appendLine("$dllImport\"${enum.boxEntry}\")]")
-      appendLine("        private static extern IntPtr ${enum.boxName}(${enum.raw} value);")
+      appendLine("$dllImport\"${value.boxEntry}\")]")
+      appendLine("        private static extern IntPtr ${value.boxName}(${value.raw} value);")
       appendLine()
-      appendLine("$dllImport\"${enum.unboxEntry}\")]")
-      appendLine("        private static extern ${enum.raw} ${enum.unboxName}(IntPtr handle);")
+      appendLine("$dllImport\"${value.unboxEntry}\")]")
+      appendLine("        private static extern ${value.raw} ${value.unboxName}(IntPtr handle);")
       appendLine()
     }
   }

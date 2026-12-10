@@ -314,6 +314,11 @@ internal enum class ForwardPlanSkipReason(val droppedFromCSharp: Boolean) {
    *  declared projection package. */
   WINRT_UNDECLARED_PROJECTION(droppedFromCSharp = true),
 
+  /** ADR-245 decision 9: a `kotlin-winrt` struct whose ABI bytes C# cannot read as its own CsWinRT
+   *  struct: an `HSTRING`, `IReference`, object or `Char` field, or a nested `DateTime`, which C#
+   *  widens to a `DateTimeOffset`. */
+  WINRT_NON_BLITTABLE_STRUCT(droppedFromCSharp = true),
+
   /** Review of #632: a `kotlin-winrt` type the name table marks hidden from C#, whatever its kind
    *  (`KotlinWinRTContract.HIDDEN_REASONS`): the consumer's C# projection cannot name it, so a
    *  member naming it would break the consumer's build. Today an activation interface, one a
@@ -3459,7 +3464,10 @@ internal class ForwardCallablePlanner(
       // `ObjectHandle` already). An eligible sealed base then plans as an ordinary handle
       // receiver; an ineligible or out-of-scope one carries no `sealedHandle` and still skips.
       // ADR-226: and a nullable value class receiver over a nullable underlying is its box handle.
-      receiver = ForwardReceiver.Value(receiverType.sealedAsHandle().asValueClassBoxHandle()),
+      receiver = receiverType.winrtStructViewOrNull()
+        // ADR-245 decision 9: a WinRT struct receiver crosses as its bytes, as a parameter does.
+        ?.let { view -> ForwardReceiver.Value(view.planned, view = view) }
+        ?: ForwardReceiver.Value(receiverType.sealedAsHandle().asValueClassBoxHandle()),
       parameters = function.parameters.map { parameter ->
         parameter.bridgeName() to classifier.classifyParameter(parameter.type.resolve())
       },
@@ -3673,15 +3681,19 @@ internal class ForwardCallablePlanner(
       "Forward planner default flags do not line up with the declared parameters"
     }
     val roles: MutableList<ForwardDefaultRole> = declared.mapIndexed { index, (_, type) ->
+      // ADR-235: a WIRE value class (a WinRT struct, one over a `ByteArray`) is planned as its
+      // underlying once widened, so its default routes the way that underlying's does. Asked of
+      // the declared value class, the nullable probe refused it and the parameter was dropped.
+      val wire: BridgeType = type.valueClassViewOrNull()?.planned ?: type
       when {
         !defaults.flags[index] -> ForwardDefaultRole.REQUIRED
         index in defaults.marked -> ForwardDefaultRole.UNROUTABLE
         type.optInMarkerDetail() != null -> ForwardDefaultRole.REQUIRED
         type is BridgeType.Nullable ->
-          if (type.inputSkipReason() == null) ForwardDefaultRole.OPTIONAL
+          if (wire.inputSkipReason() == null) ForwardDefaultRole.OPTIONAL
           else ForwardDefaultRole.UNROUTABLE
 
-        BridgeType.Nullable(type).inputSkipReason() == null -> ForwardDefaultRole.NULLABLE
+        BridgeType.Nullable(wire).inputSkipReason() == null -> ForwardDefaultRole.NULLABLE
         presence && type is BridgeType.Callback && type.inputSkipReason() == null ->
           ForwardDefaultRole.PRESENCE
 
@@ -4055,15 +4067,21 @@ internal class ForwardCallablePlanner(
     // re-emitted, so the member was dropped with no C# member and no diagnostic. Scope (d) applies
     // the same rewrite to the parameters above.
     // ADR-235: a WIRE value class result is planned as its underlying, like its parameters.
-    val resultView: ForwardValueClassView? = result.sealedAsHandle().valueClassViewOrNull()
-    val plannedResult: BridgeType = resultView?.planned ?: result.sealedAsHandle()
-    val unwrappedResult: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
+    val declaredView: ForwardValueClassView? = result.sealedAsHandle().valueClassViewOrNull()
+    val plannedResult: BridgeType = declaredView?.planned ?: result.sealedAsHandle()
+    val declaredPayload: BridgeType? = plannedResult.kotlinResultPayloadOrNull(origin)
+    // ADR-245 decision 9: a `Result` of a WinRT struct is planned as the struct's bytes, the view
+    // applied to the payload once `getOrThrow()` has unwrapped it.
+    val payloadView: ForwardValueClassView? = declaredPayload?.winrtStructViewOrNull()
+    val unwrappedResult: BridgeType? = payloadView?.planned ?: declaredPayload
     val effectiveResult: BridgeType =
       if (unwrappedResult != null && unwrappedResult.shapeOrNull() != null) {
         unwrappedResult
       } else {
         plannedResult
       }
+    val resultView: ForwardValueClassView? =
+      declaredView ?: payloadView?.takeIf { effectiveResult !== plannedResult }
     val unwrapsKotlinResult: Boolean = effectiveResult !== plannedResult
     // ADR-245 slice 5: a `Result` payload holding a bound type that cannot cross erased (one with
     // no mint bridge, or a value class over one, which has no box pair yet) names that type's own
@@ -6545,9 +6563,14 @@ internal fun BridgeType.isUndeclared(): Boolean {
 
 /** ADR-154's 2026-10-08 amendment: a type refused for its own sake, at every position, so a
  *  nullable spelling of it takes the type's reason rather than [ForwardPlanSkipReason.NULLABLE].
- *  The undeclared flags above, plus a dependency type the closure did not admit. */
-internal fun BridgeType.isRefusedAnywhere(): Boolean =
-  isUndeclared() || (this as? BridgeType.Unsupported)?.isUnexportedDependency == true
+ *  The undeclared flags above, plus a dependency type the closure did not admit. ADR-245: and a
+ *  bound or `kotlin-winrt` type's wire limit (`WINRT_NON_BLITTABLE_STRUCT`,
+ *  `WINRT_HIDDEN_FROM_CSHARP`, ...), which no nullable spelling lifts either. */
+internal fun BridgeType.isRefusedAnywhere(): Boolean {
+  val unsupported: BridgeType.Unsupported? = this as? BridgeType.Unsupported
+  return isUndeclared() || unsupported?.isUnexportedDependency == true ||
+    unsupported?.boundRefusal != null
+}
 
 /** The undeclared type's qualified name, when this (possibly nullable-wrapped, possibly
  *  collection-wrapped) type is the direct reason a callable was dropped by

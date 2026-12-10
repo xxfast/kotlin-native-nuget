@@ -323,6 +323,25 @@ internal fun csharpWinRTHelper(): List<String> = listOf(
   "",
   "        private static global::System.InvalidOperationException NoValue<T>() =>",
   "            new($\"Kotlin returned no {typeof(T).FullName} for a non-null position.\");",
+  "",
+  // ADR-245 decision 9: a blittable WinRT struct crosses as its ABI bytes, which are the CsWinRT
+  // struct's own; a length other than its size is another struct, refused before it is read.
+  "        internal static T FromBytes<T>(byte[] bytes) where T : unmanaged",
+  "        {",
+  "            if (bytes.Length != sizeof(T))",
+  "            {",
+  "                throw new global::System.InvalidOperationException(",
+  "                    $\"Kotlin sent {bytes.Length} bytes for a {typeof(T).FullName} of {sizeof(T)}.\");",
+  "            }",
+  "            return global::System.Runtime.CompilerServices.Unsafe.ReadUnaligned<T>(ref bytes[0]);",
+  "        }",
+  "",
+  "        internal static byte[] ToBytes<T>(T value) where T : unmanaged",
+  "        {",
+  "            byte[] bytes = new byte[sizeof(T)];",
+  "            global::System.Runtime.CompilerServices.Unsafe.WriteUnaligned(ref bytes[0], value);",
+  "            return bytes;",
+  "        }",
   "    }",
 )
 
@@ -542,6 +561,7 @@ internal val BOUND_SKIP_REASONS: Set<ForwardPlanSkipReason> = setOf(
   ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
   ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+  ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT,
   ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP,
 )
 

@@ -589,7 +589,9 @@ private fun ForwardPropertyPlan.accessExpression(
     // `NullableDispatch` setter value, non-null by construction), so the flag picks between that
     // and a real `null`. Without it the null twin compiles clean and reads the value slot's `0`.
     is ForwardPropertyReceiver.Value -> {
-      val lowered: String = inputLowering(receiver.type, "receiver")
+      // ADR-245 decision 9: a struct receiver is rebuilt from its bytes before the access.
+      val bytes: String = inputLowering(receiver.type, "receiver")
+      val lowered: String = receiver.view?.kotlinWrap(bytes) ?: bytes
       when {
         receiver.fanOutInner() != null ->
           "(if ($RECEIVER_HAS_VALUE) $lowered else null).$name"

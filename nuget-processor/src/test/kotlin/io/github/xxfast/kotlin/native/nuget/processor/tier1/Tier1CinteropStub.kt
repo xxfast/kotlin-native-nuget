@@ -136,6 +136,14 @@ internal object Tier1CinteropStub {
 
     fun <T : CPointed> Long.toCPointer(): COpaquePointer? = null
 
+    // ADR-245 decision 9: a struct's bytes are read and written over a pinned `ByteArray`. Real
+    // Kotlin/Native's `Pinned<ByteArray>.addressOf` answers a `CPointer<ByteVar>`.
+    class Pinned<out T : Any>(val get: T)
+
+    fun <T : Any, R> T.usePinned(block: (Pinned<T>) -> R): R = block(Pinned(this))
+
+    fun Pinned<ByteArray>.addressOf(index: Int): COpaquePointer = COpaquePointer()
+
     // Generic (mirroring real Kotlin/Native's `val <T : CVariable> CPointer<T>.pointed: T`) so
     // `.pointed` preserves the reinterpreted `*Var` type instead of widening it back to
     // `COpaquePointerVar` — needed for `IntVar.value` (below) to resolve on the result.

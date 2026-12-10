@@ -834,33 +834,51 @@ internal data class CirMarshalHelper(
   val stableBoundNames: Boolean = false,
   // ADR-245 decision 5: the `Any` wire's WinRT arms, when the module reached a WinRT type.
   val winrtAny: CirWinRTAny? = null,
-  // ADR-245 decision 7: every `kotlin-winrt` enum the module reached, read and written at an
-  // erased position through its own `Factories`, `Boxers` and `KotlinTypes` rows.
-  val winrtEnums: List<CirWinRTEnum> = emptyList(),
+  // ADR-245 decisions 7 and 9: every `kotlin-winrt` enum and struct the module reached, read and
+  // written at an erased position through its own `Factories`, `Boxers` and `KotlinTypes` rows.
+  val winrtValues: List<CirWinRTValue> = emptyList(),
 ) : CirDeclaration
 
 /**
- * ADR-245 decision 7: one `kotlin-winrt` enum at an erased position: the CsWinRT enum it is in C#
- * ([csharpType], `global::`-qualified), the Kotlin class a boxed `Any` reports ([kotlinName]), its
- * raw C# type (`int`, or `uint` for a `u4` flags enum) and its two generated exports.
+ * ADR-245 decisions 7 and 9: one `kotlin-winrt` enum or struct at an erased position: the CsWinRT
+ * type it is in C# ([csharpType], `global::`-qualified), the Kotlin class a boxed `Any` reports
+ * ([kotlinName]), its raw C# type (`int`, or `uint` for a `u4` flags enum; a struct's bytes cross
+ * as an `IntPtr` bytes handle) and its two generated exports.
  */
-internal data class CirWinRTEnum(
+internal data class CirWinRTValue(
   val csharpType: String,
   val kotlinName: String,
   val raw: String,
   val boxEntry: String,
   val unboxEntry: String,
+  val struct: Boolean = false,
 ) {
   val boxName: String get() = "Native_$boxEntry"
   val unboxName: String get() = "Native_$unboxEntry"
 
-  /** The region every line of this enum sits in: Windows only, since the type is CsWinRT's. */
-  val regionKey: String get() = "helper:winrtEnum.$boxEntry"
+  /** The region every line of this type sits in: Windows only, since the type is CsWinRT's. */
+  val regionKey: String get() = "helper:winrtValue.$boxEntry"
 
-  /** A `Factories` or `KotlinTypes` body over `handle`: the raw value, cast, the box released. */
+  /**
+   * A `Factories` or `KotlinTypes` body over `handle`, the box released: an enum's raw value cast,
+   * a struct's bytes (a handle `ReadBytes` disposes) read.
+   */
   val read: String
-    get() = "{ try { return ($csharpType)$unboxName(handle.DangerousGetHandle()); } " +
-      "finally { handle.Dispose(); } }"
+    get() {
+      val raw = "$unboxName(handle.DangerousGetHandle())"
+      val value: String =
+        if (struct) "NugetWinRT.FromBytes<$csharpType>(ReadBytes($raw))" else "($csharpType)$raw"
+      return "{ try { return $value; } finally { handle.Dispose(); } }"
+    }
+
+  /** A `Boxers` body over `value`: the raw value boxed, or the bytes handle boxed and released. */
+  val write: String
+    get() = if (struct) {
+      "{ IntPtr bytes = CreateBytes(NugetWinRT.ToBytes(($csharpType)value)); " +
+        "try { return $boxName(bytes); } finally { NugetBytesNative.Dispose(bytes); } }"
+    } else {
+      "$boxName(($raw)($csharpType)value)"
+    }
 }
 
 /**

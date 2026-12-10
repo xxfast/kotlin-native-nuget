@@ -277,6 +277,11 @@ internal enum class ForwardDiagnosticKind(
    *  `net10.0-windows10.0.<B>.0` consumer gets, whose C# projection no package declares. */
   SKIPPED_WINRT_UNDECLARED_PROJECTION(ForwardDiagnosticSeverity.WARNING),
 
+  /** ADR-245 decision 9: a WinRT struct whose ABI bytes are not its CsWinRT struct's own (an
+   *  `HSTRING`, `IReference` or object field, or a nested `DateTime`), so no byte copy carries
+   *  it. */
+  SKIPPED_WINRT_NON_BLITTABLE_STRUCT(ForwardDiagnosticSeverity.WARNING),
+
   /** Review of #632: a WinRT type the consumer's C# projection cannot name, which the name table
    *  marks whatever its kind (an activation interface: `IAppInfoStatics` for 26100). */
   SKIPPED_WINRT_HIDDEN_FROM_CSHARP(ForwardDiagnosticSeverity.WARNING),
@@ -727,6 +732,9 @@ internal fun ForwardPlanSkipReason.toDiagnosticKind(
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     ForwardDiagnosticKind.SKIPPED_WINRT_UNDECLARED_PROJECTION
 
+  ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT ->
+    ForwardDiagnosticKind.SKIPPED_WINRT_NON_BLITTABLE_STRUCT
+
   ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
     ForwardDiagnosticKind.SKIPPED_WINRT_HIDDEN_FROM_CSHARP
 
@@ -1091,6 +1099,9 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
 
     ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
       "no C# projection is declared for the WinRT type ${detail?.let { "`$it`" } ?: "it uses"}"
+
+    ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT ->
+      "the WinRT struct ${detail?.let { "`$it` " } ?: ""}has a field C# does not read as its own bytes"
 
     // Review of #632: the type, then why the table hid it (ACTIVATION or ABSENT).
     ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
@@ -1674,6 +1685,11 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +
         "net10.0-windows consumer; expose a Windows SDK type instead"
+
+  ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT ->
+    "a WinRT struct crosses as its ABI bytes, which C# reads as its CsWinRT struct only when " +
+        "every field is a number, a bool, an enum or such a struct; a string, IReference or " +
+        "DateTime field has no byte copy, so expose those fields instead"
 
   ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
     "the kotlin-winrt name table marks it hidden from C#: a runtime class's statics or factory " +
