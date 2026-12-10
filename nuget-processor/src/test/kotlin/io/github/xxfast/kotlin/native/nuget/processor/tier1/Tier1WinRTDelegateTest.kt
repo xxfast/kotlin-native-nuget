@@ -494,6 +494,69 @@ class Tier1WinRTDelegateTest {
     )
   }
 
+  /**
+   * #635 review 6, ADR-246 rule (a): the lambda machinery a delegate alone needs (`KotlinAction`,
+   * `KotlinFunc`, the managed lambda adapters and their imports) is Windows-only, so the floor of
+   * a module whose only lambda is a delegate is the floor of the same module without it. An
+   * ordinary lambda member keeps the machinery on the floor.
+   */
+  @Test
+  fun `the lambda machinery a delegate alone needs stays off the floor`() {
+    fun floorOf(vararg members: String): String {
+      val result: Tier1Result = Tier1Harness.run(
+        sources = mapOf(
+          "Fixture.kt" to """
+            package tier1.winrtdelegatefloor
+
+            import windows.pets.AskHandler
+            import windows.pets.FedHandler
+
+            class Desk {
+              fun title(): String = "Mylo"
+              ${members.joinToString("\n              ")}
+            }
+          """.trimIndent(),
+        ),
+        processorOptions = mapOf(
+          "nuget.winrtNames" to nameTable(ROWS),
+          "nuget.winrtSuperset" to "true",
+        ),
+        libraries = listOf(stubs),
+      )
+      assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+      gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+        assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+      }
+      return floorText(result.generatedCSharp)
+    }
+    val machinery: List<String> = listOf(
+      "KotlinAction", "KotlinFunc", "NugetManagedLambda", "NugetManagedAction", "NugetManagedFunc",
+      "NugetFuncNative",
+    )
+    val ring = "fun ring(handler: FedHandler) { handler() }"
+    val asker = "fun asker(): AskHandler = AskHandler { true }"
+    // Classified, then skipped for its other type: no bound member names the delegate.
+    val unbound = "fun first(handler: FedHandler, state: windows.media.core.MediaSourceState) {}"
+    val delegateOnly: String = floorOf(ring, asker)
+    val skipped: String = floorOf(unbound)
+    machinery.forEach { token ->
+      assertTrue(token !in delegateOnly, "expected no `$token` on the floor:\n$delegateOnly")
+      assertTrue(token !in skipped, "expected no `$token` on the unbound floor:\n$skipped")
+    }
+    // Blank lines aside: a gated member leaves the blank line that separated it.
+    fun String.text(): String = lines().filter { line -> line.isNotBlank() }.joinToString("\n")
+    assertTrue(
+      floorOf().text() == delegateOnly.text(),
+      "expected the floor of the module without the delegates:\n$delegateOnly",
+    )
+    val plain = "fun plain(): () -> Unit = { }"
+    val ordinary: String = floorOf(ring, plain)
+    assertTrue(
+      "KotlinAction" in ordinary && "NugetFuncNative" in ordinary,
+      "expected an ordinary lambda to keep the machinery on the floor:\n$ordinary",
+    )
+  }
+
   /** `nuget_func_from_managed` carries arity 0 to 3: a fourth parameter skips, named. */
   @Test
   fun `a delegate of arity four skips with WINRT_UNSUPPORTED_SHAPE naming it`() {
