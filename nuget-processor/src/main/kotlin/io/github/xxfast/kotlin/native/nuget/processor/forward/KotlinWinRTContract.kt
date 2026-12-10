@@ -117,10 +117,13 @@ internal object KotlinWinRTContract {
    * token here and teach the plugin's `WinRTNamesAction` its source; the classifier's one gate
    * ([WinRTName.hiddenFromCSharp]) refuses every marked row with `WINRT_HIDDEN_FROM_CSHARP`.
    */
+  /** The reason token for a type the pinned C# references do not make public. */
+  const val ABSENT_REASON: String = "ABSENT"
+
   val HIDDEN_REASONS: Map<String, String> = mapOf(
     "ACTIVATION" to "a runtime class's statics or factory interface, which CsWinRT may make " +
       "internal (`IAppInfoStatics` for 26100 and in CsWinRT 3)",
-    "ABSENT" to "not public in the pinned C# Windows SDK references the package compiles " +
+    ABSENT_REASON to "not public in the pinned C# Windows SDK references the package compiles " +
       "against (10.0.19041, and CsWinRT 3 for 10.0.26100)",
   )
 }
@@ -138,7 +141,9 @@ internal data class WinRTName(val kind: String, val name: String, val hidden: St
  */
 internal fun WinRTName.hiddenFromCSharp(): String? = hidden
   // CsWinRT maps `Uri` to `System.Uri`: absent from the references, it still crosses (ADR-245).
-  ?.takeUnless { token -> token == "ABSENT" && name in KotlinWinRTContract.MAPPED_CLASSES }
+  ?.takeUnless { token ->
+    token == KotlinWinRTContract.ABSENT_REASON && name in KotlinWinRTContract.MAPPED_CLASSES
+  }
   ?.let { token -> "`$name` is ${KotlinWinRTContract.HIDDEN_REASONS.getValue(token)}" }
 
 /**

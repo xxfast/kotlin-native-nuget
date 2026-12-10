@@ -836,6 +836,13 @@ internal class ForwardBridgeTypeClassifier(
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
+    // Review of #632: ACTIVATION refuses here, where it did before ABSENT existed; ABSENT waits
+    // until every refusal below has had its say (the gate at the end).
+    if (row.hidden != KotlinWinRTContract.ABSENT_REASON) {
+      row.hiddenFromCSharp()?.let { why ->
+        return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+      }
+    }
     val signed: String? = signature
       ?.takeIf { runtimeClass }
       ?.removePrefix(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
@@ -862,8 +869,8 @@ internal class ForwardBridgeTypeClassifier(
     }
     // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
     // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3, `IStorageProviderUICommand` is
-    // absent from the 19041 reference). The table marks it, not the kind. Last, so every refusal
-    // above keeps its own code.
+    // absent from the 19041 reference). The table marks it, not the kind. ABSENT last, so every
+    // refusal above keeps its own code.
     row.hiddenFromCSharp()?.let { why ->
       return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
     }
