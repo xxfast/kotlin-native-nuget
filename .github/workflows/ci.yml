@@ -272,9 +272,12 @@ jobs:
       # one step that needs more memory than the repo's 3 GB Gradle default.
       #
       # The WinRT rows play media (`Windows.Media.Playback.MediaPlayer`), and the hosted runner is
-      # Windows Server, which ships without Media Foundation.
+      # Windows Server, which ships without Media Foundation. Whether those rows need the feature
+      # on this image is a guess until the leg has run once, so the step cannot fail the leg: if
+      # the install fails or is not needed, the rows below are what decides.
       - name: "WinRT: install Media Foundation"
         if: runner.os == 'Windows'
+        continue-on-error: true
         run: Install-WindowsFeature Server-Media-Foundation
 
       # The script packs test-winrt-library on a single-use Gradle daemon at -Xmx8g (the mingwX64
@@ -287,6 +290,8 @@ jobs:
       - name: "WinRT: kotlin-winrt fixture and consumers (debug link, -Xmx8g)"
         if: runner.os == 'Windows'
         timeout-minutes: 60
+        # `--stop` ends the runner's own Gradle and Kotlin daemons from the steps above (about
+        # 3 GB of heap each), so the single-use 8 GB daemon the script starts has the memory.
         run: |
           ./gradlew --stop
           bash scripts/verify-winrt.sh
