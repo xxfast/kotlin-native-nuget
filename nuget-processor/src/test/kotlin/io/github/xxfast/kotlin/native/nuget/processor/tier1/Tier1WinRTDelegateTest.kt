@@ -374,6 +374,70 @@ class Tier1WinRTDelegateTest {
   }
 
   /**
+   * #635 review 12: a delegate binds wherever a plain lambda does. An enum's member takes and
+   * returns one and a value class's member returns one, as the minted function handle (never the
+   * per-call callback pair, which Kotlin could not keep). A value class member taking one stays
+   * refused, as it is for a plain lambda, with the delegate named.
+   */
+  @Test
+  fun `a delegate binds on an enum's members and returns from a value class's`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegateenum
+
+          import windows.pets.FedHandler
+
+          enum class Mood {
+            Calm;
+
+            fun ring(handler: FedHandler) { handler() }
+            fun made(): FedHandler = FedHandler { }
+          }
+
+          @JvmInline
+          value class Tag(val raw: Int) {
+            fun made(): FedHandler = FedHandler { }
+            fun ring(handler: FedHandler) { handler() }
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(ROWS), "nuget.winrtSuperset" to "true"),
+      libraries = listOf(stubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val kotlin: String = result.generated
+    val ring: String = export(kotlin, "__mood_ring")
+    assertTrue(
+      "windows.pets.FedHandler(nugetUncheckedCast(" in ring && "handlerPtr" !in ring,
+      "expected the SAM constructor over a function handle in ring:\n$ring",
+    )
+    listOf("__mood_made", "__tag_made").forEach { suffix ->
+      val made: String = export(kotlin, suffix)
+      assertTrue("::invoke" in made, "expected the SAM's invoke handed out in $suffix:\n$made")
+    }
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "public static void Ring(this global::Interop.Mood receiver, $FED handler)",
+      "public static $FED Made(this global::Interop.Mood receiver)",
+      "public $FED Made()",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    val refused: String? = result.kspWarnings.firstOrNull { warning ->
+      "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && "Tag.ring" in warning
+    }
+    assertTrue(
+      refused != null && "windows.pets.FedHandler" in refused,
+      "expected Tag.ring refused naming the delegate; kspWarnings=${result.kspWarnings}",
+    )
+    val floor: String = floorText(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
+    gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
    * CsWinRT marks a deprecated SDK type `[Obsolete]`, with a message (CS0618) or without one
    * (CS0612). A member over one of any kind (a delegate, a runtime class, an interface, an enum, a
    * struct) still binds, and the generated file compiles with warnings as errors.
