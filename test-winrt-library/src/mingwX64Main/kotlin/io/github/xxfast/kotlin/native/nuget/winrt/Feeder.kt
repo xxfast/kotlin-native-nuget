@@ -143,9 +143,12 @@ object Pager {
   var pages: Int = 0
     private set
 
-  /** Kotlin makes a handler, watches it and keeps no strong reference. */
-  fun make(): DeferralCompletedHandler {
-    val made = DeferralCompletedHandler { pages++ }
+  /**
+   * Kotlin makes a handler, watches it and keeps no strong reference. It captures [step]: a
+   * lambda capturing nothing is a static Kotlin never collects.
+   */
+  fun make(step: Int): DeferralCompletedHandler {
+    val made = DeferralCompletedHandler { pages += step }
     watched = WeakReference(made)
     return made
   }

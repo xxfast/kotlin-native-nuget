@@ -262,7 +262,7 @@ public class DelegateLeakTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static DeferralCompletedHandler Make()
     {
-        DeferralCompletedHandler made = Pager.Make();
+        DeferralCompletedHandler made = Pager.Make(1);
         made();
         return made;
     }
