@@ -139,15 +139,15 @@ internal object KotlinWinRTContract {
   /** The schema line `nugetExtractWinRTNames` writes first (`NugetWinRTNameTableTest` pins it). */
   const val NAME_TABLE_HEADER: String = "# knnuget-winrt-names 1"
 
+  /** The reason token for a type the pinned C# references do not make public. */
+  const val ABSENT_REASON: String = "ABSENT"
+
   /**
    * Review of #632: every reason token a name table row's fourth field may carry, each marking a
    * type the consumer's C# projection cannot name, whatever its kind, to what it means. Add a
    * token here and teach the plugin's `WinRTNamesAction` its source; the classifier's one gate
    * ([WinRTName.hiddenFromCSharp]) refuses every marked row with `WINRT_HIDDEN_FROM_CSHARP`.
    */
-  /** The reason token for a type the pinned C# references do not make public. */
-  const val ABSENT_REASON: String = "ABSENT"
-
   val HIDDEN_REASONS: Map<String, String> = mapOf(
     "ACTIVATION" to "a runtime class's statics or factory interface, which CsWinRT may make " +
       "internal (`IAppInfoStatics` for 26100 and in CsWinRT 3)",
@@ -176,8 +176,9 @@ internal fun WinRTName.hiddenFromCSharp(): String? = hidden
 
 /**
  * Reads the `nuget.winrtNames` table: the header line, then `<Kotlin FQN>\t<KIND>\t<WinRT name>`
- * per line, and a fourth `\t<reason>` on a row hidden from C# (review of #632). A malformed row fails the build naming the line: a silently short table would turn
- * every missing type into `WINRT_UNNAMED_TYPE`.
+ * per line, and a fourth `\t<reason>` on a row hidden from C# (review of #632). A malformed row
+ * fails the build naming the line: a silently short table would turn every missing type into
+ * `WINRT_UNNAMED_TYPE`.
  */
 internal fun parseWinRTNames(text: String): Map<String, WinRTName> {
   val lines: List<String> = text.lines()
