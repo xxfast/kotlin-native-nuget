@@ -1,7 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
-import io.github.xxfast.kotlin.native.nuget.processor.forward.lambdaInvokeMethod
+import io.github.xxfast.kotlin.native.nuget.processor.forward.lambdaDelegateCsharpType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.lambdaDelegateRead
 import io.github.xxfast.kotlin.native.nuget.processor.forward.lambdaWrapperCsharpType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeInterfacePlan
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeAsync
@@ -318,7 +319,13 @@ private fun unguardedSlotBody(slot: ForwardBridgeSlot, receiver: String): String
         val owner: String =
           if (lambda.suspend) "NugetManagedSuspendLambda" else "NugetManagedLambda"
         val wrapper: String = lambda.lambdaWrapperCsharpType()
-        body.append("return result is null ? IntPtr.Zero : $owner.Result(($wrapper)result);")
+        // ADR-245 decision 10: a CsWinRT delegate is minted over its own `Invoke`.
+        val function: String = if (lambda.delegate == null) {
+          "result"
+        } else {
+          "new ${lambda.lambdaDelegateCsharpType()}(result.Invoke!)"
+        }
+        body.append("return result is null ? IntPtr.Zero : $owner.Result(($wrapper)$function);")
         return body.toString()
       }
       // ADR-222: a `T` result is a box Kotlin owns, minted by lane A's `WrapOwned<T>`.
@@ -412,7 +419,7 @@ private fun parameterReads(slot: ForwardBridgeSlot): String {
 private fun objectRead(type: ForwardBridgeType, source: String): String {
   val lambda: BridgeType.ReturnedLambda? = type.lambda
   if (lambda != null) {
-    val read = "new ${lambda.lambdaWrapperCsharpType()}($source).${lambda.lambdaInvokeMethod()}"
+    val read: String = lambda.lambdaDelegateRead(source)
     return if (type.nullable) "$source == IntPtr.Zero ? null : $read" else read
   }
   // ADR-233: read as a class member's result of the same type is, releasing the box.

@@ -424,6 +424,14 @@ internal sealed interface BridgeType {
      * `KotlinSuspendAction<...>`) over the runtime `nuget_suspend_func{n}_invoke` exports.
      */
     val suspend: kotlin.Boolean = false,
+    /**
+     * ADR-245 decision 10: this function is a `kotlin-winrt` delegate's `invoke`. The handle and
+     * every wire are the lambda's; Kotlin wraps the function in the delegate's SAM constructor
+     * and hands out `sam::invoke`, and C# spells and builds the CsWinRT delegate over the
+     * `KotlinFunc` wrapper. Built only by the classifier's position-specific promotion
+     * ([Unsupported.winrtDelegate]), never by `classify`.
+     */
+    val delegate: WinRTDelegate? = null,
   ) : BridgeType {
     val arity: Int get() = typeArguments.size - 1
   }
@@ -542,6 +550,12 @@ internal sealed interface BridgeType {
      *  `UNIMPLEMENTABLE_BOUND_INTERFACE`, and [reason] says which type and why. Minted only in
      *  `ForwardBoundWire.kt` and the classifier's WinRT refusal. */
     val boundRefusal: ForwardPlanSkipReason? = null,
+    /**
+     * ADR-245 decision 10: [rendered] is a `kotlin-winrt` delegate that crosses, as this handle,
+     * at the positions that promote it ([winrtDelegateOrSelf]): a parameter, a return and a
+     * property of a synchronous member. Everywhere else it stays this refusal.
+     */
+    val winrtDelegate: ReturnedLambda? = null,
   ) : BridgeType
 
   /** A collection whose component type was lost during classification. */

@@ -830,7 +830,11 @@ internal object ForwardInterfaceBridgePlanner {
     type: KSType,
     classifier: ForwardBridgeTypeClassifier,
   ): ForwardBridgeType? {
-    val classified: BridgeType = classifier.lambdaPropertyOrNull(type) ?: return null
+    // ADR-245 decision 10 (#635 review 12): a `kotlin-winrt` delegate rides the same handle.
+    val classified: BridgeType = classifier.lambdaPropertyOrNull(type)
+      ?: classifier.classify(type).winrtDelegateOrSelf()
+        .takeIf { promoted -> promoted.winrtDelegateOrNull() != null }
+      ?: return null
     val lambda: BridgeType.ReturnedLambda = classified.unwrapNullable() as BridgeType.ReturnedLambda
     if (lambda.unnameableTypeArgument() != null) return null
     return ForwardBridgeType(

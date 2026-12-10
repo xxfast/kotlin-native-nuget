@@ -875,7 +875,9 @@ internal fun FunSpec.Builder.addLegacyWireParameter(
     BridgeType.String, BridgeType.Uuid -> STRING.copy(nullable = nullable)
     BridgeType.ByteArray, is BridgeType.Interface, is BridgeType.Collection,
     is BridgeType.ObjectHandle, is BridgeType.DataValue,
-    is BridgeType.BoundInterface -> cOpaquePointer.copy(nullable = nullable)
+    is BridgeType.BoundInterface,
+    // ADR-245 decision 10: a delegate's function handle.
+    is BridgeType.ReturnedLambda -> cOpaquePointer.copy(nullable = nullable)
     BridgeType.Unit,
     BridgeType.Char,
     is BridgeType.Throwable,
@@ -884,7 +886,6 @@ internal fun FunSpec.Builder.addLegacyWireParameter(
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,

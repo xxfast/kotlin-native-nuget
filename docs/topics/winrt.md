@@ -192,6 +192,50 @@ Only a struct whose fields are all plain numbers can cross. The admitted fields 
 
 The other struct shapes skip with the codes in [What skips today](#what-skips-today): an API contract marker such as `Windows.Foundation.FoundationContract` has no fields (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`), one outside `Windows.*` or under `Windows.UI.Xaml` has no declared projection (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and a struct that is itself nullable (`SortEntry?`) skips with the same code as the struct, not a generic nullable warning. The same holds for a nullable enum, interface or runtime class that is refused.
 
+## Delegates
+
+A non-generic `kotlin-winrt` delegate (a Kotlin `fun interface` such as `TimerElapsedHandler` or `DeferralCompletedHandler`) crosses as the CsWinRT delegate type, at a parameter, a return (`Result<D>` too) and a property. That holds on classes, objects, companions, constructors, top-level functions, extensions, interfaces (a C# implementation included), abstract and sealed classes, data classes, enum members and value class member results, and on `suspend` and `Flow`-returning members that take a delegate. Nullable delegates cross too, and a defaulted nullable one is `KotlinOptional<D?>`. Members are experimental and Windows-only like the rest.
+
+```kotlin
+class Feeder(private val onServed: DeferralCompletedHandler?) {
+  var onElapsed: TimerElapsedHandler? = null
+
+  /** WinRT keeps [handler] until the one-shot timer fired; Kotlin keeps nothing. */
+  fun schedule(handler: TimerElapsedHandler, delayMillis: Int) {
+    ThreadPoolTimer.createTimer(handler, delayMillis.milliseconds)
+  }
+
+  /** A Kotlin-made handler C# gives to its own `ThreadPoolTimer`. */
+  fun counter(): TimerElapsedHandler = TimerElapsedHandler { ticks++ }
+}
+```
+
+```C#
+public void Schedule(global::Windows.System.Threading.TimerElapsedHandler handler, int delayMillis)
+public global::Windows.System.Threading.TimerElapsedHandler Counter()
+```
+
+A C# handler passed to Kotlin can be kept by WinRT after the call returns, as `ThreadPoolTimer.createTimer` and `createPeriodicTimer` do. C# can also invoke or hand on a handler Kotlin made. A delegate with a result (`PerceptionStartFaceAuthenticationHandler`) and one with payloads cross like a [lambda](lambdas-and-callbacks.md) with the same payloads; arity 0 to 3.
+
+Identity is not preserved: a C# delegate that goes into Kotlin and comes back out is a new delegate.
+
+Nothing is disposed by hand. A C# delegate lives until Kotlin or WinRT drops it, and a Kotlin delegate lives until C# collects its delegate. A kept C# handler that captures its own C# owner keeps that owner alive until the handler is replaced or the owner is disposed, the same rule as a [stored C# lambda](lambdas-and-callbacks.md#kotlin-c-lambda-properties-and-returns). Invoking a returned delegate after its target was disposed throws `ObjectDisposedException`.
+
+A member over an SDK type that CsWinRT marks `[Obsolete]` (the perception delegates above) binds and compiles like any other; your own use of that type still warns.
+
+These shapes skip with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`, and the warning names the delegate and the reason:
+
+- a delegate inside a collection, as a lambda payload or result, as an extension receiver, or as a `suspend` or `Flow` result or element;
+- a delegate of more than three parameters, or whose parameter or result has no crossing (`WorkItemHandler` takes a `WinRTAsyncActionReference`);
+- a generic delegate such as `TypedEventHandler<,>`, and a delegate whose signature names itself.
+
+A delegate your C# cannot name skips with `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` (`ACTIVATION` or `ABSENT`, see [Types your C# cannot name](#types-your-c-cannot-name)). A position that a plain Kotlin lambda is refused at stays refused for a delegate.
+
+Known limits, both shared with plain Kotlin lambdas:
+
+- A Kotlin-made delegate that throws when C# invokes it ends the process instead of throwing in C#.
+- A C# exception thrown in a handler that WinRT invoked stays referenced from that thread until the next crossing on it clears it.
+
 ## WinRT failures
 
 A WinRT failure thrown in Kotlin reaches C# as the exception CsWinRT gives a C# caller of the same API, on every branch, the plain `net10.0` floor included. The exception carries Kotlin's message (not the one CsWinRT would format), `HResult` set to the code, and the cause chain as inner exceptions; a mapped cause keeps the chain below it. The Kotlin type and stack trace are in `Data["KotlinType"]` and `Data["KotlinStackTrace"]`. This holds for a sync member, `suspend` and `Flow`. A stale restricted error info left on the thread is never consulted, and a non-failure code (0, 1) stays the generic `KotlinException`.
@@ -325,7 +369,7 @@ Kotlin type.
 | `value class MaybeReel(val source: MediaSource?)`, a nullable handle underlying | `SKIPPED_UNSUPPORTED_TYPE` |
 | a top-level extension over a value class over a runtime class | `SKIPPED_UNSUPPORTED_TYPE` |
 | a class of yours that subclasses a runtime class or implements `IWinRTObject`, and a `kotlin-winrt` declaration an `include(...)` or `admit(...)` reaches | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
-| a WinRT delegate, or a generic WinRT type, at any position | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
+| a generic WinRT type at any position, or a WinRT delegate where it cannot cross, see [Delegates](#delegates) | `SKIPPED_WINRT_UNSUPPORTED_SHAPE` |
 | a projection type the plugin's name table does not list | `SKIPPED_WINRT_UNNAMED_TYPE` |
 | a WinRT type of any kind that the consumer's C# cannot name, see [Types your C# cannot name](#types-your-c-cannot-name) | `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` |
 | a type outside `Windows.*` (`Microsoft.UI`), or in `Windows.UI.Xaml` | `SKIPPED_WINRT_UNDECLARED_PROJECTION` |
