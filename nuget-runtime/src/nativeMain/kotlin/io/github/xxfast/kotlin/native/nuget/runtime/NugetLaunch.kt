@@ -3,17 +3,23 @@
 package io.github.xxfast.kotlin.native.nuget.runtime
 
 import kotlin.concurrent.AtomicReference
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.cinterop.CFunction
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.reinterpret
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
@@ -22,6 +28,50 @@ import kotlinx.coroutines.launch
 // `NugetHandles.retain(job)`; the caller owns the call and how its value becomes a handle. Neither
 // helper is `inline` (a runtime bump must be able to change the body, ADR-127) and neither carries
 // `@CName`: the 66 `nuget_*` names and the whole callback wire protocol are unchanged.
+
+// A dispatcher may keep a task after running it. kotlinx.coroutines' native `Dispatchers.Default`
+// does (1.10.2): a worker parks on its queue through a reusable continuation, which holds the task
+// it was last resumed with until that worker parks on the queue again. A task reaches its
+// coroutine's continuations, and through them whatever the export's body captured, which is every
+// argument of the call. An idle worker so pinned a finished call's arguments, a C# object's
+// `GCHandle` among them, until unrelated work reached that same worker: one call per worker at
+// most, but no GC round frees it. So every coroutine launched for C# dispatches through
+// [ForgetfulDispatcher], whose tasks drop the real one before running it: all a dispatcher can
+// keep is the empty shell.
+private class ForgetfulTask(task: Runnable) : Runnable {
+  private val task: AtomicReference<Runnable?> = AtomicReference(task)
+
+  override fun run() {
+    task.getAndSet(null)?.run()
+  }
+}
+
+private class ForgetfulDispatcher(
+  private val dispatcher: CoroutineDispatcher,
+) : CoroutineDispatcher() {
+  override fun isDispatchNeeded(context: CoroutineContext): Boolean =
+    dispatcher.isDispatchNeeded(context)
+
+  override fun dispatch(context: CoroutineContext, block: Runnable) {
+    dispatcher.dispatch(context, ForgetfulTask(block))
+  }
+}
+
+private val forgetfulDefault: CoroutineDispatcher = ForgetfulDispatcher(Dispatchers.Default)
+
+/**
+ * The context element a coroutine launched for C# in this scope adds: the scope's own dispatcher
+ * (`Dispatchers.Default` when it names none), made to forget each task it runs.
+ */
+internal fun CoroutineScope.forgetful(): CoroutineContext {
+  val interceptor: ContinuationInterceptor =
+    coroutineContext[ContinuationInterceptor] ?: Dispatchers.Default
+
+  if (interceptor === Dispatchers.Default) return forgetfulDefault
+  if (interceptor !is CoroutineDispatcher) return EmptyCoroutineContext
+  if (interceptor is ForgetfulDispatcher) return EmptyCoroutineContext
+  return ForgetfulDispatcher(interceptor)
+}
 
 /**
  * Launches [body] for a C# `async` call and reports its outcome through [callbackPtr], whose C
@@ -41,7 +91,7 @@ public fun launchForCSharp(
 ): COpaquePointer {
   val callback = callbackPtr.reinterpret<CFunction<
         (COpaquePointer?, COpaquePointer?, Byte, COpaquePointer) -> Unit>>()
-  val job: Job = scope.launch(start = CoroutineStart.ATOMIC) {
+  val job: Job = scope.launch(scope.forgetful(), CoroutineStart.ATOMIC) {
     try {
       val resultRef: COpaquePointer? = body()
       callback.invoke(resultRef, null, 0.toByte(), userData)
@@ -85,7 +135,7 @@ public fun collectForCSharp(
   val onError = onErrorPtr.reinterpret<CFunction<(COpaquePointer?, COpaquePointer) -> Unit>>()
   val credits: Channel<Unit> = Channel(capacity = 1)
   credits.trySend(Unit)
-  val job: Job = scope.launch(start = CoroutineStart.ATOMIC) {
+  val job: Job = scope.launch(scope.forgetful(), CoroutineStart.ATOMIC) {
     try {
       body { itemRef ->
         try {
