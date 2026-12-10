@@ -844,11 +844,14 @@ internal class ForwardBridgeTypeClassifier(
     // Slice 8: a struct names itself in its signature too, and has no name-table row at all.
     val projectedStruct: Boolean = signature?.startsWith(KotlinWinRTContract.STRUCT_PREFIX) == true
     if (projectedStruct && declaration.typeParameters.isEmpty()) {
-      // Review of #632: the table may still list a struct to mark it hidden from C#.
-      row?.hiddenFromCSharp()?.let { why ->
-        return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+      // Review of #632: the table may still list a struct to mark it hidden from C#. ACTIVATION
+      // refuses here, as it does for every kind; ABSENT waits for the struct's own refusals.
+      if (row?.hidden != KotlinWinRTContract.ABSENT_REASON) {
+        row?.hiddenFromCSharp()?.let { why ->
+          return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+        }
       }
-      return winrtStruct(declaration, qualifiedName, requireNotNull(signature))
+      return winrtStruct(declaration, qualifiedName, requireNotNull(signature), row)
     }
     val crossable: Boolean = runtimeClass || projectedInterface || projectedEnum
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
@@ -860,10 +863,12 @@ internal class ForwardBridgeTypeClassifier(
     if (row == null) {
       return refuse(ForwardPlanSkipReason.WINRT_UNNAMED_TYPE, "the name table does not list it")
     }
-    // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
-    // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3). The table marks it, not the kind.
-    row.hiddenFromCSharp()?.let { why ->
-      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+    // Review of #632: ACTIVATION refuses here, where it did before ABSENT existed; ABSENT waits
+    // until every refusal below has had its say (the gate at the end).
+    if (row.hidden != KotlinWinRTContract.ABSENT_REASON) {
+      row.hiddenFromCSharp()?.let { why ->
+        return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+      }
     }
     val prefix: String? = when {
       runtimeClass -> KotlinWinRTContract.RUNTIME_CLASS_PREFIX
@@ -898,7 +903,22 @@ internal class ForwardBridgeTypeClassifier(
         "kotlin-winrt projects `${row.name}` with no TYPE_HANDLE or wrap to adopt it through",
       )
     }
-    if (projectedEnum) return winrtEnum(declaration, qualifiedName, row.name)
+    // Slice 7: an enum's own refusal comes ahead of the hidden gate, so it keeps its code.
+    val enumAbi: Pair<BridgeType, String>? = if (projectedEnum) declaration.winrtEnumAbi() else null
+    if (projectedEnum && enumAbi == null) {
+      return refuse(
+        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        "kotlin-winrt projects `${row.name}` without the `abiValue: Int` or `UInt` it crosses as",
+      )
+    }
+    // Review of #632: the one check for a type the consumer's C# cannot name, whatever its kind
+    // (`IAppInfoStatics` is internal for 26100 and in CsWinRT 3, `IStorageProviderUICommand` is
+    // absent from the 19041 reference). The table marks it, not the kind. ABSENT last, so every
+    // refusal above keeps its own code.
+    row.hiddenFromCSharp()?.let { why ->
+      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+    }
+    if (enumAbi != null) return winrtEnum(qualifiedName, row.name, enumAbi)
     val mapped: String? = KotlinWinRTContract.MAPPED_CLASSES[row.name]
     val kind: ComKind = when {
       projectedInterface -> ComKind.INTERFACE
@@ -928,6 +948,7 @@ internal class ForwardBridgeTypeClassifier(
     declaration: KSClassDeclaration,
     qualifiedName: String,
     signature: String,
+    row: WinRTName?,
   ): BridgeType {
     fun refuse(reason: ForwardPlanSkipReason, why: String): BridgeType =
       BridgeType.Unsupported(rendered = qualifiedName, reason = why, boundRefusal = reason)
@@ -963,6 +984,10 @@ internal class ForwardBridgeTypeClassifier(
         boundRefusal = ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT,
       )
     }
+    // Review of #632: ABSENT last, so every refusal above keeps its own code.
+    row?.hiddenFromCSharp()?.let { why ->
+      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+    }
     return BridgeType.ValueClass(
       qualifiedName = qualifiedName,
       underlying = BridgeType.ByteArray,
@@ -979,26 +1004,15 @@ internal class ForwardBridgeTypeClassifier(
    * ADR-245 decision 7: a `kotlin-winrt` enum, `value class E(override val abiValue: Int)` (or
    * `UInt` for a `u4` flags enum), is ADR-014's value class over that underlying, spelled as the
    * CsWinRT enum [name] in C#. Any raw value crosses: the public constructor takes one, and a C#
-   * enum holds any value of its underlying type.
+   * enum holds any value of its underlying type. [abi] is the underlying and its property name,
+   * from [winrtEnumAbi]; the enum is recorded only here, once every refusal has passed.
    */
   private fun winrtEnum(
-    declaration: KSClassDeclaration,
     qualifiedName: String,
     name: String,
+    abi: Pair<BridgeType, String>,
   ): BridgeType {
-    val parameter: KSValueParameter? = declaration.primaryConstructor?.parameters?.singleOrNull()
-    val underlying: BridgeType? = parameter?.type?.resolve()?.let(::classify)
-    val wide: Boolean = underlying == BridgeType.Primitive(PrimitiveKind.INT) ||
-      underlying == BridgeType.Primitive(PrimitiveKind.UINT)
-    val property: String? = parameter?.name?.asString()
-    if (!wide || property == null) {
-      return BridgeType.Unsupported(
-        rendered = qualifiedName,
-        reason = "kotlin-winrt projects `$name` without the `abiValue: Int` or `UInt` " +
-          "it crosses as",
-        boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-      )
-    }
+    val (underlying: BridgeType, property: String) = abi
     return BridgeType.ValueClass(
       qualifiedName = qualifiedName,
       underlying = underlying,
@@ -1009,6 +1023,16 @@ internal class ForwardBridgeTypeClassifier(
       winrtSpellings += enum.csharpType
       winrtValues += enum
     }
+  }
+
+  /** A `kotlin-winrt` enum's `Int` or `UInt` underlying and its property name, or null if not. */
+  private fun KSClassDeclaration.winrtEnumAbi(): Pair<BridgeType, String>? {
+    val parameter: KSValueParameter = primaryConstructor?.parameters?.singleOrNull() ?: return null
+    val underlying: BridgeType = classify(parameter.type.resolve())
+    val wide: Boolean = underlying == BridgeType.Primitive(PrimitiveKind.INT) ||
+      underlying == BridgeType.Primitive(PrimitiveKind.UINT)
+    val property: String? = parameter.name?.asString()
+    return if (wide && property != null) underlying to property else null
   }
 
   /**

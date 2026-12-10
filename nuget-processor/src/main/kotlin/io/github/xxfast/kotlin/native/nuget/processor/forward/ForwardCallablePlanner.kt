@@ -6944,7 +6944,7 @@ internal fun BridgeType.hotFlowInputDetail(): String? =
  *  flagged refusal above it (opt-in marker, typealias target, scope, nesting) is more specific and
  *  keeps its own wording. `null` for every type that is not [BridgeType.Unsupported], which is
  *  every type whose refusal is about a position rather than the type itself. */
-internal fun BridgeType.unsupportedTypeDetail(): String? =
+internal fun BridgeType.unsupportedTypeDetail(): String? = winrtHiddenDetail() ?:
   (unwrapNullable() as? BridgeType.Unsupported)?.let { unsupported ->
     // ADR-208: a generic class refused at its use site carries the reason after the name, the
     // ADR-199 SEALED_POSITION detail's shape.
@@ -6956,6 +6956,28 @@ internal fun BridgeType.unsupportedTypeDetail(): String? =
       unsupported.rendered
     }
   }
+
+/**
+ * Review of #632: a WinRT type the name table hides from C#, with why (ACTIVATION or ABSENT), in
+ * the ADR-199 `<type>: <why>` shape. Descends one collection level, like [undeclaredTypeDetail],
+ * so `List<IStorageProviderUICommand>` names its element and the reason too.
+ */
+internal fun BridgeType.winrtHiddenDetail(): String? {
+  val unwrapped: BridgeType = unwrapNullable()
+  val candidates: List<BridgeType?> = (unwrapped as? BridgeType.Collection)
+    ?.let { collection -> listOf(collection.element, collection.key, collection.value) }
+    ?: listOf(unwrapped)
+  val hidden: BridgeType.Unsupported = candidates
+    .mapNotNull { candidate -> candidate?.unwrapNullable() as? BridgeType.Unsupported }
+    .firstOrNull { unsupported ->
+      unsupported.boundRefusal == ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP
+    }
+    ?: return null
+  // Only when the hidden type is what skipped the whole type (a map's other slot may fail first);
+  // asked last, so a type with no hidden component never reaches [skipReason].
+  if (skipReason() != ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP) return null
+  return "${hidden.rendered}$GENERIC_REFUSAL_SEPARATOR${hidden.reason}"
+}
 
 /**
  * ADR-164: the most defaulted parameters one callable widens. The Kotlin dispatch has one arm per

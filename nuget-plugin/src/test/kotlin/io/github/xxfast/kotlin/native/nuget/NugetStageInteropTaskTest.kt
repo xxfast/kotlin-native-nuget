@@ -292,7 +292,22 @@ class NugetStageInteropTaskTest {
     assertContains(three, """<PackageReference Include="Microsoft.Windows.CsWinRT" Version="3.0.0-preview.261104.1" />""")
     assertContains(three, "CS1591;NETSDK1229")
     val checkLines: Int = generateCheckCsproj(files, emptyMap(), emptyList()).lines().size
-    assertEquals(checkLines + 1, two.lines().size)
+    assertEquals(checkLines + 2, two.lines().size)
+  }
+
+  /**
+   * Review of #632: the 19041 branch compiles against the reference the WinRT name table's
+   * `ABSENT` marks were read from, not whichever version the host's SDK bundles. Any other build
+   * keeps the SDK's choice.
+   */
+  @Test fun `the 19041 gate branch pins the Windows SDK reference the marks were read from`() {
+    val files: List<File> = listOf(File("Interop.cs"))
+    val pinned: String =
+      generateGateBranchCsproj(files, emptyMap(), emptyList(), "net10.0-windows10.0.19041.0")
+    assertContains(pinned, "<WindowsSdkPackageVersion>10.0.19041.57</WindowsSdkPackageVersion>")
+    val floating: String =
+      generateGateBranchCsproj(files, emptyMap(), emptyList(), "net10.0-windows10.0.22621.0")
+    assertFalse(floating.contains("WindowsSdkPackageVersion"))
   }
 
   @Test fun `the winrt block needs an opt-in from a kotlin build script`(@TempDir dir: File) {
