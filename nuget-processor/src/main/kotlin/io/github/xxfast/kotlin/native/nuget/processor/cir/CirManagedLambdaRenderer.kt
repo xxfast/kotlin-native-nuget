@@ -186,7 +186,11 @@ internal fun StringBuilder.renderManagedLambdaAdapters(
   appendResultHelper(libraryName, marshal)
   appendLine("        internal abstract IntPtr Call(IntPtr* args);")
   appendLine()
-  if (arities.any { arity -> arity >= CLAIMED_ARITY }) appendClaimHelpers(marshal)
+  // A keyed region, as each adapter is: a producer with no arity of two renders none, and the
+  // superset staging gates what only one producer has by its key.
+  if (arities.any { arity -> arity >= CLAIMED_ARITY }) {
+    region("        ", "helper:NugetManagedFunc.claim") { appendClaimHelpers(marshal) }
+  }
   appendLine("        internal static IntPtr Mint(int arity, NugetManagedLambda target, bool unit)")
   appendLine("        {")
   appendLine("            IntPtr key = GCHandle.ToIntPtr(GCHandle.Alloc(target));")
