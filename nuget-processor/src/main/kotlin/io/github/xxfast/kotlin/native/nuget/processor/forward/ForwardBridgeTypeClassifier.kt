@@ -900,7 +900,10 @@ internal class ForwardBridgeTypeClassifier(
         "`${row.name}` is outside the Windows SDK projection",
       )
     }
-    if (projectedDelegate) return winrtDelegate(declaration, qualifiedName, row.name)
+    // Review of #632: ABSENT last for a delegate too, after every refusal of its own.
+    if (projectedDelegate) {
+      return winrtDelegate(declaration, qualifiedName, row.name, row.hiddenFromCSharp())
+    }
     // `IClosable` is projected with neither (and CsWinRT maps it to `IDisposable`): nothing on
     // the Kotlin side to read one through.
     if (projectedInterface && !declaration.hasInterfaceProjection()) {
@@ -961,6 +964,7 @@ internal class ForwardBridgeTypeClassifier(
     declaration: KSClassDeclaration,
     qualifiedName: String,
     name: String,
+    hidden: String?,
   ): BridgeType {
     fun refuse(why: String, lambda: BridgeType.ReturnedLambda? = null): BridgeType =
       BridgeType.Unsupported(
@@ -1004,6 +1008,13 @@ internal class ForwardBridgeTypeClassifier(
       val slot: String = parameters.getOrNull(unnameable)?.name?.asString()
         ?.let { parameter -> "parameter `$parameter` (`$type`)" } ?: "result `$type`"
       return refuse("the $slot of the WinRT delegate `$name` has no crossing")
+    }
+    if (hidden != null) {
+      return BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = hidden,
+        boundRefusal = ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP,
+      )
     }
     recordBoxed(lambda.typeArguments)
     winrtSpellings += "global::$name"
