@@ -164,6 +164,44 @@ class Tier1WinRTDeclaredProjectionTest {
     assertTrue("PropertyChangedEventArgs" !in cs, "expected the mapped class unnamed:\n$cs")
   }
 
+  /**
+   * ADR-246 decision 6: a declared projection is never marked `ABSENT`. The table marks only a
+   * `Windows.*` type the pinned C# references lack, so beside a declared projection that type
+   * still skips, and the declared one binds.
+   */
+  @Test
+  fun `a declared projection's type binds beside a Windows type the references lack`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtprojection
+
+          import microsoft.ui.xaml.controls.Button
+          import windows.storage.provider.IStorageProviderUICommand
+
+          class Panel {
+            fun press(next: Button): Boolean = next.isOpen
+            fun take(command: IStorageProviderUICommand) {}
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(TABLE),
+        "nuget.winrtProjections" to "Microsoft.UI",
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    val cs: String = code(result.generatedCSharp)
+    val press = "public bool Press(global::Microsoft.UI.Xaml.Controls.Button next)"
+    assertTrue(press in cs, "expected `$press` in the C#:\n$cs")
+    assertTrue(
+      result.skips("WINRT_HIDDEN_FROM_CSHARP", "take"),
+      "expected Panel.take hidden; kspWarnings=${result.kspWarnings}",
+    )
+    assertTrue("Take(" !in cs, "expected `Take(` absent from the C#:\n$cs")
+  }
+
   private companion object {
     /** [CSWINRT_STUBS] plus the C# a declared `Microsoft.WindowsAppSDK` projection brings. */
     val STUBS: String = CSWINRT_STUBS + "\n" +

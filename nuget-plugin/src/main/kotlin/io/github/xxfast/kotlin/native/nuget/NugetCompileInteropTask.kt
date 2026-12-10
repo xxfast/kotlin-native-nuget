@@ -145,7 +145,7 @@ private fun checkCsproj(
   val windowsLines: String = when (windows) {
     null -> ""
     false -> "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" +
-      (if (targetFrameworks.single().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
+      (if (targetFrameworks.first().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
         "\n    <WindowsSdkPackageVersion>$WINRT_19041_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
       } else {
         ""

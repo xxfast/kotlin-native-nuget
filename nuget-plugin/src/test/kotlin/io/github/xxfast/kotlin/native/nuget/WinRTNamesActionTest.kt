@@ -118,6 +118,29 @@ class WinRTNamesActionTest {
     )
   }
 
+  /**
+   * ADR-246 decision 6: a declared projection is never marked `ABSENT`, against the shipped set,
+   * which lists no type outside `Windows.*`; a `Windows.*` name it lacks still is.
+   */
+  @Test
+  fun `the shipped set never hides a declared projection's type`() {
+    val reasons: Map<String, String> = winrtHiddenReasons(
+      names = listOf(
+        "Microsoft.UI.Dispatching.DispatcherQueue",
+        "Microsoft.UI.Xaml.Controls.Button",
+        "Windows.Storage.Streams.IBuffer",
+        "Windows.Storage.Provider.IStorageProviderUICommand",
+      ),
+      activation = emptySet(),
+      publicTypes = winrtPublicTypes(),
+    )
+
+    assertEquals(
+      mapOf("Windows.Storage.Provider.IStorageProviderUICommand" to "ABSENT"),
+      reasons,
+    )
+  }
+
   /** The shipped set is the one the pinned references were read into: sorted, LF, `Windows.*`. */
   @Test
   fun `the shipped public type set loads`() {
