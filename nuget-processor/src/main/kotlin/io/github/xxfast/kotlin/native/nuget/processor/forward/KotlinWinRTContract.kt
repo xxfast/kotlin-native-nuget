@@ -271,9 +271,11 @@ internal data class WinRTName(val kind: String, val name: String, val hidden: St
  * can. The one check for every kind: a runtime class, interface, enum, struct or delegate row.
  */
 internal fun WinRTName.hiddenFromCSharp(): String? = hidden
-  // CsWinRT maps `Uri` to `System.Uri`: absent from the references, it still crosses (ADR-245).
+  // CsWinRT maps `Uri` to `System.Uri`, and the seven numerics structs to `System.Numerics`:
+  // absent from the references by their WinRT names, they still cross (ADR-245).
   ?.takeUnless { token ->
-    token == KotlinWinRTContract.ABSENT_REASON && name in KotlinWinRTContract.MAPPED_CLASSES
+    token == KotlinWinRTContract.ABSENT_REASON &&
+      (name in KotlinWinRTContract.MAPPED_CLASSES || name in KotlinWinRTContract.MAPPED_STRUCTS)
   }
   ?.let { token -> "`$name` is ${KotlinWinRTContract.HIDDEN_REASONS.getValue(token)}" }
 

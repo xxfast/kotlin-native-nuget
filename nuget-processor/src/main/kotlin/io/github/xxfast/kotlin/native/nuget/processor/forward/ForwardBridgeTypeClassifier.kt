@@ -841,11 +841,14 @@ internal class ForwardBridgeTypeClassifier(
     // Slice 8: a struct names itself in its signature too, and has no name-table row at all.
     val projectedStruct: Boolean = signature?.startsWith(KotlinWinRTContract.STRUCT_PREFIX) == true
     if (projectedStruct && declaration.typeParameters.isEmpty()) {
-      // Review of #632: the table may still list a struct to mark it hidden from C#.
-      row?.hiddenFromCSharp()?.let { why ->
-        return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+      // Review of #632: the table may still list a struct to mark it hidden from C#. ACTIVATION
+      // refuses here, as it does for every kind; ABSENT waits for the struct's own refusals.
+      if (row?.hidden != KotlinWinRTContract.ABSENT_REASON) {
+        row?.hiddenFromCSharp()?.let { why ->
+          return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
+        }
       }
-      return winrtStruct(declaration, qualifiedName, requireNotNull(signature))
+      return winrtStruct(declaration, qualifiedName, requireNotNull(signature), row)
     }
     val crossable: Boolean = runtimeClass || projectedInterface || projectedEnum
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
@@ -936,6 +939,7 @@ internal class ForwardBridgeTypeClassifier(
     declaration: KSClassDeclaration,
     qualifiedName: String,
     signature: String,
+    row: WinRTName?,
   ): BridgeType {
     fun refuse(reason: ForwardPlanSkipReason, why: String): BridgeType =
       BridgeType.Unsupported(rendered = qualifiedName, reason = why, boundRefusal = reason)
@@ -972,6 +976,10 @@ internal class ForwardBridgeTypeClassifier(
         reason = "the WinRT struct `$name` has a field C# does not read as its own bytes",
         boundRefusal = ForwardPlanSkipReason.WINRT_NON_BLITTABLE_STRUCT,
       )
+    }
+    // Review of #632: ABSENT last, so every refusal above keeps its own code.
+    row?.hiddenFromCSharp()?.let { why ->
+      return refuse(ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP, why)
     }
     return BridgeType.ValueClass(
       qualifiedName = qualifiedName,
