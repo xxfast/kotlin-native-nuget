@@ -713,9 +713,7 @@ private fun registerKspArgs(project: Project, extension: NugetExtension) {
   // ADR-246 decision 6: the WinRT namespaces a declared C# projection package covers.
   arg(
     "nuget.winrtProjections",
-    extension.winrtProjections.map { declared ->
-      declared.map { it.namespace }.distinct().joinToString(",")
-    },
+    extension.winrtProjections.map { declared -> declared.joinToString(",") { it.namespace } },
   )
 
   // ADR-088: the same channel as `nuget.boundPackages`, carrying what a flat package list
