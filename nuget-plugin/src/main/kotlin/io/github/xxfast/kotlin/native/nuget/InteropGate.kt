@@ -25,6 +25,29 @@ internal const val CSWINRT3_FRAMEWORK_SUFFIX: String = "-windows10.0.26100.1"
 /** The Windows SDK build of [CSWINRT3_FRAMEWORK_SUFFIX], the one the CsWinRT 3.0 pins are for. */
 internal const val CSWINRT3_WINDOWS_BUILD: Int = 26100
 
+private val TARGET_FRAMEWORK_FORM = Regex("""net(\d+)\.0(?:-windows10\.0\.(\d+)\.([01]))?""")
+
+/**
+ * A package target framework: `netX.0`, or the Windows-only opt-in of ADR-246 decision 6,
+ * `netX.0-windows10.0.<B>.0`, whose `.1` revision is the CsWinRT 3.0 projection.
+ */
+internal class PackageFramework(val major: Int, val windowsBuild: Int?, val cswinrt3: Boolean) {
+  /** This framework's platform on another .NET [major]. */
+  fun at(major: Int): String {
+    val build: Int = windowsBuild ?: return "net$major.0"
+    return "net$major.0-windows10.0.$build.${if (cswinrt3) 1 else 0}"
+  }
+}
+
+/** [value] read as a [PackageFramework], or null for any other spelling. Checks no range. */
+internal fun packageFramework(value: String): PackageFramework? {
+  val parts: List<String> = TARGET_FRAMEWORK_FORM.matchEntire(value)?.groupValues ?: return null
+  val major: Int = parts[1].toIntOrNull() ?: return null
+  if (parts[2].isEmpty()) return PackageFramework(major, windowsBuild = null, cswinrt3 = false)
+  val build: Int = parts[2].toIntOrNull() ?: return null
+  return PackageFramework(major, build, cswinrt3 = parts[3] == "1")
+}
+
 /** ADR-246 decision 4: the symbol a `net10.0-windows10.0.<B>.0` consumer defines. */
 internal fun winrtGateSymbol(build: Int): String = "WINDOWS10_0_${build}_0_OR_GREATER"
 

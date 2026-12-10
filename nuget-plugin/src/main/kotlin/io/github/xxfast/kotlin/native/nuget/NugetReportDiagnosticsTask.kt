@@ -69,9 +69,13 @@ public abstract class NugetReportDiagnosticsTask : DefaultTask() {
 
   @TaskAction
   public fun report() {
-    packageWarnings(targetFramework.get(), winrtRuntimeVersion.orNull).forEach(logger::warn)
-    forwardDiagnosticLines(diagnosticsFiles.files).forEach { line -> logger.warn(line) }
+    reportLines().forEach { line -> logger.warn(line) }
   }
+
+  /** Every line this task says, in order: the package's own warnings, then the diagnostics. */
+  internal fun reportLines(): List<String> =
+    packageWarnings(targetFramework.get(), winrtRuntimeVersion.orNull) +
+      forwardDiagnosticLines(diagnosticsFiles.files)
 }
 
 /**

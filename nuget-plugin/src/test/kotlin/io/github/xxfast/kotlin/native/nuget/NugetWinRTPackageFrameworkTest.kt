@@ -486,6 +486,21 @@ class NugetWinRTPackageFrameworkTest {
     )
   }
 
+  @Test fun `the report task says the package warnings on every run`() {
+    val project: Project = ProjectBuilder.builder().build()
+    val report: NugetReportDiagnosticsTask =
+      project.tasks.create("report", NugetReportDiagnosticsTask::class.java)
+    assertEquals(emptyList(), report.reportLines())
+    report.targetFramework.set("net10.0-windows10.0.26100.1")
+    report.winrtRuntimeVersion.set("0.0.9")
+    val lines: List<String> = report.reportLines()
+    assertEquals(2, lines.size, lines.toString())
+    assertContains(lines[0], "NU1202")
+    assertContains(lines[1], "kotlin-winrt 0.0.9")
+    // Never up to date: a warning that speaks once is the failure ADR-100 fixed.
+    assertFalse(report.outputs.upToDateSpec.isSatisfiedBy(report))
+  }
+
   // --- Hosts and targets without Windows ----------------------------------------------------
 
   @Test fun `a module with no windows target ignores every winrt setting`() {

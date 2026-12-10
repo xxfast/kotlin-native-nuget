@@ -534,6 +534,6 @@ internal fun nuspecDependencyGroups(
   projections: Map<String, String>,
 ): Map<String, Map<String, String>> {
   if (gateFramework == null || projections.isEmpty()) return mapOf(tfm to ranges)
-  if (gateFramework == tfm) return mapOf(tfm to ranges + projections)
+  // One group when the package gates at its own framework: the later entry replaces the first.
   return mapOf(tfm to ranges, gateFramework to ranges + projections)
 }

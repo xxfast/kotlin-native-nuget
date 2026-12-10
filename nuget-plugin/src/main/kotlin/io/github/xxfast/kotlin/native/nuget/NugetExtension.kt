@@ -124,29 +124,7 @@ internal const val DEFAULT_TARGET_FRAMEWORK = "net10.0"
 
 private const val MINIMUM_TARGET_FRAMEWORK_MAJOR = 10
 
-private val TARGET_FRAMEWORK_FORM = Regex("""net(\d+)\.0(?:-windows10\.0\.(\d+)\.([01]))?""")
 private val WINDOWS_TARGET_FRAMEWORK = Regex("""net\d+\.0-windows.*""", RegexOption.IGNORE_CASE)
-
-/**
- * A package target framework: `netX.0`, or the Windows-only opt-in of ADR-246 decision 6,
- * `netX.0-windows10.0.<B>.0`, whose `.1` revision is the CsWinRT 3.0 projection.
- */
-internal class PackageFramework(val major: Int, val windowsBuild: Int?, val cswinrt3: Boolean) {
-  /** This framework's platform on another .NET [major]. */
-  fun at(major: Int): String {
-    val build: Int = windowsBuild ?: return "net$major.0"
-    return "net$major.0-windows10.0.$build.${if (cswinrt3) 1 else 0}"
-  }
-}
-
-/** [value] read as a [PackageFramework], or null for any other spelling. Checks no range. */
-internal fun packageFramework(value: String): PackageFramework? {
-  val parts: List<String> = TARGET_FRAMEWORK_FORM.matchEntire(value)?.groupValues ?: return null
-  val major: Int = parts[1].toIntOrNull() ?: return null
-  if (parts[2].isEmpty()) return PackageFramework(major, windowsBuild = null, cswinrt3 = false)
-  val build: Int = parts[2].toIntOrNull() ?: return null
-  return PackageFramework(major, build, cswinrt3 = parts[3] == "1")
-}
 
 /**
  * ADR-184: `netX.0`, X >= 10. The exact form keeps the `project.assets.json` target key identical
