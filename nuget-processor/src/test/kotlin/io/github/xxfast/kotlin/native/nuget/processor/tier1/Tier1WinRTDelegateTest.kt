@@ -557,6 +557,59 @@ class Tier1WinRTDelegateTest {
     )
   }
 
+  /**
+   * #635 review 8: a position that refuses a delegate names the delegate and why, whatever shape
+   * holds it: an extension property's receiver, a lambda property returning one, a `Result` of a
+   * delegate with a refusal of its own, and a refused or generic delegate inside a lambda.
+   */
+  @Test
+  fun `every refused shape names the delegate and its reason`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegatenamed
+
+          import windows.pets.ChangedHandler
+          import windows.pets.FedHandler
+          import windows.pets.WideHandler
+
+          class Bowl {
+            fun title(): String = "Mylo"
+            val maker: () -> FedHandler = { FedHandler { } }
+            fun attempt(): Result<WideHandler> = error("none")
+            fun through(pass: (WideHandler) -> Unit) {}
+            fun changed(pass: (ChangedHandler<String>) -> Unit) {}
+          }
+
+          val FedHandler.label: Int get() = 0
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(ROWS)),
+      libraries = listOf(stubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val crossesOnly = "crosses only as a parameter, a return or a property"
+    mapOf(
+      "label" to listOf("windows.pets.FedHandler", crossesOnly),
+      "Bowl.maker" to listOf("windows.pets.FedHandler", crossesOnly),
+      "Bowl.attempt" to listOf("windows.pets.WideHandler", "at most 3"),
+      "Bowl.through" to listOf("windows.pets.WideHandler", "at most 3"),
+      "Bowl.changed" to listOf("windows.pets.ChangedHandler", "non-generic"),
+    ).forEach { (member, naming) ->
+      val warning: String? = result.kspWarnings.firstOrNull { warning ->
+        "[nuget:SKIPPED_WINRT_UNSUPPORTED_SHAPE]" in warning && member in warning
+      }
+      assertTrue(
+        warning != null && naming.all { name -> name in warning },
+        "expected $member skipped naming $naming; kspWarnings=${result.kspWarnings}",
+      )
+    }
+    val cs: String = code(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in cs, "expected no member naming a delegate:\n$cs")
+    assertTrue("public string Title()" in cs, "expected the rest of Bowl to bind:\n$cs")
+  }
+
   /** `nuget_func_from_managed` carries arity 0 to 3: a fourth parameter skips, named. */
   @Test
   fun `a delegate of arity four skips with WINRT_UNSUPPORTED_SHAPE naming it`() {
