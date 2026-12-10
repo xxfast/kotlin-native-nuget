@@ -219,8 +219,8 @@ class Tier1WinRTDelegateTest {
 
   /**
    * Every position a delegate does not cross at is a named skip, never a generator failure: a
-   * collection, a `Flow`, a `suspend` member, a lambda payload or result, a receiver,
-   * a value class, and the members of an enum.
+   * collection, a `Flow`, a `suspend` member, a lambda payload or result, a receiver
+   * and a value class.
    */
   @Test
   fun `every other position skips with WINRT_UNSUPPORTED_SHAPE and the rest binds`() {
@@ -249,12 +249,6 @@ class Tier1WinRTDelegateTest {
           @JvmInline
           value class Wrapped(val handler: FedHandler)
 
-          enum class Mood {
-            Calm;
-
-            fun ring(handler: FedHandler) { handler() }
-          }
-
           fun FedHandler.poke() { this() }
         """.trimIndent(),
       ),
@@ -269,7 +263,7 @@ class Tier1WinRTDelegateTest {
     )
     listOf(
       "Bowl.queue", "Bowl.queued", "Bowl.named", "Bowl.stream", "Bowl.later", "Bowl.made",
-      "Bowl.through", "Bowl.maker", "Mood.ring", "poke",
+      "Bowl.through", "Bowl.maker", "poke",
     ).forEach { member ->
       assertTrue(
         result.kspWarnings.any { warning ->
@@ -419,8 +413,8 @@ class Tier1WinRTDelegateTest {
     }
     val cs: String = code(result.generatedCSharp)
     listOf(
-      "public static void Ring(this global::Interop.Mood receiver, $FED handler)",
-      "public static $FED Made(this global::Interop.Mood receiver)",
+      "public static void Ring(this global::Interop.Mood mood, $FED handler)",
+      "public static $FED Made(this global::Interop.Mood mood)",
       "public $FED Made()",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
     val refused: String? = result.kspWarnings.firstOrNull { warning ->
