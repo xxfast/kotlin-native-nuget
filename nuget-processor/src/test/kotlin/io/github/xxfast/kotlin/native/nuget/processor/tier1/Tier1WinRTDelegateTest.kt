@@ -347,13 +347,10 @@ class Tier1WinRTDelegateTest {
       "public $FED? OnEmpty",
       "public Order($FED onFed, int count)",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
-    // A C# class implementing the interface would need the edges reversed, which nothing builds.
+    // #635 review 12: a C# class implements the interface too, the edges reversed.
     assertTrue(
-      result.kspWarnings.any { warning ->
-        "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE]" in warning && "Dish" in warning &&
-          "handler: FedHandler" in warning
-      },
-      "expected a C# implementation of Dish refused by name; kspWarnings=${result.kspWarnings}",
+      result.kspWarnings.none { warning -> "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE]" in warning },
+      "expected a C# implementation of Dish to bind; kspWarnings=${result.kspWarnings}",
     )
     assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
     assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
@@ -426,6 +423,68 @@ class Tier1WinRTDelegateTest {
     )
     val floor: String = floorText(result.generatedCSharp)
     assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
+    gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
+      assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
+    }
+  }
+
+  /**
+   * #635 review 12: a C# class implementing an ordinary Kotlin interface crosses a delegate at its
+   * properties, inputs and results, as it does a plain lambda, with the edges reversed: Kotlin
+   * hands C# the SAM's `invoke` and wraps what C# returns in the SAM constructor, and C# builds
+   * the CsWinRT delegate over the wrapper and mints a function over the one it returns.
+   */
+  @Test
+  fun `a C# implementation of a Kotlin interface crosses a delegate at every slot`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegatebridge
+
+          import windows.pets.AskHandler
+          import windows.pets.FedHandler
+
+          interface Dish {
+            var onFed: FedHandler?
+            fun ring(handler: FedHandler)
+            fun made(): FedHandler
+            fun asker(): AskHandler
+          }
+
+          fun title(): String = "Mylo"
+          fun serve(dish: Dish): Dish = dish
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(ROWS),
+        "nuget.winrtSuperset" to "true",
+      ),
+      libraries = listOf(stubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    assertTrue(
+      result.kspWarnings.none { "[nuget:SKIPPED_" in it || "ERROR_INTERNAL" in it },
+      "expected every member and the bridge to bind; kspWarnings=${result.kspWarnings}",
+    )
+    val bridge: String = export(result.generated, "__dish_bridge_create")
+    listOf(
+      "onFed?.let { nugetDelegate -> nugetDelegate::invoke }" to "the getter's read",
+      "windows.pets.FedHandler(nugetUncheckedCast(ref.asStableRef<Any>().get()))" to "a result",
+      "NugetHandles.retain((handler)::invoke as Any)" to "an input",
+      "windows.pets.AskHandler(nugetUncheckedCast(" to "a result with a payload",
+    ).forEach { (expected, what) ->
+      assertTrue(expected in bridge, "expected `$expected` for $what in the bridge:\n$bridge")
+    }
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "new $FED(new KotlinAction(arg0).Invoke!)",
+      "NugetManagedLambda.Result((KotlinAction)new Action(result.Invoke!))",
+      "(KotlinFunc<$MEDIA, bool>)new Func<$MEDIA, bool>(result.Invoke!)",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    val floor: String = floorText(result.generatedCSharp)
+    assertTrue("Windows.Pets" !in code(floor), "expected no delegate on the floor:\n$floor")
+    assertTrue("public static string Title()" in floor, "expected the plain member to stay:\n$floor")
     gatedBranchBuilds(result, STUBS).forEach { (branch, build) ->
       assertTrue(build.succeeded, "expected the `$branch` branch to compile: ${build.log}")
     }
