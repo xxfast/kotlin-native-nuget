@@ -80,6 +80,9 @@ private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchI
 
 private const val INDENT_STEP: Int = 4
 
+/** C#: the warnings a use of an `[Obsolete]` type raises, with a message and without one. */
+private const val OBSOLETE_WARNINGS: String = "CS0618, CS0612"
+
 /** An interface bridge's own regions (`helper:bridge.<interface>`). */
 private const val BRIDGE_KEY: String = "helper:bridge."
 
@@ -573,7 +576,11 @@ private class WinRTMemberPass(
       lines[index].removePrefix("namespace ").trim() to (open + 1 to close)
     }
 
-  /** `#pragma warning disable` for the file, in a `winrt` region right after the usings. */
+  /**
+   * `#pragma warning disable` for the file, in a `winrt` region right after the usings: the
+   * experimental id every WinRT member carries, and the obsolete warnings a deprecated SDK type
+   * raises wherever a member of any kind names it.
+   */
   private fun pragma() {
     val usings: Int = lines.indexOfFirst { it.trim() == "$REGION_OPEN helper:usings" }
     if (usings < 0) return
@@ -588,6 +595,9 @@ private class WinRTMemberPass(
       "",
       regionOpen("", "helper:pragma.${KotlinWinRTContract.EXPERIMENTAL_ID}", winrt = true),
       "#pragma warning disable ${KotlinWinRTContract.EXPERIMENTAL_ID}",
+      // CsWinRT marks a deprecated SDK type `[Obsolete]`: naming one here is the author's choice,
+      // made in Kotlin, and the consumer's own use of the type still warns in their code.
+      "#pragma warning disable $OBSOLETE_WARNINGS",
       REGION_CLOSE,
     )
   }
