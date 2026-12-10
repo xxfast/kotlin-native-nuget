@@ -1092,9 +1092,14 @@ internal fun ForwardPlanSkipReason.diagnosticReason(
     ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
       "no C# projection is declared for the WinRT type ${detail?.let { "`$it`" } ?: "it uses"}"
 
+    // Review of #632: the type, then why the table hid it (ACTIVATION or ABSENT).
     ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
-      "the consumer's C# projection cannot name the WinRT type " +
-        (detail?.let { "`$it`" } ?: "it uses")
+      "the consumer's C# projection cannot name the WinRT type " + when {
+        detail == null -> "it uses"
+        GENERIC_REFUSAL_SEPARATOR in detail -> detail.split(GENERIC_REFUSAL_SEPARATOR, limit = 2)
+          .let { (type: String, why: String) -> "`$type`$GENERIC_REFUSAL_SEPARATOR$why" }
+        else -> "`$detail`"
+      }
 
     // The type is what failed, so the sentence names it. Without this arm the author read
     // "its UNSUPPORTED type combination is not supported", which names a reason constant and no
@@ -1671,9 +1676,10 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "net10.0-windows consumer; expose a Windows SDK type instead"
 
   ForwardPlanSkipReason.WINRT_HIDDEN_FROM_CSHARP ->
-    "the kotlin-winrt name table marks it hidden from C# (a runtime class's statics or factory " +
-        "interface, internal in some CsWinRT projections: IAppInfoStatics for 26100 and in " +
-        "CsWinRT 3); call it in Kotlin and expose the result, or the runtime class, instead"
+    "the kotlin-winrt name table marks it hidden from C#: a runtime class's statics or factory " +
+        "interface CsWinRT makes internal, or a type the pinned C# Windows SDK references do not " +
+        "make public. call it in Kotlin and expose the result, or another Windows SDK type, " +
+        "instead"
 
   ForwardPlanSkipReason.SHADOWED_BY_MEMBER ->
     "rename the extension property so the member no longer shadows it, or expose a top-level " +
