@@ -401,6 +401,99 @@ class Tier1WinRTDelegateTest {
     }
   }
 
+  /**
+   * #635 review 2: a returned delegate's target is the `KotlinAction` or `KotlinFunc` wrapper, so
+   * C# can dispose it and still hold the delegate. Every synchronous `Invoke` refuses a disposed
+   * wrapper by name before a zero handle reaches Kotlin.
+   */
+  @Test
+  fun `a disposed lambda wrapper refuses to invoke`() {
+    val cs: String = code(matrix.generatedCSharp)
+    val invokes: List<String> = Regex("""public (?:void|TResult) Invoke\(""").findAll(cs)
+      .map { match -> cs.substring(match.range.first).substringBefore("\n        }") }.toList()
+    assertTrue(invokes.size >= 4, "expected the wrappers' Invoke methods:\n$cs")
+    invokes.forEach { invoke ->
+      assertTrue(
+        "ObjectDisposedException.ThrowIf(_handle.IsInvalid, this);" in invoke,
+        "expected a disposal guard in:\n$invoke",
+      )
+    }
+  }
+
+  /**
+   * #635 review 3: Kotlin retains every argument before it calls a C# delegate. With two or more,
+   * a first read that throws (a closed runtime class) would strand the rest, so each is claimed
+   * before its read and the adapter releases the ones no read reached.
+   */
+  @Test
+  fun `a managed lambda of two or more arguments releases the ones no read reached`() {
+    val cs: String = code(matrix.generatedCSharp)
+    val action: String = cs.substringAfter("class NugetManagedAction<T1, T2> ")
+      .substringBefore("\n    }")
+    assertTrue(
+      "Claim<T1>(args, 0)" in action && "Claim<T2>(args, 1)" in action &&
+        "ReleaseUnread(args, 2);" in action,
+      "expected claimed reads and a release in the arity 2 action:\n$action",
+    )
+    val func: String = cs.substringAfter("class NugetManagedFunc<T1, T2, T3, TResult> ")
+      .substringBefore("\n    }")
+    assertTrue(
+      "Claim<T3>(args, 2)" in func && "ReleaseUnread(args, 3);" in func,
+      "expected claimed reads and a release in the arity 3 func:\n$func",
+    )
+    val single: String = cs.substringAfter("class NugetManagedAction<T1> ")
+      .substringBefore("\n    }")
+    assertTrue("Claim<" !in single, "expected the arity 1 action to keep its text:\n$single")
+  }
+
+  /**
+   * #635 review 7: the obsolete warnings are off inside the `winrt` regions only. An ordinary
+   * member later in the same file, over an obsolete managed type, still warns.
+   */
+  @Test
+  fun `an ordinary member over an obsolete type still warns in the generated file`() {
+    val interop: String = matrix.generatedFiles.keys.single { it.endsWith("Interop.cs") }
+    val probe: String = """
+
+      namespace Probe
+      {
+          [global::System.Obsolete("retired")] public class Retired { }
+          public class Shelf { public Retired? Kept; }
+      }
+    """.trimIndent()
+    val probed: Tier1Result = matrix.copy(
+      generatedFiles = matrix.generatedFiles + (interop to matrix.generatedCSharp + "\n" + probe),
+    )
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(probed, STUBS, defines)
+      assertTrue(
+        !build.succeeded && "CS0618" in build.log && "'Retired'" in build.log,
+        "expected CS0618 on the ordinary member with `$defines`: ${build.log}",
+      )
+    }
+    val cs: String = matrix.generatedCSharp
+    val disables: Int = Regex("""#pragma warning disable CS0618, CS0612""").findAll(cs).count()
+    val restores: Int = Regex("""#pragma warning restore CS0618, CS0612""").findAll(cs).count()
+    assertTrue(disables > 0 && disables == restores, "expected $disables restores, was $restores")
+  }
+
+  /** #635 review 9: a delegate whose signature names itself, or one that names it back. */
+  @Test
+  fun `a self-referential delegate skips with WINRT_UNSUPPORTED_SHAPE naming it`() {
+    assertSkipped(
+      "SKIPPED_WINRT_UNSUPPORTED_SHAPE",
+      "loop",
+      "fun loop(handler: windows.pets.RecursiveHandler): Int = 0",
+      naming = listOf("windows.pets.RecursiveHandler", "its own signature"),
+    )
+    assertSkipped(
+      "SKIPPED_WINRT_UNSUPPORTED_SHAPE",
+      "ping",
+      "fun ping(handler: windows.pets.PingHandler): Int = 0",
+      naming = listOf("windows.pets.PingHandler"),
+    )
+  }
+
   /** `nuget_func_from_managed` carries arity 0 to 3: a fourth parameter skips, named. */
   @Test
   fun `a delegate of arity four skips with WINRT_UNSUPPORTED_SHAPE naming it`() {
@@ -683,6 +776,10 @@ class Tier1WinRTDelegateTest {
         "ChangedHandler", "(sender: T0)", typeParameters = "<T0>",
         signature = "pinterface({0c051752-9fbf-4c70-aa0c-0e4c82d9a761};T0)",
       ),
+      // Self-referential, and a pair that name each other.
+      delegate("RecursiveHandler", "(other: RecursiveHandler)"),
+      delegate("PingHandler", "(other: PongHandler)"),
+      delegate("PongHandler", "(other: PingHandler)"),
       // Annotated and missing from [ROWS] on purpose.
       delegate("UnlistedHandler", "()"),
       // Outside the Windows SDK projection, as `Button` is.
@@ -711,7 +808,7 @@ class Tier1WinRTDelegateTest {
     val ROWS: List<Triple<String, String, String>> = TABLE + listOf(
       "FedHandler", "SourceHandler", "BufferHandler", "VerdictHandler", "AskHandler",
       "NameHandler", "PickHandler", "FlagsHandler", "MaybeHandler", "WideHandler", "ArrayHandler",
-      "StateHandler", "ListHandler", "ChangedHandler",
+      "StateHandler", "ListHandler", "ChangedHandler", "RecursiveHandler", "PingHandler", "PongHandler",
     ).map { name -> Triple("windows.pets.$name", "DELEGATE", "Windows.Pets.$name") } + Triple(
       "microsoft.ui.xaml.RoutedHandler", "DELEGATE", "Microsoft.UI.Xaml.RoutedHandler",
     )
