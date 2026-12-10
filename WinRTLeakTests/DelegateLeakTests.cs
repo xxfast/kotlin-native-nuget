@@ -516,4 +516,98 @@ public class DelegateLeakTests
             thread.Join();
         }
     }
+
+    // #635 review 12: the positions a plain lambda binds at. A handler Kotlin keeps from an enum
+    // member, a `suspend` member or a `Flow` member lives until Kotlin drops it, then goes.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference KeepOnShift(Tally tally)
+    {
+        DeferralCompletedHandler handler = () => Interlocked.Increment(ref tally.Rings);
+        Shift.Night.Keep(handler);
+        return new WeakReference(handler);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference KeepLater(Tally tally)
+    {
+        DeferralCompletedHandler handler = () => Interlocked.Increment(ref tally.Rings);
+        Assert.Equal(1, Rounds.KeepLaterAsync(handler).GetAwaiter().GetResult());
+        return new WeakReference(handler);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference KeepWatching(Tally tally)
+    {
+        DeferralCompletedHandler handler = () => Interlocked.Increment(ref tally.Rings);
+        Task.Run(async () =>
+        {
+            await foreach (int _ in Rounds.Watch(handler))
+            {
+            }
+        }).GetAwaiter().GetResult();
+        return new WeakReference(handler);
+    }
+
+    private static void LivesUntilKotlinDropsIt(Func<Tally, WeakReference> keep)
+    {
+        Rounds.Clear();
+        var tally = new Tally();
+
+        WeakReference kept = keep(tally);
+
+        Assert.True(StaysAlive(kept), "the handler Kotlin keeps was collected");
+        Assert.True(Rounds.Fire());
+        Assert.Equal(1, Volatile.Read(ref tally.Rings));
+        Rounds.Clear();
+        Assert.True(Collected(kept), "the handler stayed reachable after Kotlin dropped it");
+    }
+
+    [Fact]
+    public void AHandlerAnEnumMemberKept_LivesUntilKotlinDropsIt() => LivesUntilKotlinDropsIt(KeepOnShift);
+
+    [Fact]
+    public void AHandlerASuspendMemberKept_LivesUntilKotlinDropsIt() => LivesUntilKotlinDropsIt(KeepLater);
+
+    [Fact]
+    public void AHandlerAFlowMemberKept_LivesUntilKotlinDropsIt() => LivesUntilKotlinDropsIt(KeepWatching);
+
+    private sealed class Yard : IKennel
+    {
+        public DeferralCompletedHandler? OnFed { get; set; }
+
+        public void Ring(DeferralCompletedHandler handler) => handler();
+
+        public DeferralCompletedHandler Made() => () => { };
+
+        public void Dispose()
+        {
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CrossPositions()
+    {
+        for (int i = 0; i < Crossings; i++)
+        {
+            Shift.Day.Keep(() => { });
+            Shift.Day.Made()();
+            new Stride(1).Made()();
+            Assert.True(Rounds.Walk(new Yard()));
+        }
+        Rounds.Clear();
+    }
+
+    [Fact]
+    public void PositionCrossings_ReturnLiveHandlesToBaseline()
+    {
+        // One warm-up pass, so first-use registrations are not counted as a leak.
+        CrossPositions();
+        Settle();
+        long before = NugetMarshal.LiveHandles;
+
+        CrossPositions();
+        Settle();
+
+        Assert.Equal(before, NugetMarshal.LiveHandles);
+    }
 }

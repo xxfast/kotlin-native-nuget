@@ -460,7 +460,8 @@ public class DelegateTests
     {
         Assert.Null(typeof(Feeder).GetMethod("Work"));
         Assert.Null(typeof(Feeder).GetMethod("Queue"));
-        Assert.Null(typeof(Feeder).GetMethod("ServeLaterAsync"));
+        // #635 review 12: a `suspend` member takes a delegate, as it takes a plain lambda.
+        Assert.NotNull(typeof(Feeder).GetMethod("ServeLaterAsync"));
         Assert.NotNull(typeof(Feeder).GetMethod("Schedule"));
     }
 }

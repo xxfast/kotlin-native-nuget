@@ -134,7 +134,7 @@ class Feeder(private val onServed: DeferralCompletedHandler?) {
   /** Skipped, `WINRT_UNSUPPORTED_SHAPE`: a delegate crosses at no collection position. */
   fun queue(handlers: List<DeferralCompletedHandler>): Int = handlers.size
 
-  /** Skipped, `WINRT_UNSUPPORTED_SHAPE`: a delegate crosses at no `suspend` member. */
+  /** #635 review 12: a `suspend` member takes a delegate, as it takes a plain lambda. */
   suspend fun serveLater(handler: DeferralCompletedHandler) {
     handler()
   }
