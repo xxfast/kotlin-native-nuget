@@ -70,8 +70,46 @@ internal fun String.withoutUnboundWinRTValues(values: List<CirWinRTValue>): Stri
     .map { value -> value.regionKey }
     .toSet()
   if (bound == keys) return this
-  return lines.filterIndexed { index, _ -> owners[index].let { it == null || it in bound } }
-    .joinToString("\n")
+  val kept: List<String> =
+    lines.filterIndexed { index, _ -> owners[index].let { it == null || it in bound } }
+  // ADR-245 decision 9: a struct's rows are why the bytes machinery is there at all. With no
+  // struct bound and nothing else reading bytes, it goes with them: the module renders as it
+  // would without the struct, on every platform.
+  val structBound: Boolean = values.any { value -> value.struct && value.regionKey in bound }
+  val unusedBytes: Boolean = values.any { value -> value.struct } && !structBound
+  return (if (unusedBytes) kept.withoutUnusedBytes() else kept).joinToString("\n")
+}
+
+/**
+ * These lines without their bytes regions ([isBytesKey]), unless a line outside every shared
+ * helper's region uses the bytes machinery ([BYTES_USE]): those helpers carry their own `byte[]`
+ * buffers, and each one that reads bytes for a declaration's sake is there because the
+ * declaration names them.
+ */
+private fun List<String>.withoutUnusedBytes(): List<String> {
+  val open: ArrayDeque<String> = ArrayDeque()
+  // The keys of the regions around each line, its own markers included.
+  val around: List<List<String>> = map { line ->
+    val text: String = line.trim()
+    when {
+      text.startsWith("$REGION_OPEN ") -> {
+        val words: List<String> = text.removePrefix(REGION_OPEN).trim().split(Regex("\\s+"))
+        open.addLast(words.firstOrNull { it != REGION_WINRT_TAG && !it.startsWith("abi:") }.orEmpty())
+        open.toList()
+      }
+
+      text == REGION_ELSE -> open.also { it.addLast("else") }.toList()
+      text == REGION_CLOSE -> open.toList().also { open.removeLastOrNull() }
+      else -> open.toList()
+    }
+  }
+  val used: Boolean = indices.any { index ->
+    around[index].none { key -> key.startsWith(HELPER_KEY) } &&
+      !this[index].trimStart().startsWith("///") &&
+      BYTES_USE.containsMatchIn(this[index].codeOnly())
+  }
+  if (used) return this
+  return filterIndexed { index, _ -> around[index].none { key -> key.isBytesKey() } }
 }
 
 private fun String.pattern(): Regex = Regex(Regex.escape(this) + "(?!\\w)")
@@ -193,6 +231,10 @@ private const val BYTES_HELPER_KEY: String = ".CirBytesHelper"
 
 /** The region holding `NugetMarshal.ReadBytes` and `CreateBytes`. */
 private const val READ_BYTES_KEY: String = "helper:NugetMarshal.ReadBytes"
+
+/** Whether this region key holds part of the bytes machinery. */
+private fun String.isBytesKey(): Boolean =
+  endsWith(BYTES_ARM_SUFFIX) || endsWith(BYTES_HELPER_KEY) || this == READ_BYTES_KEY
 
 /** A use of the bytes machinery: a mint, a read, a bytes import, or a `byte[]` at all. */
 private val BYTES_USE: Regex = Regex("""\b(?:CreateBytes|ReadBytes)\(|\bNugetBytesNative\.|\bbyte\[]""")
@@ -447,9 +489,6 @@ private class WinRTMemberPass(
       !gated[index] && !isDoc(line) && !isMarker(line) && BYTES_USE.containsMatchIn(code[index])
     }
   }
-
-  private fun String.isBytesKey(): Boolean =
-    endsWith(BYTES_ARM_SUFFIX) || endsWith(BYTES_HELPER_KEY) || this == READ_BYTES_KEY
 
   private class KeyedRegion(val open: Int, val close: Int, val key: String, val winrt: Boolean)
 
