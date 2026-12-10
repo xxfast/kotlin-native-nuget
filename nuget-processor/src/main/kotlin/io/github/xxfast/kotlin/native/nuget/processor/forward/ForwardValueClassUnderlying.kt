@@ -190,15 +190,16 @@ internal fun BridgeType.ValueClass.csharpConstruct(raw: String): String = when {
 
 /**
  * ADR-245 decision 9: the sentinel [BridgeType.ValueClass.underlyingPropertyName] of a struct,
- * which has no underlying property. Never spelled: every edge reads [BridgeType.ValueClass.winrtStruct]
- * first, and a site that does not would spell a member no struct has, which does not compile.
+ * which has no underlying property. Never spelled: every edge reads
+ * [BridgeType.ValueClass.winrtStruct] first, and a site that does not would spell a member no
+ * struct has, which does not compile.
  */
 internal const val WINRT_STRUCT_BYTES: String = "nugetWinRTStructBytes"
 
 /** Kotlin: a struct's ABI bytes, `nugetWinRTBytesOf(adapter, value)` (generated once). */
 internal const val WINRT_STRUCT_BYTES_OF: String = "nugetWinRTBytesOf"
 
-/** Kotlin: a struct read from its ABI bytes, `nugetWinRTStructOf(adapter, bytes)` (generated once). */
+/** Kotlin: a struct read from its ABI bytes, `nugetWinRTStructOf(adapter, bytes)` (once). */
 internal const val WINRT_STRUCT_OF: String = "nugetWinRTStructOf"
 
 /** Kotlin: the struct's `Metadata` adapter. */
@@ -220,7 +221,8 @@ internal fun BridgeType.ValueClass.kotlinUnderlyingOf(value: String, nullable: B
     return "$value${if (nullable) "?." else "."}${underlyingPropertyName.kotlinIdentifier()}"
   }
   if (!nullable) return "$WINRT_STRUCT_BYTES_OF(${kotlinStructAdapter()}, $value)"
-  return "$value?.let { nugetStruct -> $WINRT_STRUCT_BYTES_OF(${kotlinStructAdapter()}, nugetStruct) }"
+  val bytesOf: String = "$WINRT_STRUCT_BYTES_OF(${kotlinStructAdapter()}, nugetStruct)"
+  return "$value?.let { nugetStruct -> $bytesOf }"
 }
 
 /** Kotlin: this value class over its underlying [inner], running `init`, or a struct's read. */
