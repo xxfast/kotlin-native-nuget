@@ -446,9 +446,11 @@ class Tier1WinRTStructTest {
     assertEquals(
       floorOf().text(), structOnly.text(), "expected the floor of the module without the struct",
     )
-    val ordinary: String = floorOf(point, "fun raw(): ByteArray = byteArrayOf(1)")
-    listOf("ReadBytes", "NugetBytesNative").forEach { token ->
-      assertTrue(token in ordinary, "expected `$token` on the floor:\n$ordinary")
+    val raw = "fun raw(): ByteArray = byteArrayOf(1)"
+    listOf(floorOf(point, raw), floorOf(unbound, raw)).forEach { ordinary ->
+      listOf("ReadBytes", "NugetBytesNative").forEach { token ->
+        assertTrue(token in ordinary, "expected `$token` on the floor:\n$ordinary")
+      }
     }
     val erased: String = floorOf(point, "fun chunks(): Flow<ByteArray> = emptyFlow()")
     assertTrue("typeof(byte[])" in erased, "expected the erased bytes arm on the floor:\n$erased")
