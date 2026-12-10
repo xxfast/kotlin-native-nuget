@@ -623,6 +623,66 @@ class Tier1WinRTStructTest {
     )
   }
 
+  /**
+   * Review of #632: `ABSENT` (a `Windows.*` type the pinned C# references lack) refuses a struct
+   * only after every other refusal, so a non-blittable struct or a contract marker keeps its own
+   * code; `ACTIVATION` still refuses first. A CsWinRT-mapped numerics struct is absent from the
+   * references by name (it is `System.Numerics.Vector3` there) and still crosses, as `Uri` does.
+   */
+  @Test
+  fun `an ABSENT struct skips after every other refusal and a mapped one still crosses`() {
+    val rows: Map<String, Pair<String, String>> = mapOf(
+      "windows.graphics.SizeInt32" to ("Windows.Graphics.SizeInt32" to "ABSENT"),
+      "windows.storage.search.SortEntry" to ("Windows.Storage.Search.SortEntry" to "ABSENT"),
+      "windows.foundation.FoundationContract" to
+        ("Windows.Foundation.FoundationContract" to "ABSENT"),
+      "windows.foundation.numerics.Vector3" to
+        ("Windows.Foundation.Numerics.Vector3" to "ABSENT"),
+      "windows.web.http.HttpProgress" to ("Windows.Web.Http.HttpProgress" to "ACTIVATION"),
+    )
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtabsent
+
+          class Booth {
+            fun title(): String = "Mylo"
+            fun window(): windows.graphics.SizeInt32 = windows.graphics.SizeInt32(1, 2)
+            fun sorts(entry: windows.storage.search.SortEntry): Int = 0
+            fun contract(): windows.foundation.FoundationContract = error("none")
+            fun heading(): windows.foundation.numerics.Vector3 = error("none")
+            fun progress(): windows.web.http.HttpProgress = error("none")
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(
+          TABLE + rows.map { (kotlin, row) -> Triple(kotlin, "STRUCT", row.first) },
+          hidden = rows.mapValues { (_, row) -> row.second },
+        ),
+      ),
+      libraries = listOf(winrtStubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    listOf(
+      Triple("window", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "not public in the pinned"),
+      Triple("sorts", "SKIPPED_WINRT_NON_BLITTABLE_STRUCT", "SortEntry"),
+      Triple("contract", "SKIPPED_WINRT_UNSUPPORTED_SHAPE", "FoundationContract"),
+      Triple("progress", "SKIPPED_WINRT_HIDDEN_FROM_CSHARP", "statics or factory"),
+    ).forEach { (member, code, names) ->
+      val warning: String? = result.kspWarnings.firstOrNull { "Booth.$member" in it }
+      assertTrue(
+        warning != null && "[nuget:$code]" in warning && names in warning,
+        "expected $code with `$names` for Booth.$member; got: $warning",
+      )
+    }
+    assertTrue(
+      result.kspWarnings.none { "Booth.heading" in it },
+      "expected the mapped struct to cross; kspWarnings=${result.kspWarnings}",
+    )
+    assertTrue("$VECTOR Heading()" in code(result.generatedCSharp), "expected Heading to bind")
+  }
+
   private fun assertSkipped(
     code: String,
     member: String,
