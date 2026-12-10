@@ -74,6 +74,9 @@ class NugetWinRTPackageFrameworkTest {
       "net10.0-windows10.0.19041.2",
       "net10.0-windows10.0.19041.0.0",
       "net10.0-Windows10.0.19041.0",
+      // A padded build is another folder and assets key than the one NuGet normalises to.
+      "net10.0-windows10.0.019041.0",
+      "net010.0-windows10.0.19041.0",
     ).forEach { framework ->
       val error = assertFailsWith<GradleException>(framework) { validateTargetFramework(framework) }
       assertContains(error.message.orEmpty(), "'$framework'")
@@ -455,6 +458,17 @@ class NugetWinRTPackageFrameworkTest {
     assertNull(kotlinWinRTWarning("0.1.0", floor = "0.1.0", tested = "0.1.0"))
     assertNull(kotlinWinRTWarning("0.1.5", floor = "0.1.0", tested = "0.2.0"))
     assertNull(kotlinWinRTWarning("0.1.0-SNAPSHOT", floor = "0.1.0", tested = "0.1.0"))
+    // Compared as numbers, never as text.
+    assertNull(kotlinWinRTWarning("0.10.0", floor = "0.9.0", tested = "0.10.2"))
+    assertContains(
+      assertNotNullText(kotlinWinRTWarning("0.9.0", floor = "0.10.0", tested = "0.10.0")), "older",
+    )
+    assertContains(
+      assertNotNullText(kotlinWinRTWarning("0.10.0", floor = "0.1.0", tested = "0.9.0")), "newer",
+    )
+    assertContains(
+      assertNotNullText(kotlinWinRTWarning("0.1", floor = "0.1.0", tested = "0.1.0")), "'0.1'",
+    )
     val below: String = assertNotNullText(kotlinWinRTWarning("0.0.9", floor = "0.1.0", tested = "0.1.0"))
     assertContains(below, "kotlin-winrt 0.0.9")
     assertContains(below, "older")
