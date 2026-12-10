@@ -85,9 +85,13 @@ class NugetWinRTPackageFrameworkTest {
   }
 
   @Test fun `a windows framework below net10 or below the first Windows 10 build fails`() {
-    val net9 = assertFailsWith<GradleException> { validateTargetFramework("net9.0-windows10.0.19041.0") }
+    val net9: GradleException = assertFailsWith<GradleException> {
+      validateTargetFramework("net9.0-windows10.0.19041.0")
+    }
     assertContains(net9.message.orEmpty(), "ADR-188")
-    val old = assertFailsWith<GradleException> { validateTargetFramework("net10.0-windows10.0.9600.0") }
+    val old: GradleException = assertFailsWith<GradleException> {
+      validateTargetFramework("net10.0-windows10.0.9600.0")
+    }
     assertContains(old.message.orEmpty(), "10240")
   }
 
@@ -147,8 +151,14 @@ class NugetWinRTPackageFrameworkTest {
       files, emptyMap(), emptyList(), targetFramework = "net10.0-windows10.0.26100.1",
     )
     assertContains(three, "<EnableWindowsTargeting>true</EnableWindowsTargeting>")
-    assertContains(three, "<WindowsSdkPackageVersion>10.0.26100.88-preview</WindowsSdkPackageVersion>")
-    assertContains(three, """<PackageReference Include="Microsoft.Windows.CsWinRT" Version="3.0.0-preview.261104.1" />""")
+    assertContains(
+      three,
+      "<WindowsSdkPackageVersion>10.0.26100.88-preview</WindowsSdkPackageVersion>",
+    )
+    assertContains(
+      three,
+      """<PackageReference Include="Microsoft.Windows.CsWinRT" Version="3.0.0-preview.261104.1" />""",
+    )
     assertContains(three, "CS1591;NETSDK1229")
   }
 
@@ -244,14 +254,20 @@ class NugetWinRTPackageFrameworkTest {
   // --- projection(...) ----------------------------------------------------------------------
 
   private fun NugetExtension.windowsAppSdk() {
-    winrt { it.projection(namespace = "Microsoft.UI", packageId = appSdk, version = "1.6.250205002") }
+    winrt {
+      it.projection(namespace = "Microsoft.UI", packageId = appSdk, version = "1.6.250205002")
+    }
   }
 
   @Test fun `a declared projection reaches the processor, the compile check and the pack`() {
     val project: Project = project(runtime, sdk) { nuget ->
       nuget.windowsAppSdk()
       nuget.winrt {
-        it.projection(namespace = "Microsoft.Windows", packageId = appSdk, version = "1.6.250205002")
+        it.projection(
+          namespace = "Microsoft.Windows",
+          packageId = appSdk,
+          version = "1.6.250205002",
+        )
       }
     }
     val arguments: Map<String, String> =
@@ -301,7 +317,11 @@ class NugetWinRTPackageFrameworkTest {
       } to "two versions",
       { config: NugetWinRTConfig ->
         config.projection(namespace = "Microsoft.UI", packageId = appSdk, version = "1.6.0")
-        config.projection(namespace = "Microsoft.UI", packageId = "Other.Package", version = "1.6.0")
+        config.projection(
+          namespace = "Microsoft.UI",
+          packageId = "Other.Package",
+          version = "1.6.0",
+        )
       } to "declared twice",
     )
     cases.forEach { (declare, expected) ->
@@ -332,7 +352,8 @@ class NugetWinRTPackageFrameworkTest {
     val projections: Map<String, String> = mapOf(appSdk to "1.6.250205002")
     val reference =
       """<PackageReference Include="$appSdk" Version="1.6.250205002" IncludeAssets="compile" />"""
-    val floor: String = generateCheckCsproj(files, emptyMap(), emptyList(), projections = projections)
+    val floor: String =
+      generateCheckCsproj(files, emptyMap(), emptyList(), projections = projections)
     assertFalse(floor.contains(appSdk), floor)
     listOf("net10.0-windows10.0.19041.0", "net10.0-windows10.0.26100.1").forEach { framework ->
       val branch: String = generateGateBranchCsproj(
@@ -363,7 +384,10 @@ class NugetWinRTPackageFrameworkTest {
 
   @Test fun `without a projection or a gate there is the one group as before`() {
     val one: Map<String, Map<String, String>> = mapOf("net10.0" to ranges)
-    assertEquals(one, nuspecDependencyGroups("net10.0", "net10.0-windows10.0.19041.0", ranges, emptyMap()))
+    assertEquals(
+      one,
+      nuspecDependencyGroups("net10.0", "net10.0-windows10.0.19041.0", ranges, emptyMap()),
+    )
     assertEquals(one, nuspecDependencyGroups("net10.0", null, ranges, projections))
     assertEquals(one, nuspecDependencyGroups("net10.0", null, ranges, emptyMap()))
   }
@@ -411,10 +435,14 @@ class NugetWinRTPackageFrameworkTest {
     val groups: List<String> = Regex("""<group targetFramework="([^"]+)">""")
       .findAll(nuspec).map { it.groupValues[1] }.toList()
     assertEquals(listOf("net10.0", "net10.0-windows10.0.19041.0"), groups)
-    val windows: String = nuspec.substringAfter("""<group targetFramework="net10.0-windows10.0.19041.0">""")
+    val windows: String = nuspec
+      .substringAfter("""<group targetFramework="net10.0-windows10.0.19041.0">""")
       .substringBefore("</group>")
     assertContains(windows, """<dependency id="MimeMapping" version="[4.0.0]" />""")
-    assertContains(windows, """<dependency id="$INTEROP_CONTRACT_ID" version="$INTEROP_CONTRACT_RANGE" />""")
+    assertContains(
+      windows,
+      """<dependency id="$INTEROP_CONTRACT_ID" version="$INTEROP_CONTRACT_RANGE" />""",
+    )
     assertContains(windows, """<dependency id="$appSdk" version="1.6.250205002" />""")
     val floor: String = nuspec.substringAfter("""<group targetFramework="net10.0">""")
       .substringBefore("</group>")
@@ -469,14 +497,17 @@ class NugetWinRTPackageFrameworkTest {
     assertContains(
       assertNotNullText(kotlinWinRTWarning("0.1", floor = "0.1.0", tested = "0.1.0")), "'0.1'",
     )
-    val below: String = assertNotNullText(kotlinWinRTWarning("0.0.9", floor = "0.1.0", tested = "0.1.0"))
+    val below: String =
+      assertNotNullText(kotlinWinRTWarning("0.0.9", floor = "0.1.0", tested = "0.1.0"))
     assertContains(below, "kotlin-winrt 0.0.9")
     assertContains(below, "older")
     assertContains(below, "0.1.0")
-    val above: String = assertNotNullText(kotlinWinRTWarning("0.2.0", floor = "0.1.0", tested = "0.1.0"))
+    val above: String =
+      assertNotNullText(kotlinWinRTWarning("0.2.0", floor = "0.1.0", tested = "0.1.0"))
     assertContains(above, "kotlin-winrt 0.2.0")
     assertContains(above, "newer")
-    val unread: String = assertNotNullText(kotlinWinRTWarning("latest", floor = "0.1.0", tested = "0.1.0"))
+    val unread: String =
+      assertNotNullText(kotlinWinRTWarning("latest", floor = "0.1.0", tested = "0.1.0"))
     assertContains(unread, "'latest'")
     listOf(below, above, unread).forEach { text -> assertContains(text, "w: [nuget]") }
   }
@@ -490,8 +521,8 @@ class NugetWinRTPackageFrameworkTest {
     val project: Project = project(runtime, sdk) { nuget ->
       nuget.targetFramework.set("net10.0-windows10.0.26100.1")
     }
-    val report = project.tasks.getByName(NugetTaskNames.REPORT_DIAGNOSTICS)
-      as NugetReportDiagnosticsTask
+    val report: NugetReportDiagnosticsTask = project.tasks
+      .getByName(NugetTaskNames.REPORT_DIAGNOSTICS) as NugetReportDiagnosticsTask
     assertEquals("net10.0-windows10.0.26100.1", report.targetFramework.get())
     assertEquals("0.1.0", report.winrtRuntimeVersion.get())
     assertNull(
@@ -549,8 +580,8 @@ class NugetWinRTPackageFrameworkTest {
       assertTrue(bytes.contentEquals(File(staged, "Interop.cs").readBytes()))
       assertEquals("", File(staged, GATE_BRANCHES_FILE).readText())
       assertEquals("", stage.gateFrameworkFile.get().asFile.readText())
-      val report = project.tasks.getByName(NugetTaskNames.REPORT_DIAGNOSTICS)
-        as NugetReportDiagnosticsTask
+      val report: NugetReportDiagnosticsTask = project.tasks
+        .getByName(NugetTaskNames.REPORT_DIAGNOSTICS) as NugetReportDiagnosticsTask
       assertNull(report.winrtRuntimeVersion.orNull)
       val pack = project.tasks.getByName(NugetTaskNames.PACK) as PackNugetTask
       assertEquals(framework, pack.targetFramework.get())

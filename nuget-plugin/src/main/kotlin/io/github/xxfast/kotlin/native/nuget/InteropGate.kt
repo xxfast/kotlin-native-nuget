@@ -41,8 +41,9 @@ internal class PackageFramework(val major: Int, val windowsBuild: Int?, val cswi
 
 /** [value] read as a [PackageFramework], or null for any other spelling. Checks no range. */
 internal fun packageFramework(value: String): PackageFramework? {
-  // Only the spelling NuGet itself writes: a zero-padded number names another folder and assets key.
-  return parsePackageFramework(value)?.takeIf { framework -> framework.at(framework.major) == value }
+  // Only the spelling NuGet itself writes: a zero-padded number names another folder and key.
+  return parsePackageFramework(value)
+    ?.takeIf { framework -> framework.at(framework.major) == value }
 }
 
 private fun parsePackageFramework(value: String): PackageFramework? {
