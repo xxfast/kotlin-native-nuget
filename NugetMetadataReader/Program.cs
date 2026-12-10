@@ -15,6 +15,7 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == TypeNames.Flag) return TypeNames.Print(args[1..]);
         var parsed = CliArgs.Parse(args);
         if (parsed is null)
         {
@@ -51,6 +52,101 @@ internal static class Program
         var json = JsonSerializer.Serialize(file, RirJsonContext.Default.RirFile);
         Console.WriteLine(json);
         return 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Type-names mode (ADR-245, review of #632)
+// ---------------------------------------------------------------------------
+
+/// <summary>
+/// <c>--type-names --set &lt;dir&gt;... [--set &lt;dir&gt;...]</c>: prints, one per line in ordinal
+/// order, every top-level type name (<c>Namespace.Name</c>, generic arity dropped) public in every
+/// set given. A set is one C# compile's references: every <c>*.dll</c> in its directories, unioned,
+/// a public type forwarder counting when its target assembly is outside the set (inside it, the
+/// definition decides). The forward generator's WinRT name table marks a Windows SDK type that a
+/// pinned reference does not make public.
+/// </summary>
+internal static class TypeNames
+{
+    public const string Flag = "--type-names";
+
+    public static int Print(string[] args)
+    {
+        var sets = new List<List<string>>();
+        var stray = false;
+        foreach (var arg in args)
+        {
+            if (arg == "--set") sets.Add(new List<string>());
+            else if (sets.Count > 0) sets[^1].Add(arg);
+            else stray = true;
+        }
+        if (stray || sets.Count == 0 || sets.Any(set => set.Count == 0))
+        {
+            Console.Error.WriteLine($"Usage: NugetMetadataReader {Flag} --set <dir>... [--set <dir>...]");
+            return 1;
+        }
+        HashSet<string>? common = null;
+        foreach (var set in sets)
+        {
+            var missing = set.FirstOrDefault(directory => !Directory.Exists(directory));
+            if (missing is not null)
+            {
+                Console.Error.WriteLine($"error: directory not found: {missing}");
+                return 1;
+            }
+            var names = PublicNames(set);
+            if (common is null) common = names;
+            else common.IntersectWith(names);
+        }
+        // LF on every host, so the generated resource is byte-identical wherever it is regenerated.
+        foreach (var name in common!.OrderBy(name => name, StringComparer.Ordinal))
+            Console.Out.Write(name + "\n");
+        return 0;
+    }
+
+    private static HashSet<string> PublicNames(List<string> directories)
+    {
+        var dlls = directories
+            .SelectMany(directory => Directory.GetFiles(directory, "*.dll"))
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToList();
+        var local = new HashSet<string>(
+            dlls.Select(Path.GetFileNameWithoutExtension).OfType<string>(),
+            StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var dll in dlls)
+        {
+            using var stream = File.OpenRead(dll);
+            using var pe = new PEReader(stream);
+            if (!pe.HasMetadata) continue;
+            var md = pe.GetMetadataReader();
+            foreach (var handle in md.TypeDefinitions)
+            {
+                var type = md.GetTypeDefinition(handle);
+                if (!type.GetDeclaringType().IsNil) continue;
+                var visibility = type.Attributes & System.Reflection.TypeAttributes.VisibilityMask;
+                if (visibility != System.Reflection.TypeAttributes.Public) continue;
+                Add(names, md.GetString(type.Namespace), md.GetString(type.Name));
+            }
+            foreach (var handle in md.ExportedTypes)
+            {
+                var exported = md.GetExportedType(handle);
+                if (!exported.IsForwarder) continue;
+                if (exported.Implementation.Kind != HandleKind.AssemblyReference) continue;
+                var target = md.GetAssemblyReference((AssemblyReferenceHandle)exported.Implementation);
+                if (local.Contains(md.GetString(target.Name))) continue;
+                Add(names, md.GetString(exported.Namespace), md.GetString(exported.Name));
+            }
+        }
+        return names;
+    }
+
+    private static void Add(HashSet<string> names, string ns, string name)
+    {
+        if (ns.Length == 0) return;
+        var tick = name.IndexOf('`');
+        names.Add($"{ns}.{(tick >= 0 ? name[..tick] : name)}");
     }
 }
 

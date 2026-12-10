@@ -1,11 +1,11 @@
 package io.github.xxfast.kotlin.native.nuget.processor.tier1
 
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.CSWINRT_STUBS
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.HIDDEN
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
 import java.io.File
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -440,10 +440,9 @@ class Tier1WinRTEnumTest {
    * `Windows.Devices.AllJoyn` (verified with the real reference by the review: CS0234), so an
    * AllJoyn enum spelled on the 3.0 branch fails the consumer's build. Tier 1 restores no package,
    * so the stub below stands in for that reference by dropping the namespace under `CSWINRT3_0`.
-   * The same gap exists for interfaces (#632); the mechanism that decides which types a consumer's
-   * projection has is slice 6's, and this row turns green once it is extended to enums.
+   * The plugin marks the row `ABSENT` (review of #632: not in the pinned references' public
+   * types), and the enum takes slice 6's hidden gate after its own refusals.
    */
-  @Ignore("Waits for the slice 6 projection-availability mechanism (#632) to be extended to enums")
   @Test
   fun `an enum the CsWinRT 3 projection lacks leaves the 3 branch compiling`() {
     val alljoyn = "windows.devices.alljoyn.AllJoynAuthenticationMechanism"
@@ -478,10 +477,18 @@ class Tier1WinRTEnumTest {
       processorOptions = mapOf(
         "nuget.winrtNames" to nameTable(
           TABLE + Triple(alljoyn, "ENUM", "Windows.Devices.AllJoyn.AllJoynAuthenticationMechanism"),
+          hidden = HIDDEN + (alljoyn to "ABSENT"),
         ),
         "nuget.winrtSuperset" to "true",
       ),
       libraries = listOf(winrtStubs, projection, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_WINRT_HIDDEN_FROM_CSHARP]" in warning && "Bus.echo" in warning &&
+          "not public in the pinned C# Windows SDK references" in warning
+      },
+      "expected Bus.echo skipped as ABSENT; kspWarnings=${result.kspWarnings}",
     )
     val stubs: String = CSWINRT_STUBS + """
 
