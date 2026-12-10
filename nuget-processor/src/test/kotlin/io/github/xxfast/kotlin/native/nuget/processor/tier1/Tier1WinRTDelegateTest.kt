@@ -884,7 +884,10 @@ class Tier1WinRTDelegateTest {
     )
   }
 
-  /** Review of #632: the one hidden-from-C# gate refuses a delegate row like any other kind. */
+  /**
+   * Review of #632: the one hidden-from-C# gate refuses a delegate row like any other kind.
+   * `ACTIVATION` refuses where it always did, ahead of the delegate's own refusals (arity four).
+   */
   @Test
   fun `a delegate the name table marks hidden skips with WINRT_HIDDEN_FROM_CSHARP`() {
     assertSkipped(
@@ -892,6 +895,12 @@ class Tier1WinRTDelegateTest {
       "bowl",
       "fun bowl(): windows.pets.FedHandler = windows.pets.FedHandler { }",
       table = nameTable(ROWS, hidden = mapOf("windows.pets.FedHandler" to "ACTIVATION")),
+    )
+    assertSkipped(
+      "SKIPPED_WINRT_HIDDEN_FROM_CSHARP",
+      "wide",
+      "fun wide(handler: windows.pets.WideHandler): Int = 0",
+      table = nameTable(ROWS, hidden = mapOf("windows.pets.WideHandler" to "ACTIVATION")),
     )
   }
 
