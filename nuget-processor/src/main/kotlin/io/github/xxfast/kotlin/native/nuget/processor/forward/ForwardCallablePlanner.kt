@@ -4096,6 +4096,13 @@ internal class ForwardCallablePlanner(
     // no mint bridge, or a value class over one, which has no box pair yet) names that type's own
     // skip, not the `Result` value class's.
     if (unwrappedResult != null && effectiveResult === plannedResult) {
+      // #635 review 8: a `Result` of a refused delegate names the delegate and its reason.
+      unwrappedResult.winrtDelegateRefusalOrNull()?.let { refusal ->
+        return ForwardCallableCatalogEntry.Skipped(
+          symbol, requireNotNull(refusal.skipReason()), node = node,
+          detail = refusal.skipDetail(),
+        )
+      }
       val viaValueClass: Boolean = unwrappedResult.unwrapNullable() is BridgeType.ValueClass
       unwrappedResult.boundInterfaceComponents()
         .firstOrNull { bound -> viaValueClass || !bound.isErasable() }

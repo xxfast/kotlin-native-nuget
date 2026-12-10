@@ -866,9 +866,15 @@ internal class ForwardBridgeTypeClassifier(
     val crossable: Boolean =
       runtimeClass || projectedInterface || projectedEnum || projectedDelegate
     if (!crossable || declaration.typeParameters.isNotEmpty()) {
-      return refuse(
-        ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-        "only a non-generic WinRT runtime class, interface, enum, struct or delegate crosses yet",
+      val why: String =
+        "only a non-generic WinRT runtime class, interface, enum, struct or delegate crosses yet"
+      // #635 review 8: a delegate's refusal carries its reason to every position that names it. A
+      // generic one signs as a `pinterface`, so the declaration says it is a delegate.
+      return BridgeType.Unsupported(
+        rendered = qualifiedName,
+        reason = why,
+        boundRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+        isGenericRefusal = declaration.isProjectedDelegate(),
       )
     }
     if (row == null) {
