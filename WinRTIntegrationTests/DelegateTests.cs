@@ -1,6 +1,7 @@
 using TestWinRTLibrary;
 using Windows.Foundation;
 using Windows.System.Threading;
+using Windows.System.Threading.Core;
 
 namespace WinRTIntegrationTests;
 
@@ -196,6 +197,31 @@ public class DelegateTests
         Assert.False(feeder.IsPresent(null));
         Assert.True(feeder.IsPresent(() => { }));
         Assert.Throws<ArgumentNullException>(() => feeder.Schedule(null!, 10));
+    }
+
+    /// <summary>Arity 2, a runtime class and a bool: WinRT rings it when the event is set.</summary>
+    [Fact]
+    public void ASignalHandler_GetsTheNotifierAndTheFlag()
+    {
+        using var feeder = new Feeder(null);
+        string name = "KnNugetOreo" + Guid.NewGuid().ToString("N");
+        using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        int rings = 0;
+        SignalNotifier? seen = null;
+        bool? timedOut = null;
+
+        SignalNotifier notifier = feeder.Attach(name, (sender, late) =>
+        {
+            seen = sender;
+            timedOut = late;
+            Interlocked.Increment(ref rings);
+        }, 10_000);
+        signal.Set();
+
+        Assert.True(Within(Budget, () => Volatile.Read(ref rings) == 1), "the signal never rang");
+        Assert.IsType<SignalNotifier>(seen);
+        Assert.False(timedOut);
+        notifier.Terminate();
     }
 
     /// <summary>A defaulted nullable delegate may be left out, passed null, or passed.</summary>

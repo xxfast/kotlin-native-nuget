@@ -287,6 +287,92 @@ class Tier1WinRTDelegateTest {
     }
   }
 
+  /**
+   * Every owner a delegate member can sit on: an interface (C# implements it too), an abstract
+   * class and its override, a sealed arm, a constructor `val` and a data class component.
+   */
+  @Test
+  fun `a delegate member binds or skips by name on every owner`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegateowner
+
+          import windows.pets.FedHandler
+
+          interface Dish {
+            var onFed: FedHandler?
+            fun ring(handler: FedHandler)
+            fun made(): FedHandler
+          }
+
+          abstract class Tray {
+            abstract val kept: FedHandler
+            abstract fun ring(handler: FedHandler)
+            open fun made(): FedHandler = FedHandler { }
+          }
+
+          class Steel : Tray() {
+            override val kept: FedHandler = FedHandler { }
+            override fun ring(handler: FedHandler) { handler() }
+            override fun made(): FedHandler = kept
+          }
+
+          sealed class Meal {
+            abstract fun ring(handler: FedHandler)
+            class Wet : Meal() {
+              override fun ring(handler: FedHandler) { handler() }
+              fun own(): FedHandler = FedHandler { }
+            }
+          }
+
+          class Plate(val onFed: FedHandler, var onEmpty: FedHandler?)
+
+          data class Order(val onFed: FedHandler, val count: Int)
+
+          fun serve(dish: Dish): Dish = dish
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(ROWS)),
+      libraries = listOf(stubs),
+    )
+    val cs: String = code(result.generatedCSharp)
+    listOf(
+      "$FED? OnFed { get; set; }",
+      "void Ring($FED handler);",
+      "$FED Made();",
+      "public abstract $FED Kept { get; }",
+      "public abstract void Ring($FED handler);",
+      "public virtual $FED Made()",
+      "public override $FED Kept",
+      "public override void Ring($FED handler)",
+      "public override $FED Made()",
+      "public virtual void Ring($FED handler)",
+      "public $FED Own()",
+      "public Plate($FED onFed, $FED? onEmpty)",
+      "public $FED? OnEmpty",
+      "public Order($FED onFed, int count)",
+    ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs") }
+    // A C# class implementing the interface would need the edges reversed, which nothing builds.
+    assertTrue(
+      result.kspWarnings.any { warning ->
+        "[nuget:SKIPPED_UNIMPLEMENTABLE_INTERFACE]" in warning && "Dish" in warning &&
+          "handler: FedHandler" in warning
+      },
+      "expected a C# implementation of Dish refused by name; kspWarnings=${result.kspWarnings}",
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    assertTrue(
+      result.kspWarnings.none { "ERROR_INTERNAL_GENERATOR_FAILURE" in it },
+      "expected no generator failure; kspWarnings=${result.kspWarnings}",
+    )
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, STUBS, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
   /** `nuget_func_from_managed` carries arity 0 to 3: a fourth parameter skips, named. */
   @Test
   fun `a delegate of arity four skips with WINRT_UNSUPPORTED_SHAPE naming it`() {

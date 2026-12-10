@@ -7,6 +7,8 @@ import windows.foundation.DeferralCompletedHandler
 import windows.system.threading.ThreadPoolTimer
 import windows.system.threading.TimerElapsedHandler
 import windows.system.threading.WorkItemHandler
+import windows.system.threading.core.SignalHandler
+import windows.system.threading.core.SignalNotifier
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.ref.WeakReference
 import kotlin.time.Duration.Companion.milliseconds
@@ -88,6 +90,17 @@ class Feeder(private val onServed: DeferralCompletedHandler?) {
   fun ringOr(handler: DeferralCompletedHandler? = null): Boolean {
     handler?.invoke()
     return handler != null
+  }
+
+  /**
+   * Arity 2, a runtime class and a `Boolean`: WinRT rings [handler] when the named event C# made
+   * is set, or after [timeoutMillis].
+   */
+  fun attach(name: String, handler: SignalHandler, timeoutMillis: Int): SignalNotifier {
+    val notifier: SignalNotifier =
+      SignalNotifier.attachToEvent(name, handler, timeoutMillis.milliseconds)
+    notifier.enable()
+    return notifier
   }
 
   /** A real WinRT object that keeps [handler] until C# completes it. */
