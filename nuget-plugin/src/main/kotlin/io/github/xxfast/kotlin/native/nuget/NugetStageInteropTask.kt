@@ -18,6 +18,7 @@ import java.io.File
 
 internal const val STAGED_DIR: String = "nuget-staged"
 internal const val GATE_BRANCHES_FILE: String = "gate-branches.txt"
+internal const val GATE_FRAMEWORK_FILE: String = "gate-framework.txt"
 
 /**
  * ADR-246 decision 7: validates every producer (ADR-189, gate-aware for a `kotlin-winrt` module)
@@ -69,6 +70,14 @@ public abstract class NugetStageInteropTask : DefaultTask() {
   public val gateBranchesFile: Provider<RegularFile>
     get() = stagedDir.file(GATE_BRANCHES_FILE)
 
+  /**
+   * ADR-246 decision 6: the lowest consumer framework that compiles the gated members
+   * ([winrtGateFramework]), where `packNuget` lists the projection packages; empty unless gated.
+   */
+  @get:Internal
+  public val gateFrameworkFile: Provider<RegularFile>
+    get() = stagedDir.file(GATE_FRAMEWORK_FILE)
+
   init {
     localContractDirs.convention(emptyMap())
     winrtSuperset.convention(false)
@@ -88,8 +97,10 @@ public abstract class NugetStageInteropTask : DefaultTask() {
     common.forEach { file -> file.copyTo(File(dir, file.name), overwrite = true) }
 
     val branches = File(dir, GATE_BRANCHES_FILE)
+    val gateFramework = File(dir, GATE_FRAMEWORK_FILE)
     if (producers.isEmpty()) {
       branches.writeText("")
+      gateFramework.writeText("")
       return
     }
     val superset: Boolean = winrtSuperset.get()
@@ -102,6 +113,9 @@ public abstract class NugetStageInteropTask : DefaultTask() {
       if (!staged.gated) emptyList()
       else winrtGateFrameworks(targetFramework.get(), checkNotNull(gateBuild))
     branches.writeText(frameworks.joinToString("") { "$it\n" })
+    gateFramework.writeText(
+      if (!staged.gated) "" else winrtGateFramework(targetFramework.get(), checkNotNull(gateBuild)),
+    )
   }
 
   // Warned here, once per run, rather than wherever a provider happens to be read.

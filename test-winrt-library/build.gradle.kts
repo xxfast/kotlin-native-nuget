@@ -92,8 +92,8 @@ kotlin {
   sourceSets {
     mingwX64Main.dependencies {
       // `kotlin-winrt` only from the Windows source set (ADR-246 decision 1 detects it here).
-      // Pinned inline: slice 10 moves the range to `kotlinWinRTFloor`/`kotlinWinRTTested` in the
-      // root gradle.properties. The projection brings `winrt-runtime-mingwx64:0.1.0` with it.
+      // The projection brings `winrt-runtime-mingwx64:0.1.0` with it, the version the plugin's
+      // guard reads against `kotlinWinRTFloor`/`kotlinWinRTTested` in the root gradle.properties.
       implementation("io.github.compose-fluent:winrt-projections-windows-sdk:10.0.19041.0")
     }
   }

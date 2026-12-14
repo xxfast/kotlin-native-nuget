@@ -134,6 +134,9 @@ public class HResultTests
         Assert.Equal("io.github.composefluent.winrt.runtime.WinRTRuntimeException", thrown.Data["KotlinType"]);
     }
 
+    // CsWinRT 2.x only (WinRTIntegrationTests3 defines CSWINRT3): the seed is 2.x's
+    // `WinRT.ExceptionHelpers`, which 3.0 does not have.
+#if !CSWINRT3
     /// <summary>
     /// The thread's restricted error info is ambient: a stale one with the same code must not
     /// stand in for the failure Kotlin reported. Seeded on its own thread, so it leaks into no
@@ -159,6 +162,7 @@ public class HResultTests
         Assert.Equal(EBounds, thrown.HResult);
         Assert.False(unrelated.Data.Contains("KotlinType"));
     }
+#endif
 
     /// <summary>A success code is no WinRT failure: the generic Kotlin exception, message kept.</summary>
     [Theory]

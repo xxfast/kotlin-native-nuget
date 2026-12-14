@@ -36,14 +36,15 @@ internal const val HERMETIC_GLOBAL_JSON = "{}"
 
 /** The package floor through the framework ceiling of the selected SDK, never future SDKs. */
 internal fun compileTargetFrameworks(floor: String, sdk: String): List<String> {
-  val floorMajor: Int = Regex("net(\\d+)\\.0").matchEntire(floor)
-    ?.groupValues?.get(1)?.toIntOrNull()
+  val framework: PackageFramework = packageFramework(floor)
     ?: throw GradleException("[nuget] Invalid compile-check target framework '$floor'.")
+  val floorMajor: Int = framework.major
   val sdkMajor: Int = Regex("(\\d+)\\.\\d+\\.\\d+(?:-[A-Za-z0-9.-]+)?")
     .matchEntire(sdk.trim())?.groupValues?.get(1)?.toIntOrNull()
     ?: throw GradleException("[nuget] Cannot determine compile-check frameworks from SDK '$sdk'.")
   // An older SDK still attempts the floor, preserving its visible unsupported-framework error.
-  return (floorMajor..maxOf(floorMajor, sdkMajor)).map { major -> "net$major.0" }
+  // ADR-246 decision 6: a Windows-only floor keeps its platform on every higher major.
+  return (floorMajor..maxOf(floorMajor, sdkMajor)).map(framework::at)
 }
 
 /**
@@ -76,15 +77,10 @@ internal fun generateCheckCsproj(
   targetFramework: String = DEFAULT_TARGET_FRAMEWORK,
   packagesPath: String? = null,
   targetFrameworks: List<String> = listOf(targetFramework),
+  projections: Map<String, String> = emptyMap(),
 ): String {
   val restoreSourcesLine: String = restoreLines(dependencySources, packagesPath)
-  return checkCsproj(
-    csFiles,
-    dependencyVersions,
-    restoreSourcesLine,
-    targetFrameworks,
-    windows = null,
-  )
+  return checkCsproj(csFiles, dependencyVersions, restoreSourcesLine, targetFrameworks, projections)
 }
 
 /**
@@ -126,9 +122,10 @@ internal fun generateGateBranchCsproj(
   dependencySources: List<String>,
   framework: String,
   packagesPath: String? = null,
+  projections: Map<String, String> = emptyMap(),
 ): String = checkCsproj(
   csFiles, dependencyVersions, restoreLines(dependencySources, packagesPath), listOf(framework),
-  windows = framework.endsWith(".1"),
+  projections,
 )
 
 private fun checkCsproj(
@@ -136,13 +133,18 @@ private fun checkCsproj(
   dependencyVersions: Map<String, String>,
   restoreSourcesLine: String,
   targetFrameworks: List<String>,
-  // Null for the floor; whether the branch is CsWinRT 3.0 for a gate branch.
-  windows: Boolean?,
+  // ADR-246 decision 6: the declared projection packages, id to version, referenced only where
+  // the gated members compile: on a Windows framework.
+  projections: Map<String, String>,
 ): String {
+  // Null off Windows (the `netX.0` floor); else whether the frameworks are CsWinRT 3.0. A gate
+  // branch is one framework, and a Windows-only floor keeps one platform across its majors.
+  val platform: PackageFramework? = packageFramework(targetFrameworks.first())
+  val windows: Boolean? = if (platform?.windowsBuild == null) null else platform.cswinrt3
   val noWarn: String = if (windows == true) "CS1591;NETSDK1229" else "CS1591"
-  // Only the gate branches carry one framework: the floor's list is never asked.
+  // A Windows-only floor lists one platform across its majors, so the first framework decides.
   val sdk19041Line: String =
-    if (windows == false && targetFrameworks.single().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
+    if (windows == false && targetFrameworks.first().endsWith(WINRT_19041_FRAMEWORK_SUFFIX)) {
       "\n    <WindowsSdkPackageVersion>" +
         "$WINRT_19041_SDK_PACKAGE_VERSION</WindowsSdkPackageVersion>"
     } else {
@@ -164,10 +166,17 @@ private fun checkCsproj(
 
   // Exact-version pins, the same [v] strings the .nuspec <dependencies> block uses, so the check
   // compiles against the versions the package declares rather than whatever restore floats to.
-  val packageReferences: String = (dependencyRanges(dependencyVersions) + pins).entries
+  // A projection is referenced for its reference assemblies alone: the check compiles a library,
+  // and a package such as Microsoft.WindowsAppSDK brings build targets `dotnet build` cannot run
+  // without the consumer's MSIX tooling (MSB4062, verified).
+  val projected: Map<String, String> = if (windows == null) emptyMap() else projections
+  val references: Map<String, String> =
+    projected.mapValues { (_, version) -> "\"$version\" IncludeAssets=\"compile\"" } +
+      (dependencyRanges(dependencyVersions) + pins).mapValues { (_, version) -> "\"$version\"" }
+  val packageReferences: String = references.entries
     .sortedBy { it.key }
     .joinToString("\n") { (id, version) ->
-      """    <PackageReference Include="$id" Version="$version" />"""
+      """    <PackageReference Include="$id" Version=$version />"""
     }
 
   val referenceGroup: String = if (packageReferences.isEmpty()) {
@@ -239,6 +248,11 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
   @get:Input
   public abstract val strictCompileCheck: Property<Boolean>
 
+  // ADR-246 decision 6: `nuget { winrt { projection(...) } }`, package id to version. Referenced
+  // by every Windows compile, so a member over a declared projection's type compiles as shipped.
+  @get:Input
+  public abstract val winrtProjections: MapProperty<String, String>
+
   // ADR-246 decision 7: the gate branches nugetStageInterop wrote, one framework per line, each
   // compiled on its own (`net10.0-windows10.0.<B>.0`, then `net10.0-windows10.0.26100.1`). Read
   // when the task runs, after the stage task wrote it; absent or empty unless gated.
@@ -250,6 +264,7 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
   init {
     targetFramework.convention(DEFAULT_TARGET_FRAMEWORK)
     strictCompileCheck.convention(false)
+    winrtProjections.convention(emptyMap())
     // SDK installation and selection are external state. Always probe so adding an SDK expands
     // the matrix even when the generated sources are unchanged; MSBuild remains incremental.
     outputs.upToDateWhen { false }
@@ -337,7 +352,7 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
     csproj.writeText(
       generateCheckCsproj(
         csFiles, dependencyVersions.get(), dependencySources.get(), targetFramework.get(),
-        packagesDir.orNull?.asFile?.absolutePath, frameworks,
+        packagesDir.orNull?.asFile?.absolutePath, frameworks, winrtProjections.get(),
       ),
     )
 
@@ -397,7 +412,7 @@ public abstract class NugetCompileInteropTask : DefaultTask() {
     csproj.writeText(
       generateGateBranchCsproj(
         csFiles, dependencyVersions.get(), dependencySources.get(), framework,
-        packagesDir.orNull?.asFile?.absolutePath,
+        packagesDir.orNull?.asFile?.absolutePath, winrtProjections.get(),
       ),
     )
     logger.lifecycle("[nuget] Compiling generated C# for the $framework gate branch")

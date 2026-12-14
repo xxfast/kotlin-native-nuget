@@ -9,10 +9,10 @@ Reference for the `nuget {}` extension.
 | `publish { }` | `NugetPublishConfig` | optional, omit for a consume-only project |
 | `dependencies { }` | `NugetDependencyScope` | optional, omit for a publish-only project |
 | `targetFramework` | `Property<String>` | no, default `net10.0` |
-| `winrt { }` | `NugetWinRTConfig` | optional, experimental; the Windows SDK build the `kotlin-winrt` gate names, see [`winrt { }`](#winrt-superset) |
+| `winrt { }` | `NugetWinRTConfig` | optional, experimental; the Windows SDK build the `kotlin-winrt` gate names and the C# packages of declared projections, see [`winrt { }`](#winrt-superset) |
 | `sources(...)` | `ListProperty<String>` | no, empty; feeds every dependency restores from, see [Declaring dependencies](declaring-dependencies.md#shared-feeds) |
 
-The `targetFramework` is the .NET target framework the generated package targets. It must be exactly `netX.0` with X of 10 or higher (the generated C# needs C# 14), and anything else fails the build. The package ships its C# under `contentFiles/cs/<tfm>/`, so a consumer project on a lower framework fails restore with `NU1202` instead of building without the generated code. The same value is used for the restore of bound dependencies and the pre-pack compile check. Platform frameworks such as `net10.0-android`, `netstandard` and .NET Framework are not supported.
+The `targetFramework` is the .NET target framework the generated package targets. It must be exactly `netX.0` with X of 10 or higher (the generated C# needs C# 14), and anything else fails the build, except the Windows-only forms of [`winrt { }`](#winrt-package-framework). The package ships its C# under `contentFiles/cs/<tfm>/`, so a consumer project on a lower framework fails restore with `NU1202` instead of building without the generated code. The same value is used for the restore of bound dependencies and the pre-pack compile check. `net10.0-android`, `netstandard` and .NET Framework are not supported.
 
 ```kotlin
 nuget {
@@ -426,10 +426,47 @@ What a consumer sees:
 Limits today:
 
 - A declaration that names a `kotlin-winrt` type gates on its own, even inside a class every target exports, and even when `mingwX64` is the only target. A Windows-only member with no WinRT type inside a class every target exports still fails the pack.
-- `targetFramework` stays `net10.0`; a `-windows` framework fails the build when a task reads it.
 - The API is experimental and outside the stability guarantee.
 
 When something is gated, `nugetCompileInterop` also compiles the staged C# for `net10.0-windows10.0.<build>.0` and `net10.0-windows10.0.26100.1` (CsWinRT 3.0 preview). If the preview packages of the CsWinRT 3.0 branch cannot be restored, for example offline, that branch is skipped with a warning unless `strictCompileCheck` is on.
+
+### `projection(namespace, packageId, version)` {id="winrt-projection"}
+
+Declares the C# package that projects a WinRT namespace outside the Windows SDK, so its types cross like Windows SDK ones. See [Types outside the Windows SDK](winrt.md#types-outside-the-windows-sdk) for what crosses and what still skips.
+
+```kotlin
+nuget {
+  winrt {
+    projection(namespace = "Microsoft.UI", packageId = "Microsoft.WindowsAppSDK", version = "1.6.250205002")
+  }
+}
+```
+
+- When the package gates anything, the nuspec lists the package as a minimum-version dependency in the Windows framework's group only, so `net10.0` consumers on other platforms never restore it. `nugetCompileInterop` references it for compile assets only.
+- `Windows` and `Windows.*` namespaces are refused, as are a namespace declared twice and two versions of one package. An invalid call fails the first task that reads it, not the build script.
+
+### A Windows-only package {id="winrt-package-framework"}
+
+`net10.0` stays the default: one package with the Windows members behind a gate, for every platform. To ship to Windows consumers only, set `targetFramework` to a Windows framework instead:
+
+```kotlin
+nuget {
+  targetFramework = "net10.0-windows10.0.19041.0"
+}
+```
+
+- Spell it `netX.0-windows10.0.<build>.0`, four parts, with X of 10 or higher and `<build>` of 10240 or higher. Any other spelling (`net10.0-windows`, `net10.0-windows10.0.019041.0`) fails with a message naming this form.
+- `net10.0-windows10.0.26100.1` packs for CsWinRT 3.0 consumers. It is the only `.1` form, and a consumer on any other framework, a `.0` Windows one included, fails restore with `NU1202`. A CsWinRT 3.0 consumer also needs `using Windows.Foundation` to `await` a WinRT operation.
+- The generated C# is the same file. Only the folders under `contentFiles/cs/`, `lib/` and `build/` and the nuspec dependency group take the framework's name, and `nugetCompileInterop` compiles for that Windows framework and the majors above it. `EnableWindowsTargeting` is set on the compile and restore projects, so a Linux or macOS host can pack it.
+
+### The `kotlin-winrt` version guard
+
+The plugin was built against `kotlin-winrt` 0.1.0 and last tested with 0.1.0. `packNuget` warns, and never fails, when the resolved `winrt-runtime` is outside that range:
+
+```
+w: [nuget] kotlin-winrt 0.0.9 is older than the oldest version kotlin-native-nuget <plugin> was built against (0.1.0). A WinRT type may be skipped or cross wrongly. Update kotlin-winrt to 0.1.0 or newer.
+w: [nuget] kotlin-winrt 0.2.0 is newer than the last version kotlin-native-nuget <plugin> was tested with (0.1.0). It is expected to work. If a WinRT type is skipped or does not compile, update the plugin.
+```
 
 ## `dependencies { }`
 

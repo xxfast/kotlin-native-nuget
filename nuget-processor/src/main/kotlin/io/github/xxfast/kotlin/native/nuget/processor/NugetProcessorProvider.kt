@@ -77,6 +77,10 @@ public class NugetProcessorProvider : SymbolProcessorProvider {
           }
           parseWinRTNames(file.readText())
         },
+      // ADR-246 decision 6: absent (an older plugin) or blank declares no projection, which is
+      // what every module without `nuget { winrt { projection(...) } }` gets.
+      winrtProjections = environment.options["nuget.winrtProjections"]
+        ?.split(",")?.map(String::trim)?.filter { it.isNotEmpty() }?.toSet() ?: emptySet(),
     )
 
     return NugetProcessor(

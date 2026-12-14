@@ -891,6 +891,38 @@ class Tier1WinRTDelegateTest {
     )
   }
 
+  /** ADR-246 decision 6: declared, the same delegate crosses as the projection's C# delegate. */
+  @Test
+  fun `a delegate from a declared projection crosses as its C# delegate`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Fixture.kt" to """
+          package tier1.winrtdelegatedeclared
+
+          class Booth {
+            fun routed(handler: microsoft.ui.xaml.RoutedHandler): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf(
+        "nuget.winrtNames" to nameTable(ROWS),
+        "nuget.winrtProjections" to "Microsoft.UI",
+      ),
+      libraries = listOf(stubs),
+    )
+    assertTrue(result.kspErrors.isEmpty(), "expected no error; kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
+    val cs: String = code(result.generatedCSharp)
+    val routed = "public int Routed(global::Microsoft.UI.Xaml.RoutedHandler handler)"
+    assertTrue(routed in cs, "expected `$routed` in the C#:\n$cs")
+    val delegates: String = STUBS + "\n" +
+      "namespace Microsoft.UI.Xaml { public delegate void RoutedHandler(object? sender); }"
+    listOf("", "CSWINRT3_0").forEach { defines ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, delegates, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
   /**
    * Review of #632: the one hidden-from-C# gate refuses a delegate row like any other kind.
    * `ACTIVATION` refuses where it always did, ahead of the delegate's own refusals (arity four).

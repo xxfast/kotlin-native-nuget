@@ -21,6 +21,10 @@ version = requireNotNull(rootProperties.getProperty("version")) { "`version` mis
 val kotlinFloor: String = requireNotNull(rootProperties.getProperty("kotlinFloor")) { "`kotlinFloor` missing from the root gradle.properties" }
 val kotlinTested: String = requireNotNull(rootProperties.getProperty("kotlinTested")) { "`kotlinTested` missing from the root gradle.properties" }
 
+// ADR-245: the `kotlin-winrt` range the WinRT crossing was built against; outside it warns.
+val kotlinWinRTFloor: String = requireNotNull(rootProperties.getProperty("kotlinWinRTFloor")) { "`kotlinWinRTFloor` missing from the root gradle.properties" }
+val kotlinWinRTTested: String = requireNotNull(rootProperties.getProperty("kotlinWinRTTested")) { "`kotlinWinRTTested` missing from the root gradle.properties" }
+
 // This included build cannot read the version catalog. Keep aligned with kotlin("jvm") above.
 val kotlinNativeVersion = "2.4.10"
 
@@ -100,6 +104,8 @@ val generateVersionConstant: TaskProvider<Task> = tasks.register("generateVersio
   inputs.property("coroutinesVersion", coroutinesVersion)
   inputs.property("kotlinFloor", kotlinFloor)
   inputs.property("kotlinTested", kotlinTested)
+  inputs.property("kotlinWinRTFloor", kotlinWinRTFloor)
+  inputs.property("kotlinWinRTTested", kotlinWinRTTested)
   outputs.dir(outputDir)
 
   doLast {
@@ -121,6 +127,11 @@ val generateVersionConstant: TaskProvider<Task> = tasks.register("generateVersio
       internal const val KOTLIN_FLOOR: String = "$kotlinFloor"
 
       internal const val KOTLIN_TESTED: String = "$kotlinTested"
+
+      // ADR-245: from kotlinWinRTFloor and kotlinWinRTTested in the root gradle.properties.
+      internal const val KOTLIN_WINRT_FLOOR: String = "$kotlinWinRTFloor"
+
+      internal const val KOTLIN_WINRT_TESTED: String = "$kotlinWinRTTested"
       """.trimIndent() + "\n",
     )
   }

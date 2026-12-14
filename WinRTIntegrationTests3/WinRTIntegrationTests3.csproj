@@ -1,0 +1,60 @@
+<!--
+  ADR-245 decision 14 / ADR-246 (issue #623): the CsWinRT 3.0 twin of WinRTIntegrationTests.
+  This project owns no tests. It compiles WinRTIntegrationTests/*.cs as they are, with CSWINRT3
+  defined for the few rows that use a CsWinRT 2.x-only helper, against the same packed
+  TestWinRTLibrary: one generated file serves both CsWinRT generations, and this is the run that
+  proves it on 3.0.
+
+  An executable on xunit.v3, not `dotnet test`: CsWinRT 3.0 generates WinRT.Interop.dll and copies
+  WinRT.Sdk.Projection.dll for an Exe only, so a VSTest library host fails every WinRT row with
+  FileNotFoundException (verified). scripts/verify-winrt.sh runs it; exit 0 means every row passed:
+    dotnet run -\-project WinRTIntegrationTests3
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props')" />
+
+  <PropertyGroup>
+    <AssemblyName>WinRTIntegrationTests3</AssemblyName>
+    <RootNamespace>WinRTIntegrationTests</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <!-- The CsWinRT 3.0 consumer framework and its preview pins, the same ones nugetCompileInterop
+         compiles the gate branch with (CSWINRT3_SDK_PACKAGE_VERSION, CSWINRT3_PACKAGE_VERSION).
+         Without them NETSDK1229 and CS0246 (ADR-245 decision 13). -->
+    <TargetFramework>net10.0-windows10.0.26100.1</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.26100.88-preview</WindowsSdkPackageVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <!-- xUnit1051 is an xunit.v3-only analyzer asking for a cancellation token the xunit 2
+         sources this project shares cannot name (AotIntegrationTests mutes it for the same
+         reason). -->
+    <NoWarn>$(NoWarn);KNNUGETWINRT001;NETSDK1229;xUnit1051</NoWarn>
+    <DefineConstants>$(DefineConstants);CSWINRT3</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="Microsoft.Windows.CsWinRT" Version="3.0.0-preview.261104.1" />
+    <PackageReference Include="TestWinRTLibrary" Version="$(TestWinRTLibraryVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../WinRTIntegrationTests/**/*.cs"
+             Exclude="../WinRTIntegrationTests/obj/**;../WinRTIntegrationTests/bin/**" />
+    <!-- Test classes run one at a time, for the reason WinRTIntegrationTests.csproj gives. -->
+    <None Include="../WinRTIntegrationTests/xunit.runner.json" Link="xunit.runner.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Kotlin.Native.Interop" />
+    <!-- CsWinRT 3.0 moved the `await` extensions for IAsyncOperation here. -->
+    <Using Include="Windows.Foundation" />
+  </ItemGroup>
+
+</Project>

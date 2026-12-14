@@ -267,6 +267,36 @@ jobs:
       - name: "AOT: run leak harness (${{ matrix.aot_rid }})"
         run: ${{ matrix.aot_leak_binary }} --parallel none
 
+      # ADR-245 / ADR-246 (#623): `kotlin-winrt` objects crossing as their CsWinRT projected types.
+      # Windows leg only, and last: the consumers load the real Windows Runtime, and this is the
+      # one step that needs more memory than the repo's 3 GB Gradle default.
+      #
+      # The WinRT rows play media (`Windows.Media.Playback.MediaPlayer`), and the hosted runner is
+      # Windows Server, which ships without Media Foundation. Whether those rows need the feature
+      # on this image is a guess until the leg has run once, so the step cannot fail the leg: if
+      # the install fails or is not needed, the rows below are what decides.
+      - name: "WinRT: install Media Foundation"
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: Install-WindowsFeature Server-Media-Foundation
+
+      # The script packs test-winrt-library on a single-use Gradle daemon at -Xmx8g (the mingwX64
+      # DEBUG link of the whole Windows SDK projection; the release link needs about 20 GB and is
+      # a by-hand release check). Measured on a developer machine: the heap peaks at 4.6 GB and the
+      # whole JVM at 10.7 GB, because the link's native memory is outside the heap. That fits the
+      # hosted runner's 16 GB only once the daemons the steps above left running are gone, hence
+      # the stop. Then WinRTIntegrationTests (CsWinRT 2.x), WinRTIntegrationTests3 (CsWinRT 3.0),
+      # WinRTLeakTests and the single-producer compile check.
+      - name: "WinRT: kotlin-winrt fixture and consumers (debug link, -Xmx8g)"
+        if: runner.os == 'Windows'
+        timeout-minutes: 60
+        # `--stop` ends the runner's own Gradle and Kotlin daemons from the steps above (about
+        # 3 GB of heap each), so the single-use 8 GB daemon the script starts has the memory.
+        run: |
+          ./gradlew --stop
+          bash scripts/verify-winrt.sh
+        shell: bash
+
       # Same upload rules as the Kotlin report in the `generators` job: tokenless works, macos-latest only.
       - name: Upload C# coverage to Codecov
         if: always() && matrix.os == 'macos-latest'

@@ -29,6 +29,12 @@ internal fun generateCsproj(
   val ridsJoined: String = rids.joinToString(";")
   // ADR-191: nuget.org (added by restoreLines), the shared list, then per-dependency feeds.
   val restoreLines: String = restoreLines(shared + sources.values, packagesPath)
+  // ADR-246 decision 6: a Windows package framework restores on a Linux or macOS host only with
+  // this switch (inferred: NETSDK1100 without it). Restore alone needs no CsWinRT 3.0 pin
+  // (verified on a Windows host).
+  val windows: Boolean = packageFramework(targetFramework)?.windowsBuild != null
+  val windowsLine: String =
+    if (windows) "\n    <EnableWindowsTargeting>true</EnableWindowsTargeting>" else ""
 
   val packageReferences: String = ids.joinToString("\n") { id ->
     val version: String? = versions[id]
@@ -45,7 +51,7 @@ internal fun generateCsproj(
     |    <TargetFramework>$targetFramework</TargetFramework>
     |    <RuntimeIdentifiers>$ridsJoined</RuntimeIdentifiers>
     |    <OutputType>Library</OutputType>
-    |    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>$restoreLines
+    |    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>$windowsLine$restoreLines
     |  </PropertyGroup>
     |  <ItemGroup>
     |$packageReferences
