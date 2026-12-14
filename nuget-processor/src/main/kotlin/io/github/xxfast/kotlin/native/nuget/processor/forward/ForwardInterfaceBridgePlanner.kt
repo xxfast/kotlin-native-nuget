@@ -279,6 +279,16 @@ private sealed interface ForwardBridgeSlotOutcome {
  */
 private const val CARRIED_TYPES: String = "the types an ordinary class member takes and returns"
 
+/** ADR-245: a bound C# interface as a `suspend` result or a `Flow` element, not marshalled yet. */
+private const val BOUND_ASYNC_REASON: String =
+  "awaits or emits a bound C# interface, which is not marshalled yet"
+
+private const val BOUND_ASYNC_HINT: String =
+  "return the bound interface from a synchronous member instead"
+
+private fun KSType.isBoundInterface(classifier: ForwardBridgeTypeClassifier): Boolean =
+  classifier.classify(this).unwrapNullable() is BridgeType.BoundInterface
+
 /**
  * ADR-084 / ADR-064: the named skip for a reachable interface whose walk refused, naming every
  * disqualifying member with its reason and remedy. The interface is the declaration, not a member:
@@ -527,6 +537,10 @@ internal object ForwardInterfaceBridgePlanner {
     if (returnType == null && !unitSetter) {
       return refuse("has no resolvable result type", "declare its result type")
     }
+    // ADR-245: and a bound interface awaited by a suspend member, for the same reason.
+    if (suspend && returnType != null && returnType.isBoundInterface(classifier)) {
+      return refuse(BOUND_ASYNC_REASON, BOUND_ASYNC_HINT)
+    }
     // ADR-232: a `Flow` result is a FLOW slot; a suspend member returning one awaits the C# task,
     // whose End thunk registers the flow it completed with.
     var hotResult: ForwardBridgeType? = null
@@ -654,6 +668,11 @@ internal object ForwardInterfaceBridgePlanner {
     val projection = type.arguments.singleOrNull()
     val argument: KSType? = projection?.type?.resolve()?.expandAliases()
       ?.takeIf { projection.variance != com.google.devtools.ksp.symbol.Variance.STAR }
+    // ADR-245: `I<Name>` drops a Flow of a bound interface (no element wire until slice 5), so a
+    // slot for it would implement a member the C# interface does not declare (CS1061).
+    if (argument != null && argument.isBoundInterface(classifier)) {
+      return FlowSlotOutcome.Refused(BOUND_ASYNC_REASON, BOUND_ASYNC_HINT)
+    }
     // ADR-233: a star-projected element is whatever the C# value is at run time, boxed.
     val element: ForwardBridgeType = if (argument == null) {
       ForwardBridgeType(
@@ -703,6 +722,7 @@ internal object ForwardInterfaceBridgePlanner {
   ): ForwardBridgeType? {
     val classified: BridgeType = classifier.classify(argument)
     if (!classified.isSlotBoxable()) return null
+    classifier.recordSlotBoxed(classified)
     return ForwardBridgeType(
       ForwardBridgeWire.OBJECT,
       argument.forwardKotlinDeclaredSpelling(),
@@ -921,6 +941,7 @@ internal object ForwardInterfaceBridgePlanner {
   ): ForwardBridgeType? {
     val classified: BridgeType = classifier.classify(type)
     if (!classified.isSlotBoxable()) return null
+    classifier.recordSlotBoxed(classified)
     return ForwardBridgeType(
       ForwardBridgeWire.OBJECT,
       type.forwardKotlinDeclaredSpelling(),

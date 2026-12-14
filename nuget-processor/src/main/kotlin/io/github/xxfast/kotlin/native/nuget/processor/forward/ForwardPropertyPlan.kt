@@ -313,7 +313,11 @@ internal data class ForwardPropertyPlan(
       // ADR-077 sub-item 2: a value-class property is valid exactly when its underlying is.
       is BridgeType.ValueClass -> validateType(type.underlying)
       is BridgeType.Nullable -> validateType(type.type)
-      is BridgeType.BoundInterface,
+      // ADR-245 slice 2: valid at a property on every owner, getter and setter, over the
+      // GCHandle wire; the planner admits only a type with a `mint{Iface}Bridge`.
+      is BridgeType.BoundInterface -> check(type.implementable) {
+        "Forward property plan $symbol hands out unimplementable bound interface $type"
+      }
       is BridgeType.Callback,
       is BridgeType.AsyncCallback,
       is BridgeType.FlowSource,

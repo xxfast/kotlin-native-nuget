@@ -134,6 +134,15 @@ internal class ForwardBridgeTypeClassifier(
   internal var boxesBytes: Boolean = false
     private set
 
+  /**
+   * ADR-245: an interface-bridge slot boxes its value through `NugetMarshal.Wrap<T>` /
+   * `FromHandle<T>` too, so a bound interface it carries needs the same box and unbox a lambda's
+   * does, whether or not any lambda in the module mentions it.
+   */
+  internal fun recordSlotBoxed(type: BridgeType) {
+    boundInterfaces += type.boundInterfaceComponents()
+  }
+
   private fun recordBoxed(types: List<BridgeType>) {
     types.forEach { type ->
       boxedCollections += type.boxedCollections()

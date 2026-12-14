@@ -3,8 +3,8 @@ package io.github.xxfast.kotlin.native.nuget.processor.forward
 /**
  * One temporary native handle a C# call site builds before the native call and has to release
  * after it: a collection handle (`NugetMarshal.CreateList(...)`), an ADR-084 interface transfer
- * handle, or an ADR-088 bound-interface GCHandle (which has no cleanup and therefore never needs
- * hoisting).
+ * handle, or an ADR-088 bound-interface GCHandle (released only if no call took it, ADR-245
+ * decision 4, which is what [afterCall] hands over).
  *
  * [flat] is the shipped single-statement declare-and-initialize spelling, used when nothing in the
  * body needs disposing. [declarations] and [statement] are the same step split in two so the
@@ -21,6 +21,12 @@ internal data class ForwardCirHandleStep(
    * and the `finally` must no longer unregister it.
    */
   val afterCall: String? = null,
+  /**
+   * ADR-245 decision 4: the call consumes the handle (a bound transfer GCHandle), so a second
+   * sequential call over the same argument needs a fresh one. The ADR-079 two-call getter re-runs
+   * [statement] before its `_value` call when this is set.
+   */
+  val consumedPerCall: Boolean = false,
 )
 
 /**
@@ -32,8 +38,11 @@ internal data class ForwardCirHandleStep(
  * When [cleanup] is empty there is nothing to guard and the body keeps its flat shape byte for
  * byte: bodies with no collection or interface handle are unchanged by this.
  */
-/** The trailing error slot every plan-route native call passes; it marks the call statement. */
-private const val NATIVE_CALL_MARKER: String = "out IntPtr error)"
+/**
+ * The trailing error slot every plan-route native call passes; it marks the call statement. The
+ * ADR-079 two-call getter's `_value` call passes `error2`, and is a call statement too.
+ */
+private val NATIVE_CALL_MARKER: Regex = Regex("""out IntPtr error\d*\)""")
 
 internal fun forwardCirHandleScope(
   prelude: List<ForwardCirHandleStep>,
@@ -60,16 +69,20 @@ internal fun forwardCirHandleScope(
     val afterCall: List<String> = prelude.mapNotNull { step -> step.afterCall }
     val coreLines: List<String> = core.trim('\n').lines()
     // Every plan-route native call ends in the error slot and is one whole statement, which is
-    // what lets the hand-over land between the call returning and its error check.
-    val callLine: Int = coreLines.indexOfFirst { line -> line.contains(NATIVE_CALL_MARKER) }
-    val callIsStatement: Boolean = callLine >= 0 && coreLines[callLine].trimEnd().endsWith(";")
-    require(afterCall.isEmpty() || callIsStatement) {
+    // what lets the hand-over land between the call returning and its error check. A body with two
+    // calls (a `NullableDispatch` setter's two branches, a two-call getter) hands over after each.
+    val callLines: Set<Int> = coreLines.indices
+      .filter { index -> NATIVE_CALL_MARKER.containsMatchIn(coreLines[index]) }
+      .filter { index -> coreLines[index].trimEnd().endsWith(";") }
+      .toSet()
+    require(afterCall.isEmpty() || callLines.isNotEmpty()) {
       "Forward CIR handle scope found no native call statement to hand ownership over after"
     }
     val indentedCore: String =
       coreLines.flatMapIndexed { index, line ->
         val indented: String = if (line.isBlank()) line else "    $line"
-        if (index == callLine) listOf(indented) + afterCall.map { after -> "$inner$after" }
+        val lead: String = indented.takeWhile { char -> char == ' ' }
+        if (index in callLines) listOf(indented) + afterCall.map { after -> "$lead$after" }
         else listOf(indented)
       }.joinToString("\n")
     appendLine(indentedCore)

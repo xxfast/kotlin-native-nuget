@@ -64,7 +64,8 @@ class Tier1AsyncWireUnderlyingTest {
     assertContains(cs, "global::Interop.Print.NugetUnbox(resultPtr)")
     assertContains(cs, "internal static IntPtr NugetBox(Print unboxed)")
     // A bare interface parameter rides ADR-232's interface shape, minted through `Wrap<I>`.
-    assertContains(cs, Regex("""NugetMarshal\.Wrap<[\w.:]*IBell>\(bell!, out bool bellOwned\)"""))
+    // Minted inside the `try`, its `owned` flag declared ahead of it for the `finally`.
+    assertContains(cs, Regex("""NugetMarshal\.Wrap<[\w.:]*IBell>\(bell!, out bellOwned\)"""))
     assertContains(
       cs,
       "public KotlinFlow<global::System.DateTimeOffset> Stamps(global::System.DateTimeOffset at)",

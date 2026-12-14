@@ -153,8 +153,11 @@ class Tier1GenericValueClassMemberTest {
     )
     assertContains(
       code,
-      "IntPtr receiverBox = NugetMarshal.Wrap<T>(this.Value!, out bool receiverOwned);",
+      // Declared ahead of the `try`, minted inside it (a later mint that throws reaches the
+      // `finally`), `owned` declared too so the `finally` can read it.
+      "bool receiverOwned = false;",
     )
+    assertContains(code, "receiverBox = NugetMarshal.Wrap<T>(this.Value!, out receiverOwned);")
     assertContains(code, "SerialLaterAsync_native(this.Serial, ")
     // A struct whose only members are suspend ones still hoists its externs (CS7042).
     assertContains(code, "internal static class NapNative")

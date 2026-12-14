@@ -12,8 +12,8 @@ import kotlin.test.assertTrue
  * `forwardPublicCsharpType()`. The two arms the former private property-route copy was thought to
  * be missing between them, a `Throwable` and a bound C# interface, go through the real processor
  * on both an interface and a class in one run: the `Throwable` renders as `System.Exception`
- * where it binds, and the bound interface keeps ADR-088's named skip at the property position
- * rather than reaching a speller at all.
+ * where it binds, and the bound interface (ADR-245 slice 2: bound at a property position) is
+ * spelled as its original C# type.
  */
 class Tier1PublicCsharpTypeSpellerTest {
 
@@ -68,21 +68,27 @@ class Tier1PublicCsharpTypeSpellerTest {
     )
 
     assertTrue(result.kspSucceeded, "kspErrors=${result.kspErrors}")
-    assertTrue(result.compiledClean, "compileErrors=${result.compileErrors}")
+    // ADR-245 slice 2: the bound property binds now, so the Kotlin calls the reverse pipeline's
+    // `nugetIClockHandleOut`, which this fixture does not have; the C# is what is compiled.
     val cs: String = result.generatedCSharp
     // The interface route declares its members off the plan's type (ADR-113).
     assertContains(cs, "global::System.Exception Cause { get; }")
     assertContains(cs, "global::System.Exception? Previous { get; }")
     // The class route's property projection, which used the private copy.
     assertContains(cs, "public global::System.Exception Fatal")
-    // ADR-088: a bound interface at a property position stays a named skip.
-    assertTrue("report_get_clock" !in result.generated, result.generated)
+    // ADR-245 slice 2: a bound interface at a property position binds, spelled as the original.
+    assertTrue("report_get_clock" in result.generated, result.generated)
+    assertContains(cs, "public global::Test.Speller.IClock Clock")
     assertTrue(
-      result.kspWarnings.any {
-        it.contains(ForwardDiagnosticKind.SKIPPED_BOUND_TYPE_POSITION.name) && it.contains("clock")
+      result.kspWarnings.none {
+        it.contains(ForwardDiagnosticKind.SKIPPED_BOUND_TYPE_POSITION.name)
       },
       "kspWarnings=${result.kspWarnings}",
     )
-    Tier1CSharpCompile.assertCompiles(result, "", allowUnsafe = true)
+    Tier1CSharpCompile.assertCompiles(
+      result,
+      "namespace Test.Speller { public interface IClock { long Now(); } }",
+      allowUnsafe = true,
+    )
   }
 }

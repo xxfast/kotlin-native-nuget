@@ -2533,8 +2533,9 @@ internal fun flowMembers(
           receiver, classifier, tracker,
         )
       }
+    // ADR-245 decision 4: a bound transfer handle is a hoisted local every call site scopes.
     val methodParams: List<CirParameter> =
-      listOfNotNull(extensionReceiver, memberReceiver) + declaredParams
+      (listOfNotNull(extensionReceiver, memberReceiver) + declaredParams).hoistingBoundTransfers()
 
     // ADR-209: a SharedFlow return is `KotlinSharedFlow<T>`; a writable MutableSharedFlow one is
     // `KotlinMutableSharedFlow<T>`, HELD for ADR-071's reason (an emit through a re-invoking
@@ -5594,6 +5595,8 @@ internal fun translateValueClass(
     if (isReferenceUnderlying) "$receiverUnderlying._handle" else receiverUnderlying
 
   fun buildConstructorFromPlan(plan: ForwardCallablePlan, suffix: String): CirValueClassConstructor {
+    // The usings its parameters need (`IReadOnlyList<string>`), as every member's plan records.
+    tracker?.trackPlan(plan)
     return ForwardCirPlanProjection.valueClassConstructor(plan, suffix, underlyingType == "String")
   }
 

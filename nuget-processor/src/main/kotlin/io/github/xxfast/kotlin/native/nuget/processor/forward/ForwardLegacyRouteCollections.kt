@@ -1205,6 +1205,14 @@ internal fun ForwardBridgeTypeClassifier.legacyReturnShape(
   if (classified is BridgeType.Interface) {
     return ForwardLegacyReturnShape.Interface(classified, expanded.isMarkedNullable)
   }
+  // ADR-245: a bound C# interface has no awaited-result wire until slice 5. Plain spelled it as a
+  // type nothing declares (CS0246), nullable or not.
+  if (classified is BridgeType.BoundInterface) {
+    return ForwardLegacyReturnShape.Refused(
+      expanded.legacyDescription(),
+      expanded.boundInterfacePositionRefusal(),
+    )
+  }
 
   // ROADMAP Phase 4 / ADR-151: a bare `ByteArray` carries no type arguments, so it reached the
   // `Plain` early return below and the route spelled the awaited result `nestedCsName()` --
@@ -1503,6 +1511,13 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
     return ForwardLegacyFlowElementShape.Refused(
       expanded.legacyDescription(),
       legacyDependencyRefusal(classified),
+    )
+  }
+  // ADR-245: nor a Flow element; Plain spelled `global::Interop.IFeedable` (CS0234).
+  if (classified is BridgeType.BoundInterface) {
+    return ForwardLegacyFlowElementShape.Refused(
+      expanded.legacyDescription(),
+      expanded.boundInterfacePositionRefusal(),
     )
   }
 
@@ -1829,6 +1844,17 @@ private fun BridgeType.Collection.isLegacyMarshallableInput(): Boolean = when {
  * refused *for* its nullability.
  */
 private fun KSType.legacyDescription(): String = kotlinSpelling()
+
+/**
+ * ADR-245: the refusal behind a bound C# interface awaited or emitted by a legacy route, so the
+ * skip reads SKIPPED_BOUND_TYPE_POSITION (the type is bridgeable, just not there) rather than
+ * the generic legacy-route refusal.
+ */
+private fun KSType.boundInterfacePositionRefusal(): BridgeType.Unsupported = BridgeType.Unsupported(
+  rendered = legacyDescription(),
+  reason = "a bound C# interface is not marshalled at this position",
+  isBoundInterfacePosition = true,
+)
 
 /**
  * The generator names one legacy-route member derives from its parameters, minted once per member

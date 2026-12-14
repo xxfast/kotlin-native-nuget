@@ -67,7 +67,7 @@ class Tier1ExportedExceptionRuntimeRoutesTest {
     val code: List<String> = result.generatedCSharp.lines().filterNot { it.trimStart().startsWith("///") }
     assertTrue(
       code.any { line ->
-        "if (value is Exception exception && value is not INugetHandle) return Native_throwable_from_text(" in line
+        "if (value is Exception exception && value is not INugetHandle) return Owning(Native_throwable_from_text(" in line
       },
       "expected the managed-text arm to exclude Kotlin-backed exceptions; " +
         "lines=${code.filter { "throwable_from_text(" in it }}",

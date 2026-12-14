@@ -569,6 +569,14 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine()
   // ADR-073: the boxing switch shared by CreateList/CreateSet/CreateMap, so a future component
   // type is added in exactly one place.
+  // ADR-245 slice 2: [minted] is evaluated before this runs, so `owned` turns true only once the
+  // producing call has returned a handle.
+  appendLine("        private static IntPtr Owning(IntPtr minted, out bool owned)")
+  appendLine("        {")
+  appendLine("            owned = true;")
+  appendLine("            return minted;")
+  appendLine("        }")
+  appendLine()
   // ADR-099: `owned` reports whether this call MINTED the box. A freshly wrapped primitive/string
   // and a nested collection's handle are the caller's to dispose the instant `Add`/`Put` has
   // dereferenced them; an INugetHandle's `Handle` is the C# wrapper's own live handle and disposing
@@ -585,63 +593,53 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            var type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);")
   // ADR-099: a nested collection component arrives already boxed -- its handle IS the box, minted
   // by this call site's own projection, so this factory owns it.
-  appendLine("            owned = true;")
-  appendLine("            if (type == typeof(IntPtr)) return (IntPtr)(object)value!;")
-  appendLine("            if (type == typeof(string)) return nuget_wrap_string((string)(object)value!);")
+  // ADR-245 slice 2: every minting arm below reports `owned` through [Owning], which runs only once
+  // the producing call has returned. `owned` is an `out`, so an early `owned = true` reached the
+  // caller's `finally` even when a boxer, a nested writer or a `nuget_wrap_*` export threw, and it
+  // disposed the IntPtr.Zero it never received (the `Boxers` arm's rule, ADR-171).
+  appendLine("            if (type == typeof(IntPtr)) return Owning((IntPtr)(object)value!, out owned);")
+  appendLine("            if (type == typeof(string)) return Owning(nuget_wrap_string((string)(object)value!), out owned);")
   // ADR-239: the three known scalars and a closed collection by its static type, each minted here.
-  appendLine("            if (type == typeof(DateTimeOffset)) return nuget_wrap_instant(((DateTimeOffset)(object)value!).UtcTicks);")
-  appendLine("            if (type == typeof(TimeSpan)) return nuget_wrap_duration(((TimeSpan)(object)value!).Ticks);")
-  appendLine("            if (type == typeof(Guid)) return nuget_wrap_uuid(((Guid)(object)value!).ToString());")
-  appendLine("            if (CollectionWriters.TryGetValue(typeof(T), out Func<object, IntPtr>? writeCollection)) return writeCollection(value!);")
-  appendLine("            if (BoundBoxers.TryGetValue(typeof(T), out Func<object, IntPtr>? boxBound)) return boxBound(value!);")
+  appendLine("            if (type == typeof(DateTimeOffset)) return Owning(nuget_wrap_instant(((DateTimeOffset)(object)value!).UtcTicks), out owned);")
+  appendLine("            if (type == typeof(TimeSpan)) return Owning(nuget_wrap_duration(((TimeSpan)(object)value!).Ticks), out owned);")
+  appendLine("            if (type == typeof(Guid)) return Owning(nuget_wrap_uuid(((Guid)(object)value!).ToString()), out owned);")
+  appendLine("            if (CollectionWriters.TryGetValue(typeof(T), out Func<object, IntPtr>? writeCollection)) return Owning(writeCollection(value!), out owned);")
+  appendLine("            if (BoundBoxers.TryGetValue(typeof(T), out Func<object, IntPtr>? boxBound)) return Owning(boxBound(value!), out owned);")
   if (helper.throwableEntries != null) {
     // ADR-241: an exported exception type is an Exception AND a Kotlin-backed wrapper; its handle
     // (the `INugetHandle` arm below) keeps the Kotlin object's identity, so only a managed
     // exception crosses as text.
-    appendLine("            if (value is Exception exception && value is not INugetHandle) return Native_throwable_from_text((exception.GetType().FullName ?? \"System.Exception\") + \": \" + exception.Message);")
+    appendLine("            if (value is Exception exception && value is not INugetHandle) return Owning(Native_throwable_from_text((exception.GetType().FullName ?? \"System.Exception\") + \": \" + exception.Message), out owned);")
   }
   // ADR-239: a `byte[]` at an erased position, copied into a fresh Kotlin `ByteArray`.
   if (helper.includesBytes) {
-    appendLine("            if (type == typeof(byte[])) return CreateBytes((byte[])(object)value!);")
+    appendLine("            if (type == typeof(byte[])) return Owning(CreateBytes((byte[])(object)value!), out owned);")
   }
-  appendLine("            if (type == typeof(int)) return nuget_wrap_int((int)(object)value!);")
-  appendLine("            if (type == typeof(long)) return nuget_wrap_long((long)(object)value!);")
-  appendLine("            if (type == typeof(float)) return nuget_wrap_float((float)(object)value!);")
-  appendLine("            if (type == typeof(double)) return nuget_wrap_double((double)(object)value!);")
-  appendLine("            if (type == typeof(bool)) return nuget_wrap_bool((bool)(object)value!);")
+  appendLine("            if (type == typeof(int)) return Owning(nuget_wrap_int((int)(object)value!), out owned);")
+  appendLine("            if (type == typeof(long)) return Owning(nuget_wrap_long((long)(object)value!), out owned);")
+  appendLine("            if (type == typeof(float)) return Owning(nuget_wrap_float((float)(object)value!), out owned);")
+  appendLine("            if (type == typeof(double)) return Owning(nuget_wrap_double((double)(object)value!), out owned);")
+  appendLine("            if (type == typeof(bool)) return Owning(nuget_wrap_bool((bool)(object)value!), out owned);")
   // ADR-098: the six narrow kinds FromHandle<T> has always read back, now writable too, plus
   // (part B) char. The dispatch variable is the *underlying* type, so `short?` rides the same
   // branch as `short` with no extra work.
-  appendLine("            if (type == typeof(sbyte)) return nuget_wrap_byte((sbyte)(object)value!);")
-  appendLine("            if (type == typeof(byte)) return nuget_wrap_ubyte((byte)(object)value!);")
-  appendLine("            if (type == typeof(short)) return nuget_wrap_short((short)(object)value!);")
-  appendLine("            if (type == typeof(ushort)) return nuget_wrap_ushort((ushort)(object)value!);")
-  appendLine("            if (type == typeof(uint)) return nuget_wrap_uint((uint)(object)value!);")
-  appendLine("            if (type == typeof(ulong)) return nuget_wrap_ulong((ulong)(object)value!);")
-  appendLine("            if (type == typeof(char)) return nuget_wrap_char((char)(object)value!);")
+  appendLine("            if (type == typeof(sbyte)) return Owning(nuget_wrap_byte((sbyte)(object)value!), out owned);")
+  appendLine("            if (type == typeof(byte)) return Owning(nuget_wrap_ubyte((byte)(object)value!), out owned);")
+  appendLine("            if (type == typeof(short)) return Owning(nuget_wrap_short((short)(object)value!), out owned);")
+  appendLine("            if (type == typeof(ushort)) return Owning(nuget_wrap_ushort((ushort)(object)value!), out owned);")
+  appendLine("            if (type == typeof(uint)) return Owning(nuget_wrap_uint((uint)(object)value!), out owned);")
+  appendLine("            if (type == typeof(ulong)) return Owning(nuget_wrap_ulong((ulong)(object)value!), out owned);")
+  appendLine("            if (type == typeof(char)) return Owning(nuget_wrap_char((char)(object)value!), out owned);")
   // ADR-171: a value class crosses as a real boxed Kotlin value, minted per call. The runtime type,
   // not `type`: a boxed `Nullable<V>` and a `V` held as `object` both report `V`. `owned` is an
   // `out`, so it writes through to the caller's local immediately: it must read false while the
   // box export can still throw (a value class's `init`), or the caller's `finally` disposes the
   // IntPtr.Zero it never received and `nuget_dispose` NPEs, uncatchably, in Kotlin.
   // ADR-228: a generic value class struct, under the same `owned` rule as the Boxers arm below.
-  appendLine("            if (value is INugetGenericValue generic)")
-  appendLine("            {")
-  appendLine("                owned = false;")
-  appendLine("                IntPtr minted = generic.NugetBox();")
-  appendLine("                owned = true;")
-  appendLine("                return minted;")
-  appendLine("            }")
-  appendLine("            if (Boxers.TryGetValue(((object)value!).GetType(), out Func<object, IntPtr>? box))")
-  appendLine("            {")
-  appendLine("                owned = false;")
-  appendLine("                IntPtr boxed = box(value!);")
-  appendLine("                owned = true;")
-  appendLine("                return boxed;")
-  appendLine("            }")
+  appendLine("            if (value is INugetGenericValue generic) return Owning(generic.NugetBox(), out owned);")
+  appendLine("            if (Boxers.TryGetValue(((object)value!).GetType(), out Func<object, IntPtr>? box)) return Owning(box(value!), out owned);")
   // ADR-094: every Kotlin-backed wrapper implements INugetHandle explicitly, so the handle comes
-  // out of a type test instead of a private-field read.
-  appendLine("            owned = false;")
+  // out of a type test instead of a private-field read. Borrowed: `owned` stays false.
   appendLine("            if (value is INugetHandle wrapper) return wrapper.Handle;")
   // ADR-173: a C#-implemented interface mints a bridge transfer handle through the same
   // `HandleOf` every interface parameter uses (`NugetBridge.HandleFor`, or the ADR-040 throw when
@@ -649,10 +647,8 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // bridge first. `owned` is assigned only after the mint (ADR-135).
   // ADR-224: a C# implementation of a bridged generic interface mints its own bridge, at the
   // instantiation `T` names (`NugetBridge.HandleFor` has no generic-interface arm).
-  if (helper.includesBridge) appendBridgeableMint(minted = "bridged")
-  appendLine("            IntPtr bridged = HandleOf((object)value!, typeof(T));")
-  appendLine("            owned = true;")
-  appendLine("            return bridged;")
+  if (helper.includesBridge) appendBridgeableMint()
+  appendLine("            return Owning(HandleOf((object)value!, typeof(T)), out owned);")
   appendLine("        }")
   appendLine()
   // ADR-215 lane A: a C# lambda's `T` result has no "after the call" for C# to dispose in, so
@@ -915,7 +911,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // the call site reads `owned` in its `finally`: assigning it first meant a failed mint ran
   // `NugetMarshal.Dispose(IntPtr.Zero)`, whose non-nullable `COpaquePointer` export took the host
   // down with a Kotlin NullPointerException instead of surfacing the managed throw.
-  if (helper.includesBridge) appendBridgeableMint(minted = "minted")
+  if (helper.includesBridge) appendBridgeableMint()
   appendLine("            IntPtr handle = HandleOf((object)value!, typeof(T));")
   appendLine("            owned = true;")
   appendLine("            return handle;")
@@ -1108,13 +1104,8 @@ internal fun StringBuilder.renderSetHelper(helper: CirSetHelper) {
 
 /**
  * ADR-224: `value is INugetBridgeable<T>` mints a bridged generic interface's own bridge. `owned`
- * is assigned only after the mint (ADR-135).
+ * is assigned only after the mint (ADR-135), through `Owning`.
  */
-private fun StringBuilder.appendBridgeableMint(minted: String) {
-  appendLine("            if (value is INugetBridgeable<T> bridgeable)")
-  appendLine("            {")
-  appendLine("                IntPtr ${minted}Bridge = bridgeable.MintBridge();")
-  appendLine("                owned = true;")
-  appendLine("                return ${minted}Bridge;")
-  appendLine("            }")
+private fun StringBuilder.appendBridgeableMint() {
+  appendLine("            if (value is INugetBridgeable<T> bridgeable) return Owning(bridgeable.MintBridge(), out owned);")
 }

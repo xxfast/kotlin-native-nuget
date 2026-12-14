@@ -103,7 +103,7 @@ class Tier1ErasedInterfaceIdentityTest {
       "the handle owner must be acquired between the probe and the lookup",
     )
     assertTrue(
-      "IntPtr bridged = HandleOf((object)value!, typeof(T));" in cs,
+      "return Owning(HandleOf((object)value!, typeof(T)), out owned);" in cs,
       "Wrap<T> bridge fallback",
     )
     assertFalse("to a Kotlin collection\")" in cs, "the old Wrap<T> throw must be gone")

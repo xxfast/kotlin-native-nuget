@@ -1,5 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardCirHandleScope
+
 internal fun StringBuilder.renderObject(obj: CirObject, held: CirBacking? = null) {
   renderDoc(obj.doc, generated = obj.remarks)
   appendLine("    public static class ${obj.name}")
@@ -180,15 +182,19 @@ private fun StringBuilder.renderValueClassCreateChecked(
   }
 
   renderDllImport(cls.constructorNativeImport(ctor))
+  val core: String = listOf(
+    call,
+    "if (error != IntPtr.Zero)",
+    "{",
+    "    throw NugetErrorNative.BuildException(error);",
+    "}",
+    "NugetErrorNative.ClearManagedFault();",
+    "return $returned;",
+  ).joinToString("\n") { line -> "            $line" }
   appendLine("        private static $helperType CreateChecked$suffix($paramStr)")
-  appendLine("        {")
-  appendLine("            $call")
-  appendLine("            if (error != IntPtr.Zero)")
-  appendLine("            {")
-  appendLine("                throw NugetErrorNative.BuildException(error);")
-  appendLine("            }")
-  appendLine("            NugetErrorNative.ClearManagedFault();")
-  appendLine("            return $returned;")
+  append("        {")
+  // ADR-245 decision 4: the handles the call names are declared before it and released after.
+  appendLine(forwardCirHandleScope(ctor.prelude, ctor.cleanup, core))
   appendLine("        }")
   appendLine()
   return paramStr

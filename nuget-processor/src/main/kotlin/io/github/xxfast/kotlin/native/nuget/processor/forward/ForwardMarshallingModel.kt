@@ -492,6 +492,9 @@ internal sealed interface BridgeType {
      *  [reason] says why (an argument the erased wire cannot read, a projection). The skip
      *  sentence quotes [reason], which no other refusal surfaces. */
     val isGenericRefusal: kotlin.Boolean = false,
+    /** ADR-245: [rendered] is a bound C# interface at a position no route marshals yet (a
+     *  `suspend` result, a `Flow` element), refused for the position and not the type. */
+    val isBoundInterfacePosition: kotlin.Boolean = false,
   ) : BridgeType
 
   /** A collection whose component type was lost during classification. */

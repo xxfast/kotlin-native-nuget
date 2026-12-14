@@ -646,13 +646,15 @@ internal fun warnDroppedForwardProperties(
         member = dropped.memberName,
       )
     } else if (dropped.boundInterface) {
+      // ADR-245 slice 2: a bound interface property binds, so the one left here is a getter with
+      // no `mint{Iface}Bridge` to hand a Kotlin implementation out through.
       ForwardDiagnostic(
-        kind = ForwardDiagnosticKind.SKIPPED_BOUND_TYPE_POSITION,
+        kind = ForwardDiagnosticKind.SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE,
         symbol = dropped.node,
         declaration = dropped.symbol,
-        reason = "the bound C# interface ${dropped.typeDescription} is not marshalled at a " +
-            "property position",
-        hint = ForwardPlanSkipReason.BOUND_INTERFACE_POSITION.diagnosticHint(),
+        reason = "its getter would return the bound C# interface ${dropped.typeDescription}, " +
+            "which Kotlin cannot implement",
+        hint = ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE.diagnosticHint(),
         owner = dropped.owner,
         member = dropped.memberName,
       )
@@ -1403,6 +1405,30 @@ internal fun warnRefusedLegacyRouteMembers(
           member, "$owner.${member.simpleName.asString()}", ownerDeclaration,
         )
       }
+      // ADR-245: `I<Name>` drops a member that awaits or emits a bound C# interface. Only that
+      // refusal is named here; the interface's other legacy refusals keep their existing owners.
+      iface.getAllFunctions()
+        .filter { method -> method.getVisibility() == Visibility.PUBLIC }
+        .forEach { method ->
+          val refusal: BridgeType.Unsupported = classifier.legacyRefusedReturnShape(method)
+            ?.second?.takeIf { it.isBoundInterfacePosition } ?: return@forEach
+          val declaration = "$owner.${method.simpleName.asString()}"
+          refusedDependency(
+            method, declaration, refusal, ForwardSkipPosition.RETURN, ownerDeclaration,
+          )?.let(::add)
+        }
+      iface.getAllProperties()
+        .filter { property -> property.getVisibility() == Visibility.PUBLIC }
+        .forEach { property ->
+          val refused: Pair<String, BridgeType.Unsupported?> =
+            classifier.legacyRefusedFlowElementShape(property.type.resolve()) ?: return@forEach
+          if (refused.second?.isBoundInterfacePosition != true) return@forEach
+          add(
+            refusedFlowProperty(
+              property, "$owner.${property.simpleName.asString()}", refused, ownerDeclaration,
+            ),
+          )
+        }
     }
     classes.forEach { cls ->
       val owner: String = cls.simpleName.asString()

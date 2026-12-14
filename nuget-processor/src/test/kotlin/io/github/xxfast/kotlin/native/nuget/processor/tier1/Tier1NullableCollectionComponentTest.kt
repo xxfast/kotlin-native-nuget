@@ -92,7 +92,11 @@ class Tier1NullableCollectionComponentTest {
     // typeof(int)) and a null `string` would reach nuget_wrap_string.
     assertContains(cs, "if (value == null) return IntPtr.Zero;")
     assertContains(cs, "var type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);")
-    assertContains(cs, "if (type == typeof(string)) return nuget_wrap_string((string)(object)value!);")
+    // ADR-245 slice 2: `owned` is reported through `Owning`, once the wrap export has returned.
+    assertContains(
+      cs,
+      "if (type == typeof(string)) return Owning(nuget_wrap_string((string)(object)value!), out owned);",
+    )
   }
 
   @Test
