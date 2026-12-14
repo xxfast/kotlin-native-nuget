@@ -215,6 +215,12 @@ private class CodeOnlyScan(private val text: String) {
 
 private const val INDENT_STEP: Int = 4
 
+/** The region holding the file's `#pragma warning disable` for the experimental id. */
+private const val PRAGMA_KEY: String = "helper:pragma.${KotlinWinRTContract.EXPERIMENTAL_ID}"
+
+/** C#: the warnings a use of an `[Obsolete]` type raises, with a message and without one. */
+private const val OBSOLETE_WARNINGS: String = "CS0618, CS0612"
+
 /** An interface bridge's own regions (`helper:bridge.<interface>`). */
 private const val BRIDGE_KEY: String = "helper:bridge."
 
@@ -239,6 +245,23 @@ private const val READ_BYTES_KEY: String = "helper:NugetMarshal.ReadBytes"
 /** Whether this region key holds part of the bytes machinery. */
 private fun String.isBytesKey(): Boolean =
   endsWith(BYTES_ARM_SUFFIX) || endsWith(BYTES_HELPER_KEY) || this == READ_BYTES_KEY
+
+/**
+ * Whether this region key holds part of the plain lambda machinery a `kotlin-winrt` delegate rides:
+ * a `KotlinFunc`/`KotlinAction` wrapper, a managed lambda adapter, or their imports.
+ */
+private fun String.isLambdaKey(): Boolean =
+  LAMBDA_KEY_PREFIXES.any { prefix -> startsWith(prefix) } ||
+    LAMBDA_KEY_SUFFIXES.any { suffix -> endsWith(suffix) }
+
+private val LAMBDA_KEY_PREFIXES: List<String> =
+  listOf("helper:KotlinFunc.", "helper:NugetFuncNative.", "helper:NugetManagedFunc.")
+
+private val LAMBDA_KEY_SUFFIXES: List<String> = listOf(".CirFuncHelper", ".CirFuncNativeHelper")
+
+/** A use of the plain lambda machinery: a wrapper, an adapter or the invoke imports, by name. */
+private val LAMBDA_USE: Regex =
+  Regex("""\bKotlin(?:Func|Action)\b|\bNugetManaged(?:Lambda|Func|Action)\b|\bNugetFuncNative\b""")
 
 /** A use of the bytes machinery: a mint, a read, a bytes import, or a `byte[]` at all. */
 private val BYTES_USE: Regex = Regex("""\b(?:CreateBytes|ReadBytes)\(|\bNugetBytesNative\.|\bbyte\[]""")
@@ -307,7 +330,7 @@ private class WinRTMemberPass(
     pragma()
     demoteGatedCrefs()
     val text: String = text()
-    return if ("NugetWinRT." in text) text.withHelper() else text
+    return (if ("NugetWinRT." in text) text.withHelper() else text).withObsoleteScoped()
   }
 
   /**
@@ -467,7 +490,12 @@ private class WinRTMemberPass(
     // nothing outside a `winrt` region uses it, it is Windows-only too, so the floor of a module
     // whose only bytes are a struct's is the floor of the same module without the struct.
     val bytes: Set<String> = regions.map { it.key }.filter { key -> key.isBytesKey() }.toSet()
-    if (bytes.isNotEmpty() && !usesBytesOnTheFloor(keys + bytes)) keys += bytes
+    if (bytes.isNotEmpty() && !usesOnTheFloor(keys + bytes, BYTES_USE)) keys += bytes
+    // ADR-245 decision 10 (#635 review 6): a delegate rides the lambda wrappers and the managed
+    // lambda adapters. When nothing outside a `winrt` region uses them, they are Windows-only
+    // too, by the same rule.
+    val lambdas: Set<String> = regions.map { it.key }.filter { key -> key.isLambdaKey() }.toSet()
+    if (lambdas.isNotEmpty() && !usesOnTheFloor(keys + lambdas, LAMBDA_USE)) keys += lambdas
     regions.filter { region -> !region.winrt && region.key in keys }.forEach { region ->
       replaced[region.open] = lines[region.open].replaceFirst(
         "$REGION_OPEN ",
@@ -477,12 +505,13 @@ private class WinRTMemberPass(
   }
 
   /**
-   * Whether a generated declaration the floor compiles uses the bytes machinery: outside every
+   * Whether a generated declaration the floor compiles uses what [use] finds: outside every
    * gated member, every `winrt` region, and every region under [windowsOnly]. The shared helpers
    * are not asked: they carry their own `byte[]` buffers (`KotlinTypeName`), and each one that
-   * reads bytes for a declaration's sake is there because that declaration names them.
+   * reads bytes for a declaration's sake is there because that declaration names them. The lambda
+   * machinery is asked the same way: its helpers name each other.
    */
-  private fun usesBytesOnTheFloor(windowsOnly: Set<String>): Boolean {
+  private fun usesOnTheFloor(windowsOnly: Set<String>, use: Regex): Boolean {
     val gated = BooleanArray(lines.size) { index -> covered[index] }
     fun gate(from: Int, until: Int) = (from until until).forEach { index -> gated[index] = true }
     bodies.flatMap { body -> body.members }.filter { it.gated }.forEach { gate(it.start, it.end) }
@@ -490,7 +519,7 @@ private class WinRTMemberPass(
       .forEach { gate(it.open, it.close + 1) }
     return lines.indices.any { index ->
       val line: String = lines[index]
-      !gated[index] && !isDoc(line) && !isMarker(line) && BYTES_USE.containsMatchIn(code[index])
+      !gated[index] && !isDoc(line) && !isMarker(line) && use.containsMatchIn(code[index])
     }
   }
 
@@ -767,7 +796,7 @@ private class WinRTMemberPass(
     }
     after.getOrPut(close) { mutableListOf() } += listOf(
       "",
-      regionOpen("", "helper:pragma.${KotlinWinRTContract.EXPERIMENTAL_ID}", winrt = true),
+      regionOpen("", PRAGMA_KEY, winrt = true),
       "#pragma warning disable ${KotlinWinRTContract.EXPERIMENTAL_ID}",
       REGION_CLOSE,
     )
@@ -778,6 +807,39 @@ private class WinRTMemberPass(
       before[index]?.let(::addAll)
       add(replaced[index] ?: line)
       after[index]?.let(::addAll)
+    }
+  }.joinToString("\n")
+
+  /**
+   * The obsolete warnings off inside every outermost `winrt` region and back on at its close.
+   * CsWinRT marks a deprecated SDK type `[Obsolete]`, and a member of any kind may name one:
+   * that is the author's choice, made in Kotlin, and the consumer's own use still warns in their
+   * code. Every WinRT spelling sits in a `winrt` region, so nothing outside one loses a warning
+   * (#635 review 7): an ordinary member over an obsolete managed type keeps its own.
+   */
+  private fun String.withObsoleteScoped(): String = buildList {
+    val open: ArrayDeque<Boolean> = ArrayDeque()
+    this@withObsoleteScoped.split('\n').forEach { line ->
+      val text: String = line.trim()
+      val indent: String = line.takeWhile { it == ' ' }
+      val outermost: Boolean = open.none { it }
+      when {
+        text.startsWith("$REGION_OPEN ") || text == REGION_ELSE -> {
+          val winrt: Boolean = text.startsWith("$REGION_OPEN $REGION_WINRT_TAG ") &&
+            !text.endsWith(" $PRAGMA_KEY")
+          open.addLast(winrt)
+          add(line)
+          if (winrt && outermost) add("$indent#pragma warning disable $OBSOLETE_WARNINGS")
+        }
+
+        text == REGION_CLOSE -> {
+          val winrt: Boolean = open.removeLastOrNull() == true
+          if (winrt && open.none { it }) add("$indent#pragma warning restore $OBSOLETE_WARNINGS")
+          add(line)
+        }
+
+        else -> add(line)
+      }
     }
   }.joinToString("\n")
 

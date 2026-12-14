@@ -1,6 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.exports
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinIdentifier
+import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinDelegateOf
 import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FileSpec
@@ -394,9 +395,14 @@ private fun StringBuilder.appendArgumentRefs(slot: ForwardBridgeSlot, indent: St
       // ADR-201 amendment: a Throwable crosses as its ADR-107 envelope, which C# reads (and
       // disposes) with `BuildException`. A null argument crosses as the null pointer, for a
       // String as for a Throwable (`null as Any` threw before C# was ever called).
+      // ADR-245 decision 10: a delegate hands C# its `invoke`, bound to the SAM object.
+      val delegate: Boolean = parameter.type.lambda?.delegate != null
       val boxed: (String) -> String = { value ->
-        if (parameter.type.throwable != null) "buildError($value, ::nugetMappedType)"
-        else "$value as Any"
+        when {
+          parameter.type.throwable != null -> "buildError($value, ::nugetMappedType)"
+          delegate -> "($value)::invoke as Any"
+          else -> "$value as Any"
+        }
       }
       // ADR-233: a boxed slot hands C# the value the plan's own result projection would.
       val box: BridgeType? = parameter.type.boxed
@@ -450,7 +456,10 @@ private fun StringBuilder.appendResultMarshalling(
         } else {
           appendLine("${indent}val ref = $call!!")
         }
-        appendLine("${indent}val value: ${slot.result.kotlin} = nugetUncheckedCast(ref.asStableRef<Any>().get())")
+        // ADR-245 decision 10: a delegate is the SAM constructor over the function C# minted.
+        val read: String = requireNotNull(slot.result.lambda)
+          .kotlinDelegateOf("nugetUncheckedCast(ref.asStableRef<Any>().get())")
+        appendLine("${indent}val value: ${slot.result.kotlin} = $read")
         appendLine("${indent}NugetHandles.release(ref)")
         appendLine("${indent}return value")
         return

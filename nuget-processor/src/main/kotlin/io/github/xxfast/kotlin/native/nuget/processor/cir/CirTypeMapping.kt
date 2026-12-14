@@ -294,7 +294,11 @@ internal class CollectionHelperTracker {
     // ADR-160 amendment: a planned lambda return needs its arity's `KotlinFunc`/`KotlinAction`
     // class and `NugetFunctionNative.Invoke{n}` import, which only the tracker declares.
     (plan.publicSignature.result.unwrapNullable() as? BridgeType.ReturnedLambda)?.let(::trackLambda)
-    plan.publicSignature.parameters.forEach { parameter -> trackCollection(parameter.type) }
+    plan.publicSignature.parameters.forEach { parameter ->
+      trackCollection(parameter.type)
+      // ADR-245 decision 10: a WinRT delegate parameter mints through its arity's wrapper too.
+      (parameter.type.unwrapNullable() as? BridgeType.ReturnedLambda)?.let(::trackLambda)
+    }
   }
 
   fun trackProperty(plan: ForwardPropertyPlan) {

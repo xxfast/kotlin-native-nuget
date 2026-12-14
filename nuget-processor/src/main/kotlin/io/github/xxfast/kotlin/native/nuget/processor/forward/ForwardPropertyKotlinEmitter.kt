@@ -105,7 +105,8 @@ private fun FileSpec.Builder.addGetter(plan: ForwardPropertyPlan, call: ForwardN
         val boxed: String = if (inner is BridgeType.Collection) {
           collectionResultProjection(access, inner, nullable = true)
         } else {
-          access
+          // ADR-245 decision 10: a delegate hands out its `invoke`.
+          type.kotlinFunctionOf(access)
         }
         builder.returns(cOpaquePointer.copy(nullable = true))
         builder.addCode(
@@ -203,7 +204,8 @@ private fun FileSpec.Builder.addGetter(plan: ForwardPropertyPlan, call: ForwardN
       // ADR-081: read side of a collection property whose component is a value class -- box a copy
       // projected to the underlying, the shape a C# per-element re-wrap can read.
       val boxed: String =
-        if (type is BridgeType.Collection) collectionResultProjection(access, type) else access
+        if (type is BridgeType.Collection) collectionResultProjection(access, type)
+        else type.kotlinFunctionOf(access)
       builder.returns(cOpaquePointer.copy(nullable = true))
       builder.addCode(handleBody(boxed, "errorOut"), nugetHandles, cOpaquePointerVar, nugetHandles)
     }
@@ -714,7 +716,7 @@ private fun inputLowering(type: BridgeType, name: String): String = when (type) 
     is BridgeType.TypeParameter -> typeParameterLowering(name, inner, nullable = true)
     // ADR-236: the borrowed lambda handle, read as the property's own function type.
     is BridgeType.ReturnedLambda ->
-      "if ($name == null) null else nugetUncheckedCast($name.asStableRef<Any>().get())"
+      "if ($name == null) null else ${inner.kotlinDelegateOf(kotlinFunctionRead(name))}"
     // ADR-077 sub-items 3/4: `?.let` re-wraps only a non-null wire value, matching the callable
     // parameter lowering in ForwardKotlinPlanEmitter.
     // ADR-079: a Primitive/Enum underlying takes the NullableDispatch route instead, whose `set`
@@ -770,7 +772,7 @@ private fun inputLowering(type: BridgeType, name: String): String = when (type) 
   // ADR-218: the box C# minted with `Wrap<T>` (or a borrowed wrapper's handle).
   is BridgeType.TypeParameter -> typeParameterLowering(name, type, nullable = false)
   // ADR-236: the borrowed lambda handle a C# `KotlinFunc` (Kotlin-made or C#-made) carries.
-  is BridgeType.ReturnedLambda -> "nugetUncheckedCast($name.asStableRef<Any>().get())"
+  is BridgeType.ReturnedLambda -> type.kotlinDelegateOf(kotlinFunctionRead(name))
   // ADR-077 sub-items 2/4: re-wrap the raw underlying wire value, re-running the value class's
   // own `init` validation, exactly like the callable parameter lowering in
   // ForwardKotlinPlanEmitter.

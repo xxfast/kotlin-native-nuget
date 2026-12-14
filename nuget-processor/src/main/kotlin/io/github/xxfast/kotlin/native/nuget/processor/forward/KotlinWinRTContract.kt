@@ -41,6 +41,15 @@ internal object KotlinWinRTContract {
   /** The `guidSignature` prefix of a struct, `struct(<WinRT name>;<field>;...)` (slice 8). */
   const val STRUCT_PREFIX: String = "struct("
 
+  /** The `guidSignature` prefix of a delegate, `delegate({<IID>})`: no name (slice 9). */
+  const val DELEGATE_PREFIX: String = "delegate("
+
+  /**
+   * The interface every projected delegate, a `fun interface`, extends. The runtime jar's generic
+   * `EventHandler<T>` and `TypedEventHandler<S, R>` extend it with no annotation at all.
+   */
+  const val PROJECTED_DELEGATE: String = "$RUNTIME_PACKAGE.WinRTProjectedDelegate"
+
   /**
    * The interface a struct's `Metadata` companion implements: `layout.sizeBytes`, `read` and
    * `write` over a [RAW_ADDRESS]. An API contract marker (`struct(...Contract;)`) has none.

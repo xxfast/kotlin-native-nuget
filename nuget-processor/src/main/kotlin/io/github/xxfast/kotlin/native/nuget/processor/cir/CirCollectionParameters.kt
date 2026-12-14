@@ -18,6 +18,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyOptionalArgu
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShapes
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isLegacyDefaulted
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpDelegateHandle
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGive
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveNullable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpReleaseUnsent
@@ -557,7 +558,7 @@ internal fun legacyWireParameter(
   // Only a bare `byte[]` or interface is a C# reference type; a struct or `Nullable<T>` is not.
   val declared: BridgeType = shape.declared.unwrapNullable()
   val reference: Boolean = declared == BridgeType.ByteArray || declared is BridgeType.Interface ||
-    declared is BridgeType.BoundInterface
+    declared is BridgeType.BoundInterface || declared is BridgeType.ReturnedLambda
   fun scalar(nativeType: String, argument: String): CirParameter = CirParameter(
     name,
     type = public,
@@ -643,6 +644,12 @@ internal fun legacyWireParameter(
       }
       scalar("IntPtr", give).copy(boundTransfer = CirBoundTransfer(give, inner.wire))
     }
+    // ADR-245 decision 10: the function C# mints over the delegate, as a synchronous parameter
+    // passes it. Kotlin keeps the function it reads before the launch; the wrapper is a temporary.
+    is BridgeType.ReturnedLambda -> {
+      tracker?.lambdaArities?.add(inner.arity)
+      scalar(KOTLIN_HANDLE, inner.csharpDelegateHandle(value, nullable, named ?: name))
+    }
     BridgeType.Unit,
     BridgeType.Char,
     is BridgeType.Throwable,
@@ -651,7 +658,6 @@ internal fun legacyWireParameter(
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,

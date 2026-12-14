@@ -305,7 +305,9 @@ internal fun ForwardBridgeTypeClassifier.legacyParameterShape(
   // ADR-105's rewrite, applied here for the same reason the planner applies it at a parameter
   // position: a sealed base crosses as the handle its arms do, and Kotlin discriminates. The
   // `viaDiscriminator` flag only matters for C# reconstruction, which a parameter never does.
-  val classified: BridgeType = classify(type).sealedAsHandle()
+  // ADR-245 decision 10 (#635 review 12): a `kotlin-winrt` delegate crosses here as it does at a
+  // synchronous parameter, on its lambda handle ([legacyWireShape]).
+  val classified: BridgeType = classify(type).winrtDelegateOrSelf().sealedAsHandle()
   // ADR-245: a value class over a bound type (`Reel`, `FeedBox`) has no legacy lowering; its
   // underlying's own wire is the plan route's. Refused by the wire it holds, so it is named.
   classified.valueClassBoundRefusal(expanded)?.let { refusal ->
@@ -423,6 +425,9 @@ internal fun legacyWireShape(classified: BridgeType): ForwardLegacyParameterShap
     is BridgeType.Interface -> true
     // ADR-238: a bound C# interface, on the plan route's fresh transfer GCHandle.
     is BridgeType.BoundInterface -> true
+    // ADR-245 decision 10: a delegate's minted function handle, read before the launch. A plain
+    // lambda keeps the per-call callback shape.
+    is BridgeType.ReturnedLambda -> inner.delegate != null
     is BridgeType.ValueClass -> inner.qualifiedName != "kotlin.Result" &&
       ForwardValueClassView(classified).planned.isLegacyWireUnderlying()
     BridgeType.Unit,
@@ -437,7 +442,6 @@ internal fun legacyWireShape(classified: BridgeType): ForwardLegacyParameterShap
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,
-    is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol,
     is BridgeType.RawKSType,
     is BridgeType.Unsupported,

@@ -119,6 +119,58 @@ private fun StringBuilder.appendReleaseThunk(what: String) {
   appendLine()
 }
 
+/**
+ * #635 review 3: the fewest arguments whose reads are claimed. Kotlin retains every argument
+ * before the call, and with two or more a first read that throws (a closed runtime class, a value
+ * class whose `init` C# re-runs) would strand the rest. With one or none the adapter keeps its
+ * shipped text, as a bridge slot does (`claimsPayloads`).
+ */
+private const val CLAIMED_ARITY: Int = 2
+
+/** The claim and the release an adapter of [CLAIMED_ARITY] or more reads its arguments through. */
+private fun StringBuilder.appendClaimHelpers(marshal: String) {
+  appendLine("        /// <summary>Reads one argument, zeroing its slot first so a later release skips it.</summary>")
+  appendLine("        protected static T Claim<T>(IntPtr* args, int index)")
+  appendLine("        {")
+  appendLine("            IntPtr handle = args[index];")
+  appendLine("            args[index] = IntPtr.Zero;")
+  appendLine("            return $marshal.FromHandle<T>(handle);")
+  appendLine("        }")
+  appendLine()
+  appendLine("        /// <summary>Releases every argument no read reached.</summary>")
+  appendLine("        protected static void ReleaseUnread(IntPtr* args, int arity)")
+  appendLine("        {")
+  appendLine("            for (int index = 0; index < arity; index++)")
+  appendLine("            {")
+  appendLine("                if (args[index] == IntPtr.Zero) continue;")
+  appendLine("                $marshal.Dispose(args[index]);")
+  appendLine("                args[index] = IntPtr.Zero;")
+  appendLine("            }")
+  appendLine("        }")
+  appendLine()
+}
+
+/** `Call` with each argument claimed before its read; [invoke] is the delegate call statement. */
+private fun StringBuilder.appendClaimedCall(arity: Int, invoke: (String) -> String) {
+  val call: String = (0 until arity).joinToString(", ") { index -> "a$index" }
+  val statement: String = invoke(call)
+  appendLine("        internal override IntPtr Call(IntPtr* args)")
+  appendLine("        {")
+  appendLine("            try")
+  appendLine("            {")
+  (0 until arity).forEach { index ->
+    appendLine("                T${index + 1} a$index = Claim<T${index + 1}>(args, $index);")
+  }
+  appendLine("                $statement")
+  if (!statement.startsWith("return")) appendLine("                return IntPtr.Zero;")
+  appendLine("            }")
+  appendLine("            finally")
+  appendLine("            {")
+  appendLine("                ReleaseUnread(args, $arity);")
+  appendLine("            }")
+  appendLine("        }")
+}
+
 /** The plain adapters: one shared base and a `Func`/`Action` adapter per [arities] entry. */
 internal fun StringBuilder.renderManagedLambdaAdapters(
   libraryName: String,
@@ -134,6 +186,11 @@ internal fun StringBuilder.renderManagedLambdaAdapters(
   appendResultHelper(libraryName, marshal)
   appendLine("        internal abstract IntPtr Call(IntPtr* args);")
   appendLine()
+  // A keyed region, as each adapter is: a producer with no arity of two renders none, and the
+  // superset staging gates what only one producer has by its key.
+  if (arities.any { arity -> arity >= CLAIMED_ARITY }) {
+    region("        ", "helper:NugetManagedFunc.claim") { appendClaimHelpers(marshal) }
+  }
   appendLine("        internal static IntPtr Mint(int arity, NugetManagedLambda target, bool unit)")
   appendLine("        {")
   appendLine("            IntPtr key = GCHandle.ToIntPtr(GCHandle.Alloc(target));")
@@ -175,7 +232,11 @@ internal fun StringBuilder.renderManagedLambdaAdapters(
     appendLine()
     appendLine("        internal NugetManagedFunc($func fn) { _fn = fn; }")
     appendLine()
-    appendLine("        internal override IntPtr Call(IntPtr* args) => Result(_fn($args));")
+    if (arity >= CLAIMED_ARITY) {
+      appendClaimedCall(arity) { call -> "return Result(_fn($call));" }
+    } else {
+      appendLine("        internal override IntPtr Call(IntPtr* args) => Result(_fn($args));")
+    }
     appendLine("    }")
     appendLine()
     val action: String = managedPlainDelegate(arity, unit = true)
@@ -185,11 +246,15 @@ internal fun StringBuilder.renderManagedLambdaAdapters(
     appendLine()
     appendLine("        internal NugetManagedAction($action fn) { _fn = fn; }")
     appendLine()
-    appendLine("        internal override IntPtr Call(IntPtr* args)")
-    appendLine("        {")
-    appendLine("            _fn($args);")
-    appendLine("            return IntPtr.Zero;")
-    appendLine("        }")
+    if (arity >= CLAIMED_ARITY) {
+      appendClaimedCall(arity) { call -> "_fn($call);" }
+    } else {
+      appendLine("        internal override IntPtr Call(IntPtr* args)")
+      appendLine("        {")
+      appendLine("            _fn($args);")
+      appendLine("            return IntPtr.Zero;")
+      appendLine("        }")
+    }
     appendLine("    }")
     appendLine()
   }
