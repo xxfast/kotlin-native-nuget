@@ -1,6 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isBlittableWinRTStruct
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtSignature
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.symbol.ClassKind
@@ -446,6 +448,13 @@ internal fun classifyMutableStateFlowElement(elementType: KSType?): MutableState
       )
 
     classDeclaration.isValueClass() -> valueClassElement(classDeclaration, qualifiedName)
+
+    // ADR-245 decision 9: a WinRT struct is a C# struct with no handle; it writes as its own box,
+    // through its gated `Boxers` row, as a WinRT enum does.
+    classDeclaration.isKotlinWinRTStruct() ->
+      MutableStateFlowElement.Boxed(
+        listOf(expanded.makeNotNullable().forwardKotlinArgumentSpelling()), nullable = false,
+      )
 
     // ADR-208: a closed generic instantiation (`Box<String>`, a generic sealed `Outcome<Int>`)
     // is an object handle like any other class, read at its applied spelling.
@@ -1450,6 +1459,10 @@ private fun mintedStateFlowWrite(type: BridgeType, nullable: Boolean): CirStateF
     },
   )
 }
+
+/** ADR-245 decision 9: a blittable `kotlin-winrt` struct, by its `struct(...)` signature. */
+internal fun KSClassDeclaration.isKotlinWinRTStruct(): Boolean =
+  winrtSignature()?.let { signature -> isBlittableWinRTStruct(signature) } == true
 
 /** ADR-245 decision 7: a `kotlin-winrt` enum, by the runtime interface every one implements. */
 internal fun KSClassDeclaration.isKotlinWinRTEnum(): Boolean = superTypes.any { reference ->

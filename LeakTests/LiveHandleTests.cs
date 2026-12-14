@@ -8743,6 +8743,18 @@ public class LiveHandleTests
         });
     }
 
+    // A map entry whose value fails its null guard after its `PawPrint` key's bytes handle is
+    // minted: the entry never reaches `CreateMap`, so the projection releases the key itself.
+    [Fact]
+    public void ValueClassOverByteArray_RefusedMapEntry_ReleasesItsKey()
+    {
+        AssertNoLeak(() =>
+        {
+            Assert.Throws<ArgumentNullException>(() => Furcoat.FurcoatSample.OwnersByPaw(
+                new Dictionary<Furcoat.PawPrint, string> { [new Furcoat.PawPrint(new byte[] { 1 })] = null! }));
+        });
+    }
+
     [Fact]
     public void ValueClassOverCollection_ParamReturnAndElement_ReturnsToBaseline()
     {

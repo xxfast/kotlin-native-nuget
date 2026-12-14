@@ -242,7 +242,7 @@ So: one `net10.0` content folder with `#if` gates serves every consumer; the pac
 [range in] kotlin saw 400000250 (expect 400000250)
 ```
 
-Size of the struct set (verified, `grep` over the `winrt-projections-windows-sdk:10.0.19041.0` sources): 52 distinct `struct(` signatures (52 struct types; the 121 under "Signature counts" below is a different grep, **inferred** to count every `struct(` occurrence, nested members and repeats included; not re-run); exactly one carries a `string` field (`Windows.Storage.Search.SortEntry;string;b1`); none carries `DateTime`, `HResult` or `EventRegistrationToken`.
+Size of the struct set (corrected in slice 8, measured over the `winrt-projections-windows-sdk:10.0.19041.0` projection): 121 `struct(` signatures = 91 value structs + 30 API contract markers (no fields, no adapter). The earlier "52 distinct" count was wrong. Three value structs carry a string field (`SortEntry`, `StorePackageUpdateStatus`, `AccessListEntry`), not one. `ProfileUsage` holds a nested `DateTime`, which CsWinRT widens to a 16-byte `DateTimeOffset`, so the struct is 16 bytes in Kotlin and 24 in C#; `HttpProgress` also differs in size. 5 of the 91 are non-blittable and skip (`ProfileUsage`, `StorePackageUpdateStatus`, `AccessListEntry`, `SortEntry`, `HttpProgress`). The ABI-twin route is closed: the 2.x `ABI.*` twin works, but the 3.0 twin cannot be referenced at compile time and boxing one in crashes on 3.0.
 
 **CsWinRT shapes (verified, reflection in `host5`, 2.x).**
 
@@ -363,7 +363,7 @@ Setup:
   ```
 
   `WindowsRuntimeType` is `@Retention(RUNTIME) @Target(CLASS) annotation class WindowsRuntimeType(val guidSignature: String = "")` in `io.github.composefluent.winrt.runtime` (`WinRTProjectionAnnotations.kt:28-32`).
-- **Signature counts** in the projection: 2,927 `rc(`, 1,278 `enum(`, 121 `struct(`, 57 `delegate(`.
+- **Signature counts** in the projection: 2,927 `rc(`, 1,278 `enum(`, 121 `struct(` (91 value structs and 30 API contract markers), 57 `delegate(`.
 - **Pointer API:**
   - `interface IWinRTObject { val nativeObject: ComObjectReference }`
   - `ComObjectReference.pointer: RawComPtr` is borrowed.
@@ -698,7 +698,7 @@ Owner stand-in answers (coordinator, round 4):
 Still open, with a recommendation:
 
 17. **The `kotlinx-metadata-klib` dependency** (0.0.6, last release) in the plugin. Recommendation: accept, behind `KotlinWinRTContract` and the version guard, with a ProjectBuilder test that reads the pinned projection klib; post the #32 ask so a future `name` on `@WindowsRuntimeType` can retire it.
-18. **Struct blittability for `b1`/`c2`**: excluded from the whitelist conservatively. Recommendation: spike one `b1` struct in slice 8 and widen if it round-trips.
+18. **Struct blittability for `b1`/`c2`**: resolved in slice 8. `b1` is admitted (one byte on both sides, round-tripped by `BandwidthStatistics`). `c2` and `g16` stay out (never spiked; no SDK struct needs them).
 19. **The new task's name**, `nugetStageInterop`: a task name is public surface once shipped. Recommendation: confirm against the `nuget*` task names in slice 3 (the 0.9.0 lesson: survey the closest analogue, not the first).
 20. **Slice 2's two shared-C# fixes** (boxer `owned` order, the GCHandle sibling `finally`) change `Interop.cs` for every package with a bound interface, WinRT or not. Recommendation: accept; both are bug fixes (a host abort, a `GCHandle` leak) independent of WinRT.
 21. **One extra P/Invoke per `Any` read** in a Windows-TFM consumer of a WinRT package (the probe runs before the `switch`). Recommendation: accept; the alternative (probe only on the `OBJECT` tag) reads a WinRT collection as a Kotlin list.

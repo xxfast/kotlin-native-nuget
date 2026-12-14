@@ -5,8 +5,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticFlowM
 import io.github.xxfast.kotlin.native.nuget.processor.forward.matchedByTypeAtAny
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtTryUnboxExport
-import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumBoxExport
-import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumUnboxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtValueBoxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtValueUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticFlowOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.staticFlowRouteMembers
 import com.google.devtools.ksp.symbol.ClassKind
@@ -1322,6 +1322,8 @@ internal fun translate(
   val boxesAsync: Boolean = (asyncCallbacks + flowSources + tracker.asyncPlainCallbacks)
     .any { type -> type.boxesIntoKotlin() } || bridgeAsyncBoxes(bridgeAsyncPlans) ||
     bridgeWrapsOwned(bridgeAsyncPlans)
+  // ADR-245 decision 9: a struct's erased rows read and write its bytes handle.
+  if (classifier.winrtValues.any { value -> value.winrtStruct }) tracker.needsBytes = true
   val helpers: MutableList<CirDeclaration> = mutableListOf(
     CirMarshalHelper(
       context.libraryName,
@@ -1376,13 +1378,14 @@ internal fun translate(
             .map { type -> type.csharpType }.distinct(),
         )
       },
-      winrtEnums = classifier.winrtEnums.map { enum ->
-        CirWinRTEnum(
-          csharpType = enum.csharpType,
-          kotlinName = enum.qualifiedName,
-          raw = enum.underlying.forwardPublicCsharpType(),
-          boxEntry = context.symbols.winrtEnumBoxExport(enum),
-          unboxEntry = context.symbols.winrtEnumUnboxExport(enum),
+      winrtValues = classifier.winrtValues.map { value ->
+        CirWinRTValue(
+          csharpType = value.csharpType,
+          kotlinName = value.qualifiedName,
+          raw = if (value.winrtStruct) "IntPtr" else value.underlying.forwardPublicCsharpType(),
+          boxEntry = context.symbols.winrtValueBoxExport(value),
+          unboxEntry = context.symbols.winrtValueUnboxExport(value),
+          struct = value.winrtStruct,
         )
       },
     ),

@@ -25,7 +25,7 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
   val mentioned: Boolean = lines.any { line -> spellings.any { spelling -> spelling.mentionedIn(line) } }
   // The `Any` arms call `NugetWinRT` for every type the classifier reached, which a member that
   // then skipped may be the only one to name: the helper comes with them all the same.
-  if (!mentioned && "NugetWinRT." !in this) return this
+  if (!mentioned && lines.none { line -> "NugetWinRT." in line.codeOnly() }) return this
   // A generated type gated for naming a WinRT type (`Reel` over `MediaSource`, then `OuterReel`
   // over `Reel`) is one itself to every declaration that names it: gathered again with its
   // spelling, to a fixpoint, before anything is wrapped.
@@ -40,18 +40,19 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
 }
 
 /**
- * ADR-245 decision 7: each of [enums]' erased rows (its `helper:winrtEnum.*` regions) only when a
- * member this file renders names the enum. The classifier records an enum as it classifies it, so
- * a member skipped for another of its types records one too, wherever the enum sits in it; its
- * rows would name a type the consumer's projection may lack, for a member the consumer never got.
- * So `Any` carries an enum only where a bound member names it. A skip remark names the skipped
- * member's types by their Kotlin names, never this `global::` spelling, so it never counts.
+ * ADR-245 decisions 7 and 9: each of [values]' erased rows (its `helper:winrtValue.*` regions)
+ * only when a member this file renders names the enum or struct. The classifier records a value
+ * as it classifies it, so a member skipped for another of its types records one too, wherever the
+ * value sits in it; its rows would name a type the consumer's projection may lack, for a member
+ * the consumer never got. So `Any` carries an enum or struct only where a bound member names it.
+ * A skip remark names the skipped member's types by their Kotlin names, never this `global::`
+ * spelling, so it never counts.
  */
-internal fun String.withoutUnboundWinRTEnums(enums: List<CirWinRTEnum>): String {
-  if (enums.isEmpty()) return this
-  val keys: Set<String> = enums.map { enum -> enum.regionKey }.toSet()
+internal fun String.withoutUnboundWinRTValues(values: List<CirWinRTValue>): String {
+  if (values.isEmpty()) return this
+  val keys: Set<String> = values.map { value -> value.regionKey }.toSet()
   val lines: List<String> = split('\n')
-  // The enum region each line sits in, or null outside every one. They hold no nested region.
+  // The value region each line sits in, or null outside every one. They hold no nested region.
   var inside: String? = null
   val owners: List<String?> = lines.map { line ->
     val text: String = line.trim()
@@ -64,18 +65,153 @@ internal fun String.withoutUnboundWinRTEnums(enums: List<CirWinRTEnum>): String 
     owner
   }
   val named: List<String> = lines.filterIndexed { index, _ -> owners[index] == null }
-  val bound: Set<String> = enums
-    .filter { enum -> named.any { line -> enum.csharpType.mentionedIn(line) } }
-    .map { enum -> enum.regionKey }
+  val bound: Set<String> = values
+    .filter { value -> named.any { line -> value.csharpType.mentionedIn(line) } }
+    .map { value -> value.regionKey }
     .toSet()
   if (bound == keys) return this
-  return lines.filterIndexed { index, _ -> owners[index].let { it == null || it in bound } }
-    .joinToString("\n")
+  val kept: List<String> =
+    lines.filterIndexed { index, _ -> owners[index].let { it == null || it in bound } }
+  // ADR-245 decision 9: a struct's rows are why the bytes machinery is there at all. With no
+  // struct bound and nothing else reading bytes, it goes with them: the module renders as it
+  // would without the struct, on every platform.
+  val structBound: Boolean = values.any { value -> value.struct && value.regionKey in bound }
+  val unusedBytes: Boolean = values.any { value -> value.struct } && !structBound
+  return (if (unusedBytes) kept.withoutUnusedBytes() else kept).joinToString("\n")
+}
+
+/**
+ * These lines without their bytes regions ([isBytesKey]), unless a line outside every shared
+ * helper's region uses the bytes machinery ([BYTES_USE]): those helpers carry their own `byte[]`
+ * buffers, and each one that reads bytes for a declaration's sake is there because the
+ * declaration names them.
+ */
+private fun List<String>.withoutUnusedBytes(): List<String> {
+  val open: ArrayDeque<String> = ArrayDeque()
+  // The keys of the regions around each line, its own markers included.
+  val around: List<List<String>> = map { line ->
+    val text: String = line.trim()
+    when {
+      text.startsWith("$REGION_OPEN ") -> {
+        val words: List<String> = text.removePrefix(REGION_OPEN).trim().split(Regex("\\s+"))
+        val name: String = words
+          .firstOrNull { word -> word != REGION_WINRT_TAG && !word.startsWith("abi:") }
+          .orEmpty()
+        open.addLast(name)
+        open.toList()
+      }
+
+      text == REGION_ELSE -> open.also { it.addLast("else") }.toList()
+      text == REGION_CLOSE -> open.toList().also { open.removeLastOrNull() }
+      else -> open.toList()
+    }
+  }
+  val used: Boolean = indices.any { index ->
+    around[index].none { key -> key.startsWith(HELPER_KEY) } &&
+      !this[index].trimStart().startsWith("///") &&
+      BYTES_USE.containsMatchIn(this[index].codeOnly())
+  }
+  if (used) return this
+  return filterIndexed { index, _ -> around[index].none { key -> key.isBytesKey() } }
 }
 
 private fun String.pattern(): Regex = Regex(Regex.escape(this) + "(?!\\w)")
 
-private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchIn(line)
+private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchIn(line.codeOnly())
+
+/**
+ * This line with every string and char literal's contents blanked, so a literal that spells a
+ * WinRT type (`const string Example = "global::Windows.Graphics.SizeInt32"`) never reads as naming
+ * it. An interpolated string's holes stay: they are code. The scan stops at a `//` comment, kept
+ * as it stands. A generated literal never spans lines (`KotlinConstValue` escapes every new-line),
+ * so one line is the whole scan.
+ */
+internal fun String.codeOnly(): String =
+  if ('"' !in this && '\'' !in this) this else CodeOnlyScan(this).run()
+
+private class CodeOnlyScan(private val text: String) {
+  private val out = StringBuilder(text.length)
+  private var at = 0
+
+  fun run(): String {
+    code(inHole = false)
+    return out.toString()
+  }
+
+  /** Code to the end, or to the `}` closing an interpolation hole when [inHole]. */
+  private fun code(inHole: Boolean) {
+    var depth = 0
+    while (at < text.length) {
+      val char: Char = text[at]
+      val prefix: Int = stringPrefix()
+      when {
+        char == '/' && text.startsWith("//", at) -> {
+          out.append(text, at, text.length)
+          at = text.length
+        }
+
+        char == '\'' || char == '"' ->
+          literal(char, verbatim = false, interpolated = false, prefix = 0)
+        prefix > 0 -> {
+          val marks: String = text.substring(at, at + prefix)
+          literal('"', verbatim = '@' in marks, interpolated = '$' in marks, prefix = prefix)
+        }
+
+        char == '}' && inHole && depth == 0 -> return
+        else -> {
+          if (char == '{') depth++
+          if (char == '}') depth--
+          out.append(char)
+          at++
+        }
+      }
+    }
+  }
+
+  /** The length of a `$`/`@` run that opens a string here (`$"`, `@"`, `$@"`), else 0. */
+  private fun stringPrefix(): Int {
+    var end: Int = at
+    while (end < text.length && (text[end] == '$' || text[end] == '@')) end++
+    return if (end > at && end < text.length && text[end] == '"') end - at else 0
+  }
+
+  private fun literal(quote: Char, verbatim: Boolean, interpolated: Boolean, prefix: Int) {
+    out.append(text, at, at + prefix + 1)
+    at += prefix + 1
+    while (at < text.length) {
+      val char: Char = text[at]
+      val next: Char? = text.getOrNull(at + 1)
+      when {
+        !verbatim && char == '\\' -> blank(2)
+        verbatim && char == quote && next == quote -> blank(2)
+        char == quote -> {
+          out.append(char)
+          at++
+          return
+        }
+
+        interpolated && (char == '{' || char == '}') && next == char -> blank(2)
+        interpolated && char == '{' -> {
+          out.append(char)
+          at++
+          code(inHole = true)
+          if (at < text.length) {
+            out.append(text[at])
+            at++
+          }
+        }
+
+        else -> blank(1)
+      }
+    }
+  }
+
+  private fun blank(count: Int) {
+    val end: Int = minOf(at + count, text.length)
+    repeat(end - at) { out.append(' ') }
+    at = end
+  }
+}
 
 private const val INDENT_STEP: Int = 4
 
@@ -88,6 +224,25 @@ private const val BRIDGE_HELPER_KEY: String = "CirBridgeHelper"
 /** A statement-level arm that reaches the bridge machinery, with an `else` arm beside it. */
 private const val BRIDGE_ARM_SUFFIX: String = ".bridge"
 
+/** Every shared helper's region (`helper:NugetMarshal.ReadBytes`, `helper:usings`, ...). */
+private const val HELPER_KEY: String = "helper:"
+
+/** A statement-level arm that reads or writes a `byte[]` (`helper:NugetMarshal.Wrap.bytes`). */
+private const val BYTES_ARM_SUFFIX: String = ".bytes"
+
+/** The region holding `NugetBytesNative`, the bytes handle's own imports. */
+private const val BYTES_HELPER_KEY: String = ".CirBytesHelper"
+
+/** The region holding `NugetMarshal.ReadBytes` and `CreateBytes`. */
+private const val READ_BYTES_KEY: String = "helper:NugetMarshal.ReadBytes"
+
+/** Whether this region key holds part of the bytes machinery. */
+private fun String.isBytesKey(): Boolean =
+  endsWith(BYTES_ARM_SUFFIX) || endsWith(BYTES_HELPER_KEY) || this == READ_BYTES_KEY
+
+/** A use of the bytes machinery: a mint, a read, a bytes import, or a `byte[]` at all. */
+private val BYTES_USE: Regex = Regex("""\b(?:CreateBytes|ReadBytes)\(|\bNugetBytesNative\.|\bbyte\[]""")
+
 private val TYPE_KEYWORDS: Regex = Regex("""\b(class|struct|interface|enum|record)\b""")
 
 private val IDENTIFIER: Regex = Regex("""@?[A-Za-z_]\w*""")
@@ -98,6 +253,9 @@ private class WinRTMemberPass(
   private val rootNamespace: String,
 ) {
   private val patterns: List<Regex> = spellings.map { spelling -> spelling.pattern() }
+
+  /** Each line with its literals blanked ([codeOnly]): what every reference test reads. */
+  private val code: List<String> = lines.map { line -> line.codeOnly() }
 
   /** Lines already inside a `winrt` region (`ComUnboxers`, a COM box): never wrapped again. */
   private val covered: BooleanArray = coveredLines()
@@ -278,7 +436,7 @@ private class WinRTMemberPass(
         (chunk.start until chunk.end).mapNotNull { index ->
           val region: KeyedRegion = statementRegion(chunk, index) ?: return@mapNotNull null
           val line: String = lines[index]
-          val calls: Boolean = (qualified + siblings).any { it.containsMatchIn(line) }
+          val calls: Boolean = (qualified + siblings).any { it.containsMatchIn(code[index]) }
           region.key.takeIf { calls && !covered[index] && !isDoc(line) }
         }
       }
@@ -305,11 +463,34 @@ private class WinRTMemberPass(
       keys += regions.map { it.key }
         .filter { key -> key.endsWith(BRIDGE_HELPER_KEY) || key.endsWith(BRIDGE_ARM_SUFFIX) }
     }
+    // ADR-245 decision 9: a struct mints and reads its bytes through the bytes machinery. When
+    // nothing outside a `winrt` region uses it, it is Windows-only too, so the floor of a module
+    // whose only bytes are a struct's is the floor of the same module without the struct.
+    val bytes: Set<String> = regions.map { it.key }.filter { key -> key.isBytesKey() }.toSet()
+    if (bytes.isNotEmpty() && !usesBytesOnTheFloor(keys + bytes)) keys += bytes
     regions.filter { region -> !region.winrt && region.key in keys }.forEach { region ->
       replaced[region.open] = lines[region.open].replaceFirst(
         "$REGION_OPEN ",
         "$REGION_OPEN $REGION_WINRT_TAG ",
       )
+    }
+  }
+
+  /**
+   * Whether a generated declaration the floor compiles uses the bytes machinery: outside every
+   * gated member, every `winrt` region, and every region under [windowsOnly]. The shared helpers
+   * are not asked: they carry their own `byte[]` buffers (`KotlinTypeName`), and each one that
+   * reads bytes for a declaration's sake is there because that declaration names them.
+   */
+  private fun usesBytesOnTheFloor(windowsOnly: Set<String>): Boolean {
+    val gated = BooleanArray(lines.size) { index -> covered[index] }
+    fun gate(from: Int, until: Int) = (from until until).forEach { index -> gated[index] = true }
+    bodies.flatMap { body -> body.members }.filter { it.gated }.forEach { gate(it.start, it.end) }
+    regions.filter { it.winrt || it.key in windowsOnly || it.key.startsWith(HELPER_KEY) }
+      .forEach { gate(it.open, it.close + 1) }
+    return lines.indices.any { index ->
+      val line: String = lines[index]
+      !gated[index] && !isDoc(line) && !isMarker(line) && BYTES_USE.containsMatchIn(code[index])
     }
   }
 
@@ -409,7 +590,7 @@ private class WinRTMemberPass(
    */
   private fun references(chunk: Chunk, pattern: Regex): Boolean =
     (chunk.start until chunk.end).any { index ->
-      val line: String = lines[index]
+      val line: String = code[index]
       // The head declares the chunk's own name; only what follows it (parameters) can call.
       val read: String = if (index == chunk.head) line.substringAfter(chunk.name, "") else line
       val inCode: Boolean = !covered[index] && !isDoc(line)
@@ -436,7 +617,7 @@ private class WinRTMemberPass(
     val head: String = lines[chunk.head]
     // An `extension(...)` block takes no attribute (CS7014): each member inside it does.
     val experimental: List<Pair<Int, Int>> = when {
-      isExtern(chunk) || patterns.none { it.containsMatchIn(head) } ->
+      isExtern(chunk) || patterns.none { it.containsMatchIn(code[chunk.head]) } ->
         emptyList()
       !isExtensionHead(head) -> listOf(chunk.head to indent)
       else -> {
@@ -503,7 +684,8 @@ private class WinRTMemberPass(
   private fun mentions(start: Int, end: Int): Boolean = (start until end).any { index ->
     val line: String = lines[index]
     val inCode: Boolean = !covered[index] && !isDoc(line) && !isMarker(line)
-    val namesWinRT: Boolean = "NugetWinRT." in line || patterns.any { it.containsMatchIn(line) }
+    val read: String = code[index]
+    val namesWinRT: Boolean = "NugetWinRT." in read || patterns.any { it.containsMatchIn(read) }
     inCode && namesWinRT
   }
 

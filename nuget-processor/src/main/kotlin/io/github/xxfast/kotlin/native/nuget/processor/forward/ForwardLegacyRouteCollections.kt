@@ -1133,7 +1133,7 @@ internal fun BridgeType.ObjectHandle.constructedType(): String = constructType ?
  */
 internal fun ForwardLegacyReturnShape.ValueClass.legacyValueClassRead(handle: String): String {
   val read: String =
-    if (type.csharpEnum) "NugetMarshal.FromHandle<${type.csharpType}>($handle)"
+    if (type.isWinRTValue) "NugetMarshal.FromHandle<${type.csharpType}>($handle)"
     else "${type.csharpType}.NugetUnbox($handle)"
   return if (nullable) "$handle == IntPtr.Zero ? (${type.csharpType}?)null : $read" else read
 }
@@ -1604,7 +1604,7 @@ internal fun ForwardBridgeTypeClassifier.legacyFlowElementShape(
   // ADR-240: a value class with no box pair crosses on its innermost underlying's wire. ADR-245
   // decision 7: so does a `kotlin-winrt` enum, whose C# spelling no `Plain` element can name.
   if (valueClass != null && expanded.arguments.isEmpty() &&
-    (valueClass.csharpEnum || !valueClass.hasErasedCrossing() && valueClass.isLegacyWireResult())
+    (valueClass.isWinRTValue || !valueClass.hasErasedCrossing() && valueClass.isLegacyWireResult())
   ) {
     return ForwardLegacyFlowElementShape.Wire(classify(expanded))
   }

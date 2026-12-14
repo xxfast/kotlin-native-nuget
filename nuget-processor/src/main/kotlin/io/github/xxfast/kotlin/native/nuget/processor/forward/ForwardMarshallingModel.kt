@@ -301,7 +301,23 @@ internal sealed interface BridgeType {
      * compile error a missed site would otherwise be.
      */
     val csharpEnum: Boolean = false,
-  ) : BridgeType
+    /**
+     * ADR-245 decision 9: a blittable `kotlin-winrt` struct (`class SizeInt32(...)` with a
+     * `Metadata : NativeStructAdapter` companion), carried as an ADR-235 WIRE view over
+     * [BridgeType.ByteArray]: its ABI bytes, written and read by `Metadata` in Kotlin and by
+     * `MemoryMarshal` in C#, where [csharpType] is the CsWinRT struct. A field, as [csharpEnum] is:
+     * every position a value class over `ByteArray` reaches it reaches, through the four edges of
+     * `ForwardValueClassView` and the erased rows, and a missed site spells a property neither
+     * struct has, which does not compile.
+     */
+    val winrtStruct: Boolean = false,
+  ) : BridgeType {
+    /**
+     * A CsWinRT type rather than a generated record struct: no `NugetBox`/`NugetUnbox`, so an
+     * erased position reads and writes it through its gated `Factories` and `Boxers` rows.
+     */
+    val isWinRTValue: kotlin.Boolean get() = csharpEnum || winrtStruct
+  }
 
   /**
    * ADR-151: `kotlin.ByteArray`, surfacing in C# as `byte[]` (and `ByteArray?` as `byte[]?`).

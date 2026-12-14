@@ -48,9 +48,21 @@ internal fun collectionCreateArgument(
       val keyType: String = componentWireCsharpType(key, csharpType)
       val valueType: String = componentWireCsharpType(value, csharpType)
       val lambda: String = lambdaParameter(depth)
-      "$SELECT($name, $lambda => new KeyValuePair<$keyType, $valueType>(" +
-          "${componentWireExpression("$lambda.Key", key, csharpType, depth, root)}, " +
-          "${componentWireExpression("$lambda.Value", value, csharpType, depth, root)}))"
+      val keyWire: String = componentWireExpression("$lambda.Key", key, csharpType, depth, root)
+      val valueWire: String =
+        componentWireExpression("$lambda.Value", value, csharpType, depth, root)
+      // A key that mints a handle (bytes, a struct's bytes, a nested collection) is minted before
+      // the value's own guard or nested build runs; a throw there never reaches `CreateMap`, whose
+      // fill loop is what releases a pair's handles, so the key is released here. A key is never
+      // nullable at an input (ADR-083), so a minted one is never null.
+      if (keyType == "IntPtr" && valueWire != "$lambda.Value") {
+        val minted = "${lambda}Key"
+        "$SELECT($name, $lambda => { IntPtr $minted = $keyWire; " +
+          "try { return new KeyValuePair<IntPtr, $valueType>($minted, $valueWire); } " +
+          "catch { NugetMapNative.Dispose($minted); throw; } })"
+      } else {
+        "$SELECT($name, $lambda => new KeyValuePair<$keyType, $valueType>($keyWire, $valueWire))"
+      }
     }
   }
 
@@ -146,7 +158,10 @@ private fun componentReadExpression(
   // ADR-235: a WIRE value class element is read as its bare underlying, then wrapped.
   val wire: BridgeType.ValueClass? = (component as? BridgeType.ValueClass)?.wireOrNull()
   if (wire != null) {
-    return "new ${csharpType(wire)}(${componentReadExpression(handle, wire.underlying, csharpType, depth)})"
+    val read: String = componentReadExpression(handle, wire.underlying, csharpType, depth)
+    // ADR-245 decision 9: a CsWinRT struct is read from its bytes, never constructed.
+    if (wire.winrtStruct) return "NugetWinRT.FromBytes<${csharpType(wire)}>($read)"
+    return "new ${csharpType(wire)}($read)"
   }
   // ADR-099: a nested component's box IS the inner collection's own handle, so the read recurses
   // through the `ReadList`/`ReadSet`/`ReadMap` helpers. They are helpers rather than inlined loops
@@ -298,6 +313,13 @@ private fun componentWireExpression(
     // A reference-typed underlying refuses `default(V)` in the unwrap itself, as above.
     val view = ForwardValueClassView(component)
     val underlying: BridgeType = view.chain.last().underlying
+    // ADR-245 decision 9: a nullable struct's bytes are minted from its present value only, read
+    // once; the bytes arm's `== null` test would read them twice, through a nullable C# cannot see.
+    if (view.isNullable && view.chain.last().winrtStruct) {
+      val present: String =
+        ForwardValueClassView(component.unwrapNullable()).csharpUnwrap("$access.Value", null)
+      return "$access.HasValue ? NugetMarshal.CreateBytes($present) : (IntPtr?)null"
+    }
     return componentWireExpression(
       view.csharpUnwrap(access, parameter = null),
       if (view.isNullable) BridgeType.Nullable(underlying) else underlying,

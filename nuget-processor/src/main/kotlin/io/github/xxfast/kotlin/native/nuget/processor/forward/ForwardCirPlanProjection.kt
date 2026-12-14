@@ -197,7 +197,7 @@ internal object ForwardCirPlanProjection {
   private fun ForwardCallablePlan.wireBoxBody(nativeName: String): String {
     val parameters: List<ForwardPublicParameter> = publicSignature.parameters
     val prelude: List<ForwardCirHandleStep> =
-      parameters.mapNotNull { parameter -> parameter.optionalPrelude() } +
+      parameters.flatMap { parameter -> parameter.optionalPrelude() } +
         parameters.unwrapped().zip(parameters).mapNotNull { (parameter, declared) ->
           dataValuePrelude(parameter)
             ?: bytesPrelude(parameter)
@@ -628,7 +628,7 @@ internal object ForwardCirPlanProjection {
   private fun ForwardCallablePlan.constructorPrelude(
     inputs: List<ForwardPublicParameter>,
   ): List<ForwardCirHandleStep> =
-    inputs.mapNotNull { parameter -> parameter.optionalPrelude() } +
+    inputs.flatMap { parameter -> parameter.optionalPrelude() } +
       inputs.unwrapped().zip(inputs).mapNotNull { (parameter, declared) ->
         dataValuePrelude(parameter)
           ?: bytesPrelude(parameter)
@@ -807,14 +807,16 @@ internal object ForwardCirPlanProjection {
     // (`int?`, `Mood?`, ...) type and minted flag; the value slot carries only the inner type.
     val publicReceiver: ForwardPublicParameter = plan.publicSignature.receiver
       ?: ForwardPublicParameter(receiver.name, receiver.transfer.type)
-    val receiverType: String = publicReceiver.type.csharpType()
+    // ADR-245 decision 9: a struct receiver is spelled as the struct and unwrapped to its bytes.
+    val receiverDeclared: BridgeType = publicReceiver.view?.declared ?: publicReceiver.type
+    val receiverType: String = receiverDeclared.csharpType()
     val receiverParam = CirParameter(
       publicReceiverName.csharpParameterName(),
       receiverType,
       receiver.wireType.csharpType(),
       // ADR-034: `int?` is `Nullable<int>`, a distinct C# signature from `int`, so the ADR-095
       // `Int` / `Int?` receiver twin must not be normalized into a collision.
-      isReferenceType = publicReceiver.type.isCSharpReferenceType(),
+      isReferenceType = receiverDeclared.isCSharpReferenceType(),
       // A non-null `String` receiver is read through its null guard by the generic renderer too.
       nativeArgumentExpression = if (publicReceiver.type == BridgeType.String) {
         nonNullStringOrThrow(publicReceiverName.csharpParameterName())
@@ -837,6 +839,7 @@ internal object ForwardCirPlanProjection {
     // same `receiver._handle`, value-class unwrap, and `receiver?._handle ?? IntPtr.Zero`.
     val receiverInput = ForwardPublicParameter(
       publicReceiverName, publicReceiver.type, hasValueSlot = publicReceiver.hasValueSlot,
+      view = publicReceiver.view,
     )
     val result: CirResultProjection = plan.resultProjection(
       nativeName = nativeName,
@@ -1105,17 +1108,20 @@ internal object ForwardCirPlanProjection {
   private fun ForwardPublicParameter.optionalValue(): ForwardPublicParameter =
     copy(name = optionalLocal, default = null)
 
-  private fun ForwardPublicParameter.optionalPrelude(): ForwardCirHandleStep? {
-    val view: ForwardValueClassView? = view
-    if (view != null) {
-      // A `default(V)` receiver is refused without a `nameof`: the caller passed no such parameter.
-      val named: String? = csharpName.takeIf { it != VALUE_CLASS_SELF }
-      val local = "var ${viewValue().csharpName} = ${view.csharpUnwrap(csharpName, named)};"
-      return ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
-    }
-    if (!isOptional) return null
-    val local = "var ${optionalValue().csharpName} = $csharpName.Value;"
-    return ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
+  private fun ForwardPublicParameter.optionalPrelude(): List<ForwardCirHandleStep> {
+    fun step(local: String): ForwardCirHandleStep =
+      ForwardCirHandleStep(flat = local, declarations = listOf(local), statement = "")
+    val optional: ForwardCirHandleStep? =
+      step("var ${optionalValue().csharpName} = $csharpName.Value;").takeIf { isOptional }
+    val view: ForwardValueClassView = view ?: return listOfNotNull(optional)
+    // A `default(V)` receiver is refused without a `nameof`: the caller passed no such parameter.
+    val named: String? = csharpName.takeIf { it != VALUE_CLASS_SELF }
+    // An `Optional<V?>` unwraps the value it carries, read into its local first.
+    val source: String = if (isOptional) optionalValue().csharpName else csharpName
+    return listOfNotNull(
+      optional,
+      step("var ${viewValue().csharpName} = ${view.csharpUnwrap(source, named)};"),
+    )
   }
 
   /** ADR-164: [parameters] as the preludes and cleanups see them, each `Optional<T>` unwrapped. */
@@ -1809,7 +1815,7 @@ internal object ForwardCirPlanProjection {
     val exit = CirBodyExit(tryNames, publicSignature.resultView)
     val prelude: List<ForwardCirHandleStep> =
       parameters.mapNotNull { parameter -> callbackNullGuard(parameter) } +
-          parameters.mapNotNull { parameter -> parameter.optionalPrelude() } +
+          parameters.flatMap { parameter -> parameter.optionalPrelude() } +
           parameters.unwrapped().zip(parameters).mapNotNull { (parameter, declared) ->
             dataValuePrelude(parameter)
               ?: bytesPrelude(parameter)

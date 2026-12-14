@@ -825,7 +825,11 @@ internal class ForwardPropertyPlanner(
     // protocol and drops below exactly as before.
     // ADR-238: a star-projected receiver (`Bindle<*>`, `List<*>`) synthesizes a block parameter.
     val receiverType: BridgeType = classifier.classifyReceiver(receiver).sealedAsHandle()
-    val supportedReceiver: Boolean = receiverType.isSupportedReceiver()
+    // ADR-245 decision 9: a WinRT struct receiver crosses as its bytes, as an extension function's
+    // does. Its declared type still keys the symbol, the shadow checks and the C# block.
+    val receiverView: ForwardValueClassView? = receiverType.winrtStructViewOrNull()
+    val plannedReceiver: BridgeType = receiverView?.planned ?: receiverType
+    val supportedReceiver: Boolean = plannedReceiver.isSupportedReceiver()
     // ADR-133 amendment: the receiver spelled with its enclosing chain (`Aviary.Perch`), in the
     // plan symbol and -- lowercased and `_`-joined by `nativePrefix()` -- in the entry point. The
     // symbol is spelled once, by [extensionPropertySymbol]; both renderers look the plan back up
@@ -920,7 +924,7 @@ internal class ForwardPropertyPlanner(
     return propertyPlan(
       symbol = symbol,
       position = ForwardPropertyPosition.EXTENSION,
-      receiver = ForwardPropertyReceiver.Value(receiverType),
+      receiver = ForwardPropertyReceiver.Value(plannedReceiver, receiverView),
       prop = prop,
       getExport = symbols.extension(prop, receiverPrefix, "get_${toCName(name)}", taken),
       setExport = symbols.extension(prop, receiverPrefix, "set_${toCName(name)}", taken),
