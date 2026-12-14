@@ -1,5 +1,6 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
 import io.github.xxfast.kotlin.native.nuget.processor.nonNullStringOrThrow
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.symbol.ClassKind
@@ -1341,6 +1342,9 @@ internal fun lambdaTypeArgumentDiagnostic(
  */
 internal fun KSClassDeclaration.writesAsOwnBox(): Boolean {
   if (typeParameters.isNotEmpty()) return true
+  // ADR-245 decision 7: a `kotlin-winrt` enum is a C# enum with no underlying property to unwrap;
+  // it is written as its own box, through its gated `Boxers` row.
+  if (isKotlinWinRTEnum()) return true
   val underlying: KSType = primaryConstructor?.parameters?.singleOrNull()?.type?.resolve()
     ?.expandAliases() ?: return false
   val declaration: KSDeclaration = underlying.declaration
@@ -1445,4 +1449,9 @@ private fun mintedStateFlowWrite(type: BridgeType, nullable: Boolean): CirStateF
       "if (${v}Owned && ${v}Box != IntPtr.Zero) NugetMarshal.Dispose(${v}Box); GC.KeepAlive($v);"
     },
   )
+}
+
+/** ADR-245 decision 7: a `kotlin-winrt` enum, by the runtime interface every one implements. */
+internal fun KSClassDeclaration.isKotlinWinRTEnum(): Boolean = superTypes.any { reference ->
+  reference.resolve().declaration.qualifiedName?.asString() in KotlinWinRTContract.ENUM_VALUES
 }

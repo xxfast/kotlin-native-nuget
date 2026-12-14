@@ -31,7 +31,7 @@ internal object Tier1DependencyLibrary {
    * `admit(...)` cannot be told apart inside a single-file jar. Mirrors
    * [Tier1Harness.run]'s own single-file/multi-file pair.
    */
-  fun compile(sources: Map<String, String>): File {
+  fun compile(sources: Map<String, String>, dependencies: List<File> = emptyList()): File {
     val workDir: File = Files.createTempDirectory("nuget-tier1-dep-").toFile()
     val sourceDir: File = workDir.resolve("src").apply { mkdirs() }
     val sourceFiles: List<File> = sources.map { (fileName, source) ->
@@ -45,7 +45,9 @@ internal object Tier1DependencyLibrary {
       destination = jarFile.absolutePath
       // Issue #487: coroutines too, so a dependency fixture can declare a `Flow` member the way
       // the real `:test-models` klib does.
-      classpath = listOf(Tier1Classpath.kotlinStdlib, Tier1Classpath.kotlinxCoroutinesCore)
+      // A fixture may extend another dependency jar (a projection over the WinRT runtime stubs).
+      classpath = (listOf(Tier1Classpath.kotlinStdlib, Tier1Classpath.kotlinxCoroutinesCore) +
+        dependencies)
         .joinToString(File.pathSeparator) { it.absolutePath }
       noStdlib = true
       noReflect = true

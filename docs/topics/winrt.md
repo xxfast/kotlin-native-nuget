@@ -125,6 +125,71 @@ that only a `net10.0-windows10.0.<build>.0` consumer satisfies. `net10.0` on any
 ones. A WinRT member on a class the other targets also have (`expect`/`actual`) is gated alone;
 the rest of the class stays. See [`winrt { }`](nuget-dsl.md#winrt-superset).
 
+## Enums
+
+A `kotlin-winrt` enum crosses as the CsWinRT enum at every position, as a cast in both directions and never a wrapper. It is experimental and Windows-only like the rest. That covers properties, constructor parameters, parameters and returns, nullable ones, `List`, `Set` and `Map` (nullable elements too), `suspend`, `Flow` in and out, `StateFlow`, `MutableStateFlow`, `Result`, `Any`, lambdas both ways, and a stored listener.
+
+```kotlin
+class Checkup(var verdict: ChainValidationResult) {
+  var attributes: FileAttributes = FileAttributes.Normal
+
+  fun fromRaw(raw: Int): ChainValidationResult = ChainValidationResult(raw)
+  fun combine(first: FileAttributes, second: FileAttributes): FileAttributes = first or second
+  fun history(): List<ChainValidationResult> =
+    listOf(ChainValidationResult.Success, ChainValidationResult.Revoked, ChainValidationResult(99))
+}
+```
+
+```C#
+public global::Windows.Security.Cryptography.Certificates.ChainValidationResult FromRaw(int raw)
+// ... Native_FromRaw(...) then:
+return (global::Windows.Security.Cryptography.Certificates.ChainValidationResult)(nativeResult);
+```
+
+A flags enum such as `FileAttributes` (`u4`) crosses as a `uint`-backed enum and keeps combined bits. A raw value with no name survives both ways: `checkup.FromRaw(99)` is `(ChainValidationResult)99`. A data class with an enum component stays an ordinary handle; only its enum member is Windows-only. A value class over an enum binds too. Bit 31 of a flags enum survives every position, `Any`, a list and a `Flow` included.
+
+`Any` carries a `kotlin-winrt` enum as the C# enum only where a bound member of the module names that enum; otherwise it arrives as an opaque Kotlin object. A runtime class or interface crosses `Any` as itself once the module reaches any WinRT type.
+
+Three enum shapes skip: an enum missing from the plugin's name table (`SKIPPED_WINRT_UNNAMED_TYPE`), one outside the Windows SDK projection such as `Microsoft.UI.Xaml.Visibility` (`SKIPPED_WINRT_UNDECLARED_PROJECTION`), and one without an `Int` or `UInt` `abiValue` (`SKIPPED_WINRT_UNSUPPORTED_SHAPE`; no Windows SDK enum has that shape). If the name table and the enum's own `@WindowsRuntimeType` signature disagree, the build fails with an error naming both names.
+
+## WinRT failures
+
+A WinRT failure thrown in Kotlin reaches C# as the exception CsWinRT gives a C# caller of the same API, on every branch, the plain `net10.0` floor included. The exception carries Kotlin's message (not the one CsWinRT would format), `HResult` set to the code, and the cause chain as inner exceptions; a mapped cause keeps the chain below it. The Kotlin type and stack trace are in `Data["KotlinType"]` and `Data["KotlinStackTrace"]`. This holds for a sync member, `suspend` and `Flow`. A stale restricted error info left on the thread is never consulted, and a non-failure code (0, 1) stays the generic `KotlinException`.
+
+A reference Kotlin released itself (`WinRTObjectDisposedException`, no code) is treated as `RO_E_CLOSED`. A WinRT failure as the cause of an `IllegalStateException` is a `KotlinInvalidOperationException` whose `InnerException` is the mapped one.
+
+| HRESULT | C# exception |
+|---|---|
+| `RO_E_CLOSED` 0x80000013 | `ObjectDisposedException` |
+| `E_BOUNDS` 0x8000000B | `ArgumentOutOfRangeException` |
+| 0x8000000C, 0x8000000D, 0x8000000E, 0x80000018, 0x80073D54, 0x80131509 | `InvalidOperationException` |
+| 0x80004003 | `NullReferenceException` |
+| 0x80004001 | `NotImplementedException` |
+| 0x80070005 | `UnauthorizedAccessException` |
+| 0x80070057 | `ArgumentException` |
+| 0x80004002 | `InvalidCastException` |
+| 0x8007000E | `OutOfMemoryException` |
+| 0x80070032 | `NotSupportedException` |
+| 0x80070216 | `ArithmeticException` |
+| 0x800700CE | `PathTooLongException` |
+| 0x80070002 | `FileNotFoundException` |
+| 0x80070026 | `EndOfStreamException` |
+| 0x80070003 | `DirectoryNotFoundException` |
+| 0x800703E9 | `StackOverflowException` |
+| 0x8007000B | `BadImageFormatException` |
+| 0x800704C7 | `OperationCanceledException` |
+| 0x800705B4 | `TimeoutException` |
+| any other failure code, such as 0x8007139F | `COMException`, code kept in `HResult` |
+
+The list follows CsWinRT's own mapping, minus its XAML-specific codes.
+
+```C#
+var stream = new InMemoryRandomAccessStream();
+stream.Dispose();
+var thrown = Assert.Throws<ObjectDisposedException>(() => Faults.SizeOf(stream));
+// thrown.HResult == 0x80000013
+```
+
 ## Ownership and identity
 
 Each crossing hands over one reference and the receiving side releases it, also when a later
@@ -187,7 +252,7 @@ Assert.Same(tray, pantry.Echo(tray));
 
 The class has to expose the interface on its COM vtable. A parameterless `[WinRTExposedType]` does not; the `partial` class above does.
 
-If Kotlin is handed a C# object that does not implement the interface, the call throws a `KotlinException` in C# instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released. The exception is a `StateFlow` value read or a held `MutableStateFlow` or `MutableSharedFlow` acquire that takes an interface argument or receiver: a failed query there still aborts the host.
+If Kotlin is handed a C# object that does not implement the interface, the call throws an `InvalidCastException` in C# (`E_NOINTERFACE`, with the Kotlin exception attached) instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released. The exception is a `StateFlow` value read or a held `MutableStateFlow` or `MutableSharedFlow` acquire that takes an interface argument or receiver: a failed query there still aborts the host.
 
 Kotlin may keep a C# implementation it was given, so each crossing holds one COM reference, owned by the Kotlin wrapper, until Kotlin's garbage collector runs.
 

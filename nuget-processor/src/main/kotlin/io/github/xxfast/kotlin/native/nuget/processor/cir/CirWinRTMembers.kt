@@ -39,6 +39,40 @@ internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: Stri
   }
 }
 
+/**
+ * ADR-245 decision 7: each of [enums]' erased rows (its `helper:winrtEnum.*` regions) only when a
+ * member this file renders names the enum. The classifier records an enum as it classifies it, so
+ * a member skipped for another of its types records one too, wherever the enum sits in it; its
+ * rows would name a type the consumer's projection may lack, for a member the consumer never got.
+ * So `Any` carries an enum only where a bound member names it. A skip remark names the skipped
+ * member's types by their Kotlin names, never this `global::` spelling, so it never counts.
+ */
+internal fun String.withoutUnboundWinRTEnums(enums: List<CirWinRTEnum>): String {
+  if (enums.isEmpty()) return this
+  val keys: Set<String> = enums.map { enum -> enum.regionKey }.toSet()
+  val lines: List<String> = split('\n')
+  // The enum region each line sits in, or null outside every one. They hold no nested region.
+  var inside: String? = null
+  val owners: List<String?> = lines.map { line ->
+    val text: String = line.trim()
+    val opened: String? = text.takeIf { inside == null && it.startsWith("$REGION_OPEN ") }
+      ?.substringAfterLast(' ')
+      ?.takeIf { key -> key in keys }
+    if (opened != null) inside = opened
+    val owner: String? = inside
+    if (opened == null && text == REGION_CLOSE) inside = null
+    owner
+  }
+  val named: List<String> = lines.filterIndexed { index, _ -> owners[index] == null }
+  val bound: Set<String> = enums
+    .filter { enum -> named.any { line -> enum.csharpType.mentionedIn(line) } }
+    .map { enum -> enum.regionKey }
+    .toSet()
+  if (bound == keys) return this
+  return lines.filterIndexed { index, _ -> owners[index].let { it == null || it in bound } }
+    .joinToString("\n")
+}
+
 private fun String.pattern(): Regex = Regex(Regex.escape(this) + "(?!\\w)")
 
 private fun String.mentionedIn(line: String): Boolean = pattern().containsMatchIn(line)

@@ -12,6 +12,9 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.retainHandleExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundBoxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.boundUnboxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.PrimitiveKind
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumBoxExport
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtEnumUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.handleOutExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinTakeExpression
 import io.github.xxfast.kotlin.native.nuget.processor.forward.managedExceptionLowering
@@ -176,4 +179,42 @@ internal fun FileSpec.Builder.addWinRTAnyExports(
       .addCode(kotlinWinRTAdoptAny("pointer", types).joinToString("\n", postfix = "\n"))
       .build(),
   )
+}
+
+/**
+ * ADR-245 decision 7: the two exports a `kotlin-winrt` enum needs at an erased position (a
+ * collection's `Any`, a `Flow`, a `Result`, a lambda). The box takes the raw value and keeps the
+ * enum itself behind a Kotlin handle; the unbox reads a Kotlin handle (borrowed: the C# caller
+ * disposes it) and hands back the raw value C# casts to its enum.
+ */
+internal fun FileSpec.Builder.addWinRTEnumBoxExports(
+  enums: Collection<BridgeType.ValueClass>,
+  symbols: ForwardSymbolTable,
+) {
+  enums.forEach { enum ->
+    val unsigned: Boolean = enum.underlying == BridgeType.Primitive(PrimitiveKind.UINT)
+    val raw = if (unsigned) UInt::class else Int::class
+    val owner = ForwardExportOwnerTag(symbol = enum.qualifiedName, role = "winrt enum box")
+    val box: String = symbols.winrtEnumBoxExport(enum)
+    addFunction(
+      FunSpec.builder("export_$box")
+        .addAnnotation(cNameAnnotation(box, owner))
+        .addParameter("value", raw)
+        .returns(cOpaquePointer)
+        .addCode("return NugetHandles.retain(${enum.qualifiedName}(value))\n")
+        .build(),
+    )
+    val unbox: String = symbols.winrtEnumUnboxExport(enum)
+    addFunction(
+      FunSpec.builder("export_$unbox")
+        .addAnnotation(cNameAnnotation(unbox, owner.copy(role = "winrt enum unbox")))
+        .addParameter("handle", cOpaquePointer)
+        .returns(raw)
+        .addCode(
+          "return (handle.asStableRef<Any>().get() as ${enum.qualifiedName})" +
+            ".${enum.underlyingPropertyName}\n",
+        )
+        .build(),
+    )
+  }
 }

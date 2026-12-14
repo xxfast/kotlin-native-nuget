@@ -118,6 +118,13 @@ internal object Tier1CinteropStub {
       get() = 0L
       set(_) {}
 
+    // ADR-245 decision 7: a `u4` flags enum's nullable return writes its `UInt` raw value.
+    class UIntVar : COpaquePointerVar()
+
+    var UIntVar.value: UInt
+      get() = 0u
+      set(_) {}
+
     @Suppress("UNCHECKED_CAST")
     fun <T : COpaquePointer> COpaquePointer.reinterpret(): T = this as T
 

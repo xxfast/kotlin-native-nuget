@@ -182,6 +182,8 @@ private fun componentReadExpression(
   } else {
     raw
   }
+  // ADR-245 decision 7: a CsWinRT enum has no constructor; its wire value is cast to it.
+  if (component.csharpEnum) return "(${csharpType(component)})$raw"
   return "new ${csharpType(component)}($argument)"
 }
 
@@ -313,6 +315,8 @@ private fun componentWireExpression(
   // ordinal needs the explicit conditional because the `(int)` cast is not itself lifted. A
   // guarded underlying keeps null as null and refuses only a PRESENT default.
   return when {
+    // ADR-245 decision 7: the lifted cast keeps a null element null.
+    valueClass.csharpEnum -> "(${valueClass.underlying.forwardPublicCsharpType()}?)$access"
     isEnum -> "$access == null ? (int?)null : (int)$access.Value.$property"
     valueClass.hasNullDefault() ->
       "$access.HasValue ? ${valueClass.underlyingCs("$access.Value", null)} : null"

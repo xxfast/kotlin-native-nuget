@@ -267,9 +267,10 @@ internal enum class ForwardDiagnosticKind(
    *  so no WinRT name, and so no C# spelling, is known for it. */
   SKIPPED_WINRT_UNNAMED_TYPE(ForwardDiagnosticSeverity.WARNING),
 
-  /** ADR-245 decision 13: a WinRT kind or position a later slice carries: an interface, enum,
-   *  struct, delegate or generic WinRT type, a module's own `kotlin-winrt` object, or a value
-   *  class over a runtime class at an erased or extension position. */
+  /** ADR-245 decision 13: a WinRT kind or position a later slice carries: a struct, delegate or
+   *  generic WinRT type, an interface with no `TYPE_HANDLE` or wrap, an enum with no `Int` or
+   *  `UInt` `abiValue`, a module's own `kotlin-winrt` object, or a value class over a runtime
+   *  class at an erased or extension position. */
   SKIPPED_WINRT_UNSUPPORTED_SHAPE(ForwardDiagnosticSeverity.WARNING),
 
   /** ADR-245 decision 6: a WinRT type outside the Windows SDK projection a
@@ -1663,11 +1664,12 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "in its place"
 
   ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE ->
-    "a WinRT runtime class or interface crosses at every position a Kotlin class does; WinRT " +
-        "enums, structs and delegates, a generic WinRT type, an interface kotlin-winrt projects " +
-        "with no TYPE_HANDLE or wrap (IClosable), and a value class over a runtime class at a " +
-        "suspend, Flow, Result, Any or extension position come in later releases. expose the " +
-        "runtime class or interface itself instead"
+    "a WinRT runtime class, interface or enum crosses at every position a Kotlin class does; " +
+        "WinRT structs and delegates, a generic WinRT type, an interface kotlin-winrt projects " +
+        "with no TYPE_HANDLE or wrap (IClosable), an enum projected without an Int or UInt " +
+        "abiValue, and a value class over a runtime class at a suspend, Flow, Result, Any or " +
+        "extension position come in later releases. expose the runtime class, interface or " +
+        "enum itself instead"
 
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +

@@ -649,7 +649,7 @@ internal object ForwardCirPropertyProjection {
         "Forward CIR property projection has no value-class reconstruction for $underlying",
       )
     }
-    return "new ${type.forwardPublicCsharpType()}($inner)"
+    return type.csharpConstruct(inner)
   }
 
   private fun legacyGetter(
@@ -1062,7 +1062,6 @@ internal object ForwardCirPropertyProjection {
       // (a C# null ships the null pointer). The old `else -> name` fell through here and passed
       // the struct where the native import expects the wire type (CS1503 in generated code).
       is BridgeType.ValueClass -> {
-        val prop: String = value.underlyingPropertyName.replaceFirstChar { it.uppercase() }
         val nullable: Boolean = this is BridgeType.Nullable && !nonNull
         // A String or handle underlying refuses `default(V)` in the unwrap itself. The nullable
         // spelling keeps null as the null pointer and refuses only a PRESENT default, which `?.`
@@ -1073,8 +1072,7 @@ internal object ForwardCirPropertyProjection {
         val unwrapped: String = when {
           guarded && nullable -> value.underlyingCs("$name.Value", parameter)
           guarded -> value.underlyingCs(name, parameter)
-          nullable -> "$name?.$prop"
-          else -> "$name.$prop"
+          else -> value.csharpUnderlyingAccess(name, nullable)
         }
         when (value.underlying) {
           is BridgeType.Enum -> "(int)$unwrapped"
