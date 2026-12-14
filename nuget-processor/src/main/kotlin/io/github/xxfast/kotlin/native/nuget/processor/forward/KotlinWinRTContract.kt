@@ -32,6 +32,46 @@ internal object KotlinWinRTContract {
   /** The `guidSignature` prefix of a runtime class, the one kind slice 4 crosses. */
   const val RUNTIME_CLASS_PREFIX: String = "rc("
 
+  /** The `guidSignature` prefix of an interface (its IID alone, no name; slice 6). */
+  const val INTERFACE_PREFIX: String = "{"
+
+  /** An interface companion's IID, the interface a CCW answers `QueryInterface` for. */
+  const val IID: String = "IID"
+
+  /**
+   * Kotlin: an owned pointer for [IID] of any value of an interface type, from a CCW for a Kotlin
+   * implementation or the object's own reference for a projected one (it unwraps those first);
+   * `close()` on the temporary releases only its own reference (ADR-245 decision 8, spiked).
+   */
+  const val CREATE_CCW: String = "$RUNTIME_PACKAGE.ComWrappersSupport.createCCWForObject"
+
+  /**
+   * Kotlin: Kotlin's own object behind a borrowed pointer, a CCW's original or a cached wrapper,
+   * or `null`. A typed `wrap` alone always answers a new proxy (spiked in slice 6). The
+   * projection's `MarshalInterface.of(...).fromAbi` does the same lookup, but its fallback also
+   * iterates the type registry, one more reader of maps kotlin-winrt 0.1.0 writes without a lock.
+   */
+  const val FIND_OBJECT: String = "$RUNTIME_PACKAGE.ComWrappersSupport.findObject"
+
+  /**
+   * Kotlin: an owned reference for an interface IID, queried off a borrowed [UNKNOWN_REFERENCE].
+   */
+  const val ACQUIRE_INTERFACE: String = "$RUNTIME_PACKAGE.acquireInterfaceReference"
+
+  /**
+   * Kotlin: borrowed (`preventReleaseOnDispose = true`) over a received pointer, it takes no
+   * reference of its own. [ACQUIRE_BORROWED] queries an owned `IInspectable` that nothing closes
+   * (closing it would close the interface reference queried off it), so it held one more reference
+   * per crossing until Kotlin's collector ran (counted in slice 6: 100 for 50 crossings, now 50).
+   */
+  const val UNKNOWN_REFERENCE: String = "$RUNTIME_PACKAGE.IUnknownReference"
+
+  /** Kotlin: a received pointer as the `RawComPtr` [UNKNOWN_REFERENCE] takes. */
+  const val TO_COM_PTR: String = "$RUNTIME_PACKAGE.PlatformAbi.toRawComPtr"
+
+  /** The companion members an interface needs to cross; `IClosable` has neither. */
+  val INTERFACE_MEMBERS: List<String> = listOf("TYPE_HANDLE", "IID", "wrap")
+
   /** The prefix every Windows SDK name carries; any other namespace needs a declared projection. */
   const val WINDOWS_NAMESPACE: String = "Windows."
 
@@ -70,15 +110,47 @@ internal object KotlinWinRTContract {
 
   /** The schema line `nugetExtractWinRTNames` writes first (`NugetWinRTNameTableTest` pins it). */
   const val NAME_TABLE_HEADER: String = "# knnuget-winrt-names 1"
+
+  /** The reason token for a type the pinned C# references do not make public. */
+  const val ABSENT_REASON: String = "ABSENT"
+
+  /**
+   * Review of #632: every reason token a name table row's fourth field may carry, each marking a
+   * type the consumer's C# projection cannot name, whatever its kind, to what it means. Add a
+   * token here and teach the plugin's `WinRTNamesAction` its source; the classifier's one gate
+   * ([WinRTName.hiddenFromCSharp]) refuses every marked row with `WINRT_HIDDEN_FROM_CSHARP`.
+   */
+  val HIDDEN_REASONS: Map<String, String> = mapOf(
+    "ACTIVATION" to "a runtime class's statics or factory interface, which CsWinRT may make " +
+      "internal (`IAppInfoStatics` for 26100 and in CsWinRT 3)",
+    ABSENT_REASON to "not public in the pinned C# Windows SDK references the package compiles " +
+      "against (10.0.19041, and CsWinRT 3 for 10.0.26100)",
+  )
 }
 
-/** ADR-245 decision 1: one row of the plugin's name table. */
-internal data class WinRTName(val kind: String, val name: String)
+/**
+ * ADR-245 decision 1: one row of the plugin's name table. [hidden] is the row's reason token
+ * (review of #632), a key of [KotlinWinRTContract.HIDDEN_REASONS], or null for a type the
+ * consumer's C# can name.
+ */
+internal data class WinRTName(val kind: String, val name: String, val hidden: String? = null)
+
+/**
+ * Review of #632: why the consumer's C# projection cannot name this row's type, or null when it
+ * can. The one check for every kind: a runtime class, interface, enum, struct or delegate row.
+ */
+internal fun WinRTName.hiddenFromCSharp(): String? = hidden
+  // CsWinRT maps `Uri` to `System.Uri`: absent from the references, it still crosses (ADR-245).
+  ?.takeUnless { token ->
+    token == KotlinWinRTContract.ABSENT_REASON && name in KotlinWinRTContract.MAPPED_CLASSES
+  }
+  ?.let { token -> "`$name` is ${KotlinWinRTContract.HIDDEN_REASONS.getValue(token)}" }
 
 /**
  * Reads the `nuget.winrtNames` table: the header line, then `<Kotlin FQN>\t<KIND>\t<WinRT name>`
- * per line. A malformed row fails the build naming the line: a silently short table would turn
- * every missing type into `WINRT_UNNAMED_TYPE`.
+ * per line, and a fourth `\t<reason>` on a row hidden from C# (review of #632). A malformed row
+ * fails the build naming the line: a silently short table would turn every missing type into
+ * `WINRT_UNNAMED_TYPE`.
  */
 internal fun parseWinRTNames(text: String): Map<String, WinRTName> {
   val lines: List<String> = text.lines()
@@ -92,9 +164,12 @@ internal fun parseWinRTNames(text: String): Map<String, WinRTName> {
     .associate { line ->
       val fields: List<String> = line.split('\t')
       // Each field one name: blank, or carrying a space, it would spell nothing C# declares.
-      val wellFormed: Boolean = fields.size == 3 &&
+      // A fourth field is a reason token this processor knows: an unknown one would cross a type
+      // the consumer's C# may not name.
+      val wellFormed: Boolean = (fields.size == 3 ||
+        (fields.size == 4 && fields[3] in KotlinWinRTContract.HIDDEN_REASONS)) &&
         fields.none { field -> field.isBlank() || field.any(Char::isWhitespace) }
       require(wellFormed) { "[nuget] Malformed kotlin-winrt name table row: `$line`" }
-      fields[0] to WinRTName(kind = fields[1], name = fields[2])
+      fields[0] to WinRTName(kind = fields[1], name = fields[2], hidden = fields.getOrNull(3))
     }
 }

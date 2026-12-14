@@ -135,7 +135,7 @@ Not built in slice 3.
 **The compile, once per branch**, at parity with `GeneratedBindingsCheck.csproj`, `TreatWarningsAsErrors` included:
 
 1. the package TFM's `net<major>.0` list, as today, on the staged file (the gate leaves valid C# for a consumer without the symbol);
-2. `net10.0-windows10.0.<B>.0` (2.x branch);
+2. `net10.0-windows10.0.<B>.0` (2.x branch). As built (review of #632), when `<B>` is 19041 the branch pins `WindowsSdkPackageVersion` to `10.0.19041.57` (`WINRT_19041_SDK_PACKAGE_VERSION`), because the name table's `ABSENT` marks were read from that reference; any other `<B>` keeps the version its .NET SDK bundles;
 3. `net10.0-windows10.0.26100.1` with `WindowsSdkPackageVersion=10.0.26100.88-preview` and `Microsoft.Windows.CsWinRT` `3.0.0-preview.261104.1` pinned, and `NETSDK1229` suppressed (3.0 branch; without the pins `NETSDK1229` and `CS0246`, **verified**).
 
 Branches 2 and 3 each run in their own directory (`obj/` never shared), add `EnableWindowsTargeting=true`, and restore apart from build. A failed restore of branch 3 is a warning unless `publish { strictCompileCheck }`, matching that flag's "absent SDK skips" rule. A failed restore of branch 2 is always an error, and a compile error in any branch is always an error. Branches 2 and 3 run only when something is gated.

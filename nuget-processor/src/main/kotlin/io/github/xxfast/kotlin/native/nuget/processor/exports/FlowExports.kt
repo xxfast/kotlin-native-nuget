@@ -520,7 +520,7 @@ internal fun FileSpec.Builder.addFlowMethodExports(
       method.legacyParameterNames(),
     )
   }
-  val paramPrelude: String = names.legacyPrelude(slotNames)
+  val paramPrelude: String = names.legacyPrelude(slotNames, slots?.receiverTake)
 
   fun FunSpec.Builder.addFlowParameters() {
     if (extensionSlot != null && extensionShape != null && extensionType != null) {

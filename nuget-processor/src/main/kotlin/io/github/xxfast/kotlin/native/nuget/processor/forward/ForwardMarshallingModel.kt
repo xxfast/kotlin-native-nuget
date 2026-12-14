@@ -35,6 +35,11 @@ internal enum class ComKind {
   /** A CsWinRT-mapped runtime class (`Windows.Foundation.Uri` as `System.Uri`), adopted as an
    *  object and cast, since the .NET type is not the projection's. */
   MAPPED_CLASS,
+
+  /** A projected interface (`Windows.Storage.Streams.IBuffer`, slice 6), adopted as an object and
+   *  cast in C#; in Kotlin a value may be a projected object or a Kotlin implementation, so it is
+   *  handed out through a CCW and read back as Kotlin's own object or through `wrap`. */
+  INTERFACE,
 }
 
 internal sealed interface BridgeType {
