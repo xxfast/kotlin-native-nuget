@@ -676,7 +676,7 @@ private fun inputLowering(type: BridgeType, name: String): String = when (type) 
 
     // ADR-238: a null `IFeedable?` receiver is the null pointer; a present one the transfer
     // GCHandle `nuget{Iface}Value` takes ownership of, as the non-null arm below.
-    is BridgeType.BoundInterface -> "$name?.let { ${inner.valueHelper()}(it) }"
+    is BridgeType.BoundInterface -> "$name?.let { ${inner.valueExpression("it")} }"
 
     BridgeType.Unit,
     is BridgeType.Nullable,
@@ -709,7 +709,7 @@ private fun inputLowering(type: BridgeType, name: String): String = when (type) 
   // parameter uses -- it decides between a token-probe hit (a Kotlin object all along, GCHandle
   // freed there) and wrapping the handle in an ADR-070 wrapper whose cleaner frees it. Kotlin takes
   // ownership, so there is deliberately nothing for the C# side to dispose.
-  is BridgeType.BoundInterface -> "${type.valueHelper()}($name)"
+  is BridgeType.BoundInterface -> type.valueExpression(name)
   is BridgeType.Collection -> loweredCollectionExpression(name, type)
   // ADR-151: the setter value is the handle C# minted with `NugetMarshal.CreateBytes`.
   BridgeType.ByteArray -> "$name.asStableRef<kotlin.ByteArray>().get()"

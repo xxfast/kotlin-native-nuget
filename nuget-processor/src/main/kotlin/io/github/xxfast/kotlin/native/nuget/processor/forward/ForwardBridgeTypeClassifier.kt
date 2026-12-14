@@ -115,6 +115,15 @@ internal class ForwardBridgeTypeClassifier(
   internal var boxesThrowable: Boolean = false
     private set
 
+  /**
+   * ADR-239: the simple names two bound C# interfaces share ([boundNamesakes]), over every bound
+   * interface this classifier can mint. Complete before the first type is classified, which is
+   * what the async End thunk names need: they are rendered mid-translation.
+   */
+  internal val boundAsyncEndNamesakes: Set<String> by lazy {
+    boundNamesakes(context.boundInterfaces.values.map { bound -> bound.csharpName })
+  }
+
   /** ADR-239: every bound C# interface a callback component or lambda type argument carries. */
   internal val boundInterfaces: MutableSet<BridgeType.BoundInterface> = linkedSetOf()
 
@@ -336,6 +345,7 @@ internal class ForwardBridgeTypeClassifier(
         qualifiedName = qualifiedName,
         csharpType = "global::${bound.csharpName}",
         implementable = bound.implementable,
+        wire = BoundWire.GcHandle,
       )
     }
 

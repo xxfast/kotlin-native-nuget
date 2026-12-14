@@ -11,6 +11,16 @@ import io.github.xxfast.kotlin.native.nuget.processor.PLAN_OWNED_NAMES
  *  hierarchy, and the planner tests to tell a sealed position from any other protocol. */
 internal const val SEALED_HELPER_PREFIX: String = "sealed helper "
 
+/**
+ * How a [BridgeType.BoundInterface] value crosses the boundary. Every C# and Kotlin spelling of a
+ * wire lives in `ForwardBoundWire.kt` behind an exhaustive `when`, so a new wire is a compile error
+ * at each of them.
+ */
+internal sealed interface BoundWire {
+  /** ADR-088: a transfer GCHandle `IntPtr`; the receiving side owns and frees it. */
+  data object GcHandle : BoundWire
+}
+
 internal sealed interface BridgeType {
   data object Unit : BridgeType
 
@@ -233,11 +243,14 @@ internal sealed interface BridgeType {
    * @param implementable ADR-085 admissibility: a `mint{Iface}Bridge` exists, so a plain Kotlin
    *   implementation can be handed OUT. False means parameter positions only; a return position
    *   takes the named `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE` skip.
+   * @param wire how a value of this type crosses; every spelling of it lives in
+   *   `ForwardBoundWire.kt`. No default, so every construction names its wire.
    */
   data class BoundInterface(
     val qualifiedName: kotlin.String,
     val csharpType: kotlin.String,
     val implementable: kotlin.Boolean = true,
+    val wire: BoundWire,
   ) : BridgeType
 
   /**

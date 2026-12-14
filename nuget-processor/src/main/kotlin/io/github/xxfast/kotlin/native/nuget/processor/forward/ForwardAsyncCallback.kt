@@ -520,7 +520,7 @@ internal fun asyncCallbackExpression(
       }
 
       // ADR-239: a bound C# interface result is the End thunk's fresh GCHandle.
-      is BridgeType.BoundInterface -> appendLine("    ${result.valueHelper()}($end!!)")
+      is BridgeType.BoundInterface -> appendLine("    ${result.valueExpression("$end!!")}")
 
       // ADR-239: a nullable result that is not a bare `T`, the same owned box cast to the declared
       // result.

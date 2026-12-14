@@ -28,7 +28,7 @@ class ForwardPublicCsharpTypeTest {
     BridgeType.ObjectHandle("pkg.Cat"),
     BridgeType.DataValue(BridgeType.ObjectHandle("pkg.Toy"), listOf(BridgeType.DataValueComponent("name", BridgeType.String))),
     BridgeType.Interface("pkg.Pet"),
-    BridgeType.BoundInterface("dotnet.IClock", "global::Contoso.IClock"),
+    BridgeType.BoundInterface("dotnet.IClock", "global::Contoso.IClock", wire = BoundWire.GcHandle),
     BridgeType.ValueClass("pkg.ChartId", BridgeType.String),
     BridgeType.ByteArray,
     BridgeType.Collection(CollectionKind.LIST, element = BridgeType.String),
@@ -110,7 +110,7 @@ class ForwardPublicCsharpTypeTest {
   @Test
   fun `the former blind spots render`() {
     val throwable = BridgeType.Throwable("kotlin.Throwable")
-    val bound = BridgeType.BoundInterface("dotnet.IClock", "global::Contoso.IClock")
+    val bound = BridgeType.BoundInterface("dotnet.IClock", "global::Contoso.IClock", wire = BoundWire.GcHandle)
     assertEquals("global::System.Exception", throwable.forwardPublicCsharpType())
     assertEquals("global::Contoso.IClock", bound.forwardPublicCsharpType())
     assertEquals("void", BridgeType.Unit.forwardPublicCsharpType())

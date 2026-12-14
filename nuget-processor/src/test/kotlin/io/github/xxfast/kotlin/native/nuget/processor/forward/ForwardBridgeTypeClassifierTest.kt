@@ -56,9 +56,79 @@ class ForwardBridgeTypeClassifierTest {
         "test.menagerie.IFeedable",
         csharpType = "global::Test.Menagerie.IFeedable",
         implementable = true,
+        wire = BoundWire.GcHandle,
       ),
       boundClassifier.classify(type("test.menagerie.IFeedable", classKind = ClassKind.INTERFACE)),
     )
+  }
+
+  /**
+   * ADR-239: the async End thunk name a manifest entry gets, through the classifier that holds
+   * the manifest, installed as the processor installs it.
+   */
+  private fun asyncEndName(kotlinName: String, vararg manifest: Pair<String, String>): String {
+    val bound: Map<String, ForwardBoundInterface> = manifest.associate { (kotlin, csharp) ->
+      kotlin to ForwardBoundInterface(kotlin, csharp, implementable = true)
+    }
+    val classifier = ForwardBridgeTypeClassifier(
+      ForwardBridgeTypeContext(exportedObjectHandles = emptySet(), boundInterfaces = bound),
+    )
+    val previous: ForwardBridgeTypeClassifier? = ForwardWriteClassifier.current
+    ForwardWriteClassifier.current = classifier
+    return try {
+      val result: BridgeType = classifier.classify(type(kotlinName, classKind = ClassKind.INTERFACE))
+      BridgeType.AsyncCallback(emptyList(), result).forwardAsyncEndName()
+    } finally {
+      ForwardWriteClassifier.current = previous
+    }
+  }
+
+  @Test
+  fun `a bound async End keeps its simple name without a namesake`() {
+    val name: String = asyncEndName(
+      "test.menagerie.IFeedable",
+      "test.menagerie.IFeedable" to "Test.Menagerie.IFeedable",
+      "test.menagerie.ITagged" to "Test.Menagerie.ITagged",
+    )
+
+    assertEquals("NugetAsyncBoundIFeedableEnd", name)
+  }
+
+  @Test
+  fun `namesake bound async Ends spell their full C# names`() {
+    val manifest: Array<Pair<String, String>> = arrayOf(
+      "test.menagerie.IFeedable" to "Test.Menagerie.IFeedable",
+      "test.kennel.IFeedable" to "Test.Kennel.IFeedable",
+    )
+
+    assertEquals(
+      listOf("NugetAsyncBoundTest_0Menagerie_0IFeedableEnd", "NugetAsyncBoundTest_0Kennel_0IFeedableEnd"),
+      listOf(
+        asyncEndName("test.menagerie.IFeedable", *manifest),
+        asyncEndName("test.kennel.IFeedable", *manifest),
+      ),
+    )
+  }
+
+  @Test
+  fun `namesake full names that differ only around underscores stay distinct`() {
+    val manifest: Array<Pair<String, String>> = arrayOf(
+      "a.b.IFoo" to "A.B.IFoo",
+      "a_b.IFoo" to "A_B.IFoo",
+      "a._b.IFoo" to "A._B.IFoo",
+      "a_.b.IFoo" to "A_.B.IFoo",
+    )
+
+    val names: List<String> = manifest.map { (kotlin, _) -> asyncEndName(kotlin, *manifest) }
+
+    assertEquals(manifest.size, names.distinct().size, "$names")
+  }
+
+  @Test
+  fun `a global-namespace bound async End drops the global qualifier`() {
+    val name: String = asyncEndName("dotnet.IGlobal", "dotnet.IGlobal" to "IGlobal")
+
+    assertEquals("NugetAsyncBoundIGlobalEnd", name)
   }
 
   @Test
@@ -68,6 +138,7 @@ class ForwardBridgeTypeClassifierTest {
         "test.menagerie.ICrowded",
         csharpType = "global::Test.Menagerie.ICrowded",
         implementable = false,
+        wire = BoundWire.GcHandle,
       ),
       boundClassifier.classify(type("test.menagerie.ICrowded", classKind = ClassKind.INTERFACE)),
     )

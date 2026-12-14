@@ -18,6 +18,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyOptionalArgu
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShapes
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isLegacyDefaulted
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGive
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardPublicCsharpType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCollectionCreate
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShape
@@ -575,7 +576,7 @@ internal fun legacyWireParameter(
     // ADR-238: a fresh transfer GCHandle Kotlin's `nuget{Iface}Value` takes ownership of, so
     // nothing is released here (the plan route's `boundInterfacePrelude`).
     is BridgeType.BoundInterface -> {
-      val alloc = "GCHandle.ToIntPtr(GCHandle.Alloc($value))"
+      val alloc: String = inner.wire.csharpGive(value)
       if (nullable) scalar("IntPtr", "($value) is null ? IntPtr.Zero : $alloc")
       else scalar("IntPtr", alloc)
     }

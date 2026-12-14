@@ -859,7 +859,7 @@ internal object ForwardCirPropertyProjection {
       // released. Nothing to hoist either, so the flat spelling is the only one.
       // ADR-238: a null `IFeedable?` receiver ships the null pointer and allocates nothing.
       is BridgeType.BoundInterface -> {
-        val alloc = "GCHandle.ToIntPtr(GCHandle.Alloc($name))"
+        val alloc: String = value.wire.csharpGive(name)
         val built: String = if (nullable) "$name != null ? $alloc : IntPtr.Zero" else alloc
         ForwardCirHandleStep(flat = "IntPtr ${name}Handle = $built;")
       }
