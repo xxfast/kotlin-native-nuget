@@ -36,6 +36,14 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardLegacyParam
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
 import io.github.xxfast.kotlin.native.nuget.processor.forward.valueClassWithoutStruct
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardPlanSkipReason
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardSkipPosition
+import io.github.xxfast.kotlin.native.nuget.processor.forward.diagnosticHint
+import io.github.xxfast.kotlin.native.nuget.processor.forward.diagnosticReason
+import io.github.xxfast.kotlin.native.nuget.processor.forward.laterSliceWinRTRefusal
+import io.github.xxfast.kotlin.native.nuget.processor.forward.skipDetail
+import io.github.xxfast.kotlin.native.nuget.processor.forward.skipReason
+import io.github.xxfast.kotlin.native.nuget.processor.forward.toDiagnosticKind
 import io.github.xxfast.kotlin.native.nuget.processor.forward.hasErasedCrossing
 import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.sealedAsHandle
@@ -229,6 +237,25 @@ internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
         hint = "change the underlying of value class `${undeclared.rendered}` to a String, a " +
             "primitive, a Char, an enum, or an exported class or sealed type, or pass " +
             "the underlying value to the callback instead",
+      )
+    }
+    // A payload C# declares nothing for (a dependency type outside the export scope) was spelled
+    // anyway, by its bare simple name (`Action<MediaSource>`, CS0246); a WinRT one crosses only on
+    // the plan's callback (ADR-245). Refused for the classifier's own reason, as at a parameter.
+    val unspellable: BridgeType.Unsupported? = arguments.dropLast(1)
+      .firstNotNullOfOrNull { argument ->
+        val classified: BridgeType = classifier.classify(argument)
+        classified.laterSliceWinRTRefusal()
+          ?: classified.unwrapNullable() as? BridgeType.Unsupported
+      }
+    val unspellableReason: ForwardPlanSkipReason? = unspellable?.skipReason()
+    if (unspellable != null && unspellableReason != null) {
+      val detail: String? = unspellable.skipDetail()
+      return@firstNotNullOfOrNull LegacyRefusedInterfaceBridgePair(
+        kind = unspellableReason.toDiagnosticKind(ForwardSkipPosition.INPUT),
+        reason = "$CALLBACK_CARRIES$spelled, whose payload `${unspellable.rendered}` has no C# " +
+            "declaration here: ${unspellableReason.diagnosticReason(detail)}",
+        hint = unspellableReason.diagnosticHint(detail),
       )
     }
     // ...and one that HAS a record struct but no ADR-171 box/unbox pair (a nullable underlying such

@@ -34,6 +34,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.boundUnboxExport
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardGuardName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.guarded
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBoundInterface
+import io.github.xxfast.kotlin.native.nuget.processor.forward.WinRTName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardAsyncBegin
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardAsyncCurrent
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardAsyncEnd
@@ -117,6 +118,10 @@ internal data class NugetContext(
   // ADR-246 decision 3: `nuget.winrtSuperset`, set for every target of a module whose mingwX64
   // classpath resolves kotlin-winrt. Interop.cs then carries the `#region knnuget` markers.
   val winrtSuperset: Boolean = false,
+  // ADR-245 decision 1: `nuget.winrtNames`, the plugin's kotlin-winrt name table, passed only
+  // to the mingwX64 KSP task of a module that resolves kotlin-winrt. Null recognises no WinRT
+  // type.
+  val winrtNames: Map<String, WinRTName>? = null,
 ) {
   /**
    * ADR-163: the one forward symbol table, derived from [libraryName] and [rootPackage] and carried
@@ -193,6 +198,7 @@ internal fun translate(
       rootNamespace = context.rootNamespace,
       exportMarkers = context.exportMarkers,
       symbols = context.symbols,
+      winrtNames = context.winrtNames,
     ),
   )
 

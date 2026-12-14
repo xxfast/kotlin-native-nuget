@@ -139,8 +139,8 @@ Primitive types follow the standard [Kotlin/Native C interop mappings](https://k
 | `inline fun` | → | regular method |  | [Top-level declarations](top-level-declarations.md) |
 | `inline fun <reified T>` | → | generic method | Binds at top level, reified at its bound; on a member or with `T : Enum<T>` it skips, named. | [Generics](generics.md) |
 | value class (`value`/`inline class`) | → | underlying type / record struct | A `readonly record struct`; members bind, a failing receiver `init` throws. `default(V)` over a `ByteArray`, collection or interface is refused. A `ByteArray` or collection struct compares by content. | [Value classes](value-classes.md) |
-| value class at an ordinary position | → | the same record struct | Over any bound underlying (`Char`, sealed, `Instant`, a nullable or plain collection, interface), nullable too; `Nick?` stays apart from `Nick(null)`. Inherited members never bind. | [Value classes](value-classes.md) |
-| value class as a `List`/`Map`/`Set` component | → | the same record struct, in `IReadOnlyList<T>`/`IReadOnlyDictionary<K,V>`/`IReadOnlySet<T>` etc. | Element, map key or map value, over any bound underlying; `List<Nick?>` keeps `null` apart from `Nick(null)`. The wire carries the underlying per element, never the value class itself. | [Value classes](value-classes.md) |
+| value class at an ordinary position | → | the same record struct | Over a bound underlying (`Char`, sealed, `Instant`, a collection, an interface, a bound C# interface), nullable too; `Nick?` stays apart from `Nick(null)`. Inherited members never bind. | [Value classes](value-classes.md) |
+| value class as a `List`/`Map`/`Set` component | → | the same record struct, in `IReadOnlyList<T>`/`IReadOnlyDictionary<K,V>`/`IReadOnlySet<T>` etc. | Element, map key or map value, over a bound underlying but not a bound C# interface or runtime class; `List<Nick?>` keeps `null` apart from `Nick(null)`. | [Value classes](value-classes.md) |
 | generic value class (`value class Sticker<T>(val value: T)`, phantom `Decal<T>` too) | → | `readonly record struct Sticker<T>(T Value)` | Binds at every position, over a `List<T>` too (`Bundle<T>`). `Opt<T?>` closed at `Int` is `Opt<int?>`. `Sticker<*>` is a method type parameter. Primary `init` runs on first crossing. | [Value classes](value-classes.md) |
 | same-name function overloads | ⇄ | method overload set | → one natural C# overload set per container, the numbering hidden on the export symbol; a pair differing only in reference nullability fails generation · ← each member keeps its Kotlin name | [Classes and objects](classes-and-objects.md) · [The bridgeable subset](bridgeable-subset.md) |
 | function/method default parameters | → | one widened signature | Any subset settable by name; already-nullable params use shared `KotlinOptional<T>`. Cap of 8; a stored lambda default stays Kotlin-only; a real shorter overload wins over widening. | [Classes and objects](classes-and-objects.md) |
@@ -209,6 +209,14 @@ Primitive types follow the standard [Kotlin/Native C interop mappings](https://k
 | Kotlin | ⇄ | C# | Notes | Docs |
 |---|:-:|---|---|---|
 | KDoc (`/** ... */`, `@param`, `@return`, `@throws`, `@property`, `@constructor`, `@see`, `@suppress`) | → | `///` XML doc comment (`<summary>`, `<remarks>`, `<param>`, `<returns>`, `<exception cref>`, `<seealso cref>`) | Every generated declaration mirroring a documented one carries it. The first paragraph is the summary, the rest the remarks; `@param` is all or none. The reverse direction is not built. | [Documentation comments](documentation-comments.md) |
+
+## Windows Runtime (experimental)
+
+| Kotlin | ⇄ | C# | Notes | Docs |
+|---|:-:|---|---|---|
+| `kotlin-winrt` runtime class (`MediaSource`) at a parameter, return, property, receiver or lambda position | → | the CsWinRT type, `Windows.Media.Core.MediaSource` | The same COM object, no annotation, `[Experimental]`; only a `-windows` consumer sees it. `suspend`, `Flow`, `Result` and collection positions skip, named. | [Windows Runtime objects](winrt.md) |
+| value class over a `kotlin-winrt` runtime class | → | `record struct` over the projected type | Crosses as the source's pointer, experimental; `default(Reel)` throws `ArgumentException`. Not in collections, `suspend`, `Flow` or `Result` yet. | [Windows Runtime objects](winrt.md) |
+| `kotlin-winrt` mapped class (`Windows.Foundation.Uri`) | → | `System.Uri` | Experimental, same positions as a runtime class; every crossing makes a new WinRT object, so compare by value. | [Windows Runtime objects](winrt.md) |
 
 ## Runtime and packaging
 

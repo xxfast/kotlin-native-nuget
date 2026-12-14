@@ -488,11 +488,20 @@ private fun FileSpec.Builder.addSetter(
     plan.type.unwrapNullable() is BridgeType.BoundInterface -> {
       val taken: Set<String> = builder.parameters.map { it.name }.toSet() + plan.kotlinName
       val local: String = freshName("nugetBoundValue", taken)
-      "(${plan.valueExpression()}).let { $local -> $expression = $local }"
+      // Only the raw value is read first; a value class over it is wrapped at the assignment, after
+      // the receiver's read, so its `init` throwing cannot strand the receiver's handle.
+      val wrapped: String = plan.view?.kotlinWrap(local) ?: local
+      "(${inputLowering(plan.type, "value")}).let { $local -> $expression = $wrapped }"
     }
     else -> "$expression = ${plan.valueExpression()}"
   }
-  builder.addCode(unitBody(assignment, "errorOut"), cOpaquePointerVar, nugetHandles)
+  val received: List<Pair<String, BridgeType>> =
+    if (assignsNull == true) plan.receivedPointers() else plan.receivedPointers(setter = true)
+  builder.addCode(
+    unitBody(kotlinReleasingStatement(received, assignment), "errorOut"),
+    cOpaquePointerVar,
+    nugetHandles,
+  )
   val value: BridgeType.TypeParameter? = plan.type.unwrapNullable() as? BridgeType.TypeParameter
   // ADR-147: a checked read through a generic bound's erased spelling warns on its arguments.
   if (value != null && !value.trampolined && value.bounds().castsToGenericBound()) {
@@ -604,8 +613,21 @@ private fun ForwardPropertyPlan.valueExpression(): String {
 /** ADR-235: the getter read, unwrapped to the underlying of a WIRE value class. */
 private fun ForwardPropertyPlan.readExpression(): String {
   val access: String = accessExpression()
-  return view?.kotlinUnwrap(access) ?: access
+  return kotlinReleasing(receivedPointers(), view?.kotlinUnwrap(access) ?: access)
 }
+
+/**
+ * ADR-245 decision 4: the export's received COM pointers (a runtime-class extension receiver, and
+ * a setter's value when [setter]), each only borrowed by its read, so released once the access is
+ * over. Empty for every other receiver and value, which keeps their text byte for byte.
+ */
+private fun ForwardPropertyPlan.receivedPointers(
+  setter: Boolean = false,
+): List<Pair<String, BridgeType>> =
+  listOfNotNull(
+    (receiver as? ForwardPropertyReceiver.Value)?.let { value -> "receiver" to value.type },
+    ("value" to type).takeIf { setter },
+  )
 
 /**
  * ADR-218: the owner parameter a `T` setter value names when that parameter has no single erased

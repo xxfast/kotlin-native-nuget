@@ -8,6 +8,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBoundInterf
 import io.github.xxfast.kotlin.native.nuget.processor.forward.PublishedScope
 import io.github.xxfast.kotlin.native.nuget.processor.forward.parseBoundTypesManifest
 import io.github.xxfast.kotlin.native.nuget.processor.forward.parsePublishedScopes
+import io.github.xxfast.kotlin.native.nuget.processor.forward.parseWinRTNames
 import java.io.File
 
 public class NugetProcessorProvider : SymbolProcessorProvider {
@@ -62,6 +63,20 @@ public class NugetProcessorProvider : SymbolProcessorProvider {
       exportMarkers = environment.options["nuget.exportMarkers"]
         ?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet(),
       winrtSuperset = environment.options["nuget.winrtSuperset"] == "true",
+      // ADR-245 decision 1: blank or absent means "no kotlin-winrt here". A named file that is not
+      // there is the plugin's wiring failing, said loudly rather than read as an empty table. The
+      // plugin passes a `file:` URI (KSP2 refuses whitespace in a provider's argument); a plain
+      // path reads too.
+      winrtNames = environment.options["nuget.winrtNames"]
+        ?.takeIf { path -> path.isNotBlank() }
+        ?.let { path -> if (path.startsWith("file:")) File(java.net.URI(path)) else File(path) }
+        ?.let { file ->
+          require(file.isFile) {
+            "[nuget] The kotlin-winrt name table `$file` does not exist: run " +
+              "nugetExtractWinRTNames before this KSP task."
+          }
+          parseWinRTNames(file.readText())
+        },
     )
 
     return NugetProcessor(

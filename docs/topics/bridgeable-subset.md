@@ -214,7 +214,7 @@ result your lambda returns is the one Kotlin reads. See
 
 A bound interface also works as a property (`val` or `var`, on a class, an `object`, at top level,
 as an extension property, on a data class, a sealed type or a value class) and as a nullable return or property
-(`IFeedable?`). The object you set comes back as the same C# instance, and a Kotlin implementation
+(`IFeedable?`). A value class over a bound interface binds too. The object you set comes back as the same C# instance, and a Kotlin implementation
 resolves to the original Kotlin object:
 
 ```kotlin

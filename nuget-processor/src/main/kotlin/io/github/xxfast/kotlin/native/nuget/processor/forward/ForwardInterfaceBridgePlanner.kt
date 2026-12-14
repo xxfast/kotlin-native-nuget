@@ -279,15 +279,15 @@ private sealed interface ForwardBridgeSlotOutcome {
  */
 private const val CARRIED_TYPES: String = "the types an ordinary class member takes and returns"
 
-/** ADR-245: a bound C# interface as a `suspend` result or a `Flow` element, not marshalled yet. */
-private const val BOUND_ASYNC_REASON: String =
-  "awaits or emits a bound C# interface, which is not marshalled yet"
-
-private const val BOUND_ASYNC_HINT: String =
-  "return the bound interface from a synchronous member instead"
-
-private fun KSType.isBoundInterface(classifier: ForwardBridgeTypeClassifier): Boolean =
-  classifier.classify(this).unwrapNullable() is BridgeType.BoundInterface
+/**
+ * ADR-245: the reason and hint refusing this type as a slot's `suspend` result or `Flow`
+ * element, spelled by its wire ([asyncSlotRefusal]); null when it is no bound type.
+ */
+private fun KSType.boundAsyncRefusal(
+  classifier: ForwardBridgeTypeClassifier,
+): Pair<String, String>? =
+  // A bound interface held in a collection or a value class, too (`List<MediaSource>`, `Reel`).
+  classifier.classify(this).boundInterfaceComponents().firstOrNull()?.wire?.asyncSlotRefusal()
 
 /**
  * ADR-084 / ADR-064: the named skip for a reachable interface whose walk refused, naming every
@@ -538,8 +538,10 @@ internal object ForwardInterfaceBridgePlanner {
       return refuse("has no resolvable result type", "declare its result type")
     }
     // ADR-245: and a bound interface awaited by a suspend member, for the same reason.
-    if (suspend && returnType != null && returnType.isBoundInterface(classifier)) {
-      return refuse(BOUND_ASYNC_REASON, BOUND_ASYNC_HINT)
+    if (suspend) {
+      returnType?.boundAsyncRefusal(classifier)?.let { (reason, hint) ->
+        return refuse(reason, hint)
+      }
     }
     // ADR-232: a `Flow` result is a FLOW slot; a suspend member returning one awaits the C# task,
     // whose End thunk registers the flow it completed with.
@@ -670,8 +672,8 @@ internal object ForwardInterfaceBridgePlanner {
       ?.takeIf { projection.variance != com.google.devtools.ksp.symbol.Variance.STAR }
     // ADR-245: `I<Name>` drops a Flow of a bound interface (no element wire until slice 5), so a
     // slot for it would implement a member the C# interface does not declare (CS1061).
-    if (argument != null && argument.isBoundInterface(classifier)) {
-      return FlowSlotOutcome.Refused(BOUND_ASYNC_REASON, BOUND_ASYNC_HINT)
+    argument?.boundAsyncRefusal(classifier)?.let { (reason, hint) ->
+      return FlowSlotOutcome.Refused(reason, hint)
     }
     // ADR-233: a star-projected element is whatever the C# value is at run time, boxed.
     val element: ForwardBridgeType = if (argument == null) {
@@ -1173,13 +1175,16 @@ internal fun BridgeType.isSlotBoxable(): Boolean = when (this) {
   is BridgeType.ObjectHandle, is BridgeType.DataValue,
   is BridgeType.Interface,
   is BridgeType.BoundInterface,
-  is BridgeType.ValueClass,
   BridgeType.ByteArray,
     -> true
 
+  // ADR-171: a value class boxes only with a box pair (none over a bound interface, ADR-245).
+  is BridgeType.ValueClass -> hasErasedCrossing()
+
   // A nullable map key is refused at every position (the plan names it), so no slot carries one.
+  // ADR-245: nor does one hold a bound interface, which `I<Name>` drops at such a position.
   is BridgeType.Collection ->
-    key !is BridgeType.Nullable &&
+    key !is BridgeType.Nullable && boundInterfaceComponents().isEmpty() &&
       listOfNotNull(element, key, value).all { component ->
         component.isSlotBoxable() || component.unwrapNullable() is BridgeType.TypeParameter
       }

@@ -44,7 +44,12 @@ internal fun StringBuilder.renderCallbackDelegateHelper(helper: CirCallbackDeleg
     appendCtxKeyTable()
     helper.delegates.forEach { delegate ->
       region("        ", "helper:delegate.${delegate.name}") {
-        appendCtxDispatchThunk(delegate.name, delegate.paramList, delegate.returnType)
+        appendCtxDispatchThunk(
+          delegate.name,
+          delegate.paramList,
+          delegate.returnType,
+          slotReleases = delegate.slotReleases,
+        )
       }
     }
     appendAsyncCallbackThunks(helper)
@@ -134,6 +139,7 @@ internal fun StringBuilder.appendCtxDispatchThunk(
   returnType: String,
   viaKeyTable: Boolean = true,
   errOut: Boolean = viaKeyTable,
+  slotReleases: Map<Int, String> = emptyMap(),
 ) {
   val types: List<String> = thunkParameterTypes(paramList)
   val parameters: String = types.mapIndexed { index, type -> "$type a$index" }.joinToString(", ")
@@ -159,7 +165,11 @@ internal fun StringBuilder.appendCtxDispatchThunk(
     returnType,
     invocation,
     errOut = errOut,
-    preamble = if (viaKeyTable) ctxLookupPreamble(name, ctx, returnType, types) else emptyList(),
+    preamble = if (viaKeyTable) {
+      ctxLookupPreamble(name, ctx, returnType, types, slotReleases)
+    } else {
+      emptyList()
+    },
   )
   appendThunkPointer(name, if (errOut) types + "IntPtr*" else types, returnType)
 }
@@ -184,15 +194,22 @@ internal fun StringBuilder.appendCtxDispatchThunk(
  * the ctx is such a `StableRef` or zero, and every by-value scalar crosses as its own C# type. So
  * the miss frees each `IntPtr` argument slot first, with the same `nuget_dispose` that read would
  * have ended in. [types] is the thunk's own parameter list, ctx last.
+ *
+ * ADR-245: a WinRT runtime-class payload is an owned COM pointer, not a `StableRef`, so its slot
+ * frees through [slotReleases] (the funnel's `Marshal.Release`); its own delegate name segment
+ * keeps it off every thunk a `StableRef` payload shares.
  */
 private fun ctxLookupPreamble(
   name: String,
   ctx: String,
   returnType: String,
   types: List<String>,
+  slotReleases: Map<Int, String>,
 ): List<String> {
   val releases: List<String> = types.dropLast(1).mapIndexedNotNull { index, type ->
-    if (type == "IntPtr") "    if (a$index != IntPtr.Zero) NugetMarshal.Dispose(a$index);" else null
+    slotReleases[index]?.let { release -> "    $release" }
+      ?: if (type == "IntPtr") "    if (a$index != IntPtr.Zero) NugetMarshal.Dispose(a$index);"
+      else null
   }
   return listOf(
     "object? target = LookupCtx($ctx);",

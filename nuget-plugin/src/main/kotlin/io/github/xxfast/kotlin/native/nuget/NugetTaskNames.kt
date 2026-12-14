@@ -12,6 +12,7 @@ internal object NugetTaskNames {
   const val RESTORE: String = "nugetRestore"
   const val IMPORT: String = "nugetImport"
   const val EXTRACT_API: String = "nugetExtractApi"
+  const val EXTRACT_WINRT_NAMES: String = "nugetExtractWinRTNames"
   const val GENERATE_BINDINGS: String = "nugetGenerateBindings"
   const val GENERATE_SHIMS: String = "nugetGenerateShims"
   const val REPORT_DIAGNOSTICS: String = "nugetReportDiagnostics"

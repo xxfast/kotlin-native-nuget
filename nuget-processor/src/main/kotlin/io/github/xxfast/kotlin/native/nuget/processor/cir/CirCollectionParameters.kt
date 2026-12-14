@@ -19,6 +19,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterSha
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isLegacyDefaulted
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGive
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpGiveNullable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpReleaseUnsent
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardPublicCsharpType
@@ -635,8 +636,11 @@ internal fun legacyWireParameter(
     // call has it (the plan route's `boundInterfacePrelude`). ADR-245 decision 4: until then it is
     // C#'s, which the `suspend` and `Flow` routes act on by hoisting [CirParameter.boundTransfer].
     is BridgeType.BoundInterface -> {
-      val alloc: String = inner.wire.csharpGive(value)
-      val give: String = if (nullable) "($value) is null ? IntPtr.Zero : $alloc" else alloc
+      val give: String = if (nullable) {
+        inner.wire.csharpGiveNullable(value) { alloc -> "($value) is null ? IntPtr.Zero : $alloc" }
+      } else {
+        inner.wire.csharpGive(value)
+      }
       scalar("IntPtr", give).copy(boundTransfer = CirBoundTransfer(give, inner.wire))
     }
     BridgeType.Unit,

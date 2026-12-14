@@ -2642,4 +2642,46 @@ public class CollectabilityTests
             store.IsLastThrownAlive(),
             "Kotlin's Unauthorized stayed reachable after its C# exception was collected: the exception's handle was never released");
     }
+
+    // ADR-245 slice 4 review: a value class over a bound C# interface (`CheckedFeed`) whose
+    // Kotlin `init` throws, beside another bound input. Kotlin reads every transfer GCHandle
+    // before it re-wraps the value class, so the resident beside it is collectable once the call
+    // has thrown; read the other way round, its handle was handed over and never taken.
+    private sealed class LeglessGoat : Test.Menagerie.IFeedable
+    {
+        public string Describe() => "Nibbles the legless goat";
+        public int Legs => 0;
+        public void Feed(string food) { }
+        public string? Nickname { get; set; }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ThrowBesideAGoat(Action<Test.Menagerie.IFeedable> crossing)
+    {
+        var goat = new BindleCrossings.Goat();
+        Assert.ThrowsAny<Exception>(() => crossing(goat));
+        return new WeakReference(goat);
+    }
+
+    [Theory]
+    [InlineData("argument")]
+    [InlineData("receiver")]
+    [InlineData("setter")]
+    public void ThrowingValueClassInit_BesideABoundInput_LeavesItCollectable(string position)
+    {
+        using var trough = new Trough();
+        var legless = new CheckedFeed(new LeglessGoat());
+        Action<Test.Menagerie.IFeedable> crossing = position switch
+        {
+            "argument" => goat => trough.Pair(legless, goat),
+            "receiver" => goat => legless.Combine(goat),
+            _ => goat => goat.Partner = legless,
+        };
+
+        WeakReference goat = ThrowBesideAGoat(crossing);
+
+        Assert.True(
+            MarkerCollectedWithin(goat, TimeSpan.FromSeconds(5)),
+            $"the goat beside a throwing CheckedFeed ({position}) stayed reachable: its transfer GCHandle was never taken");
+    }
 }

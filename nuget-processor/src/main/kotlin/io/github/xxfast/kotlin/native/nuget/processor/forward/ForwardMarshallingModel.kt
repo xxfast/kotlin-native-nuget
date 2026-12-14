@@ -19,6 +19,22 @@ internal const val SEALED_HELPER_PREFIX: String = "sealed helper "
 internal sealed interface BoundWire {
   /** ADR-088: a transfer GCHandle `IntPtr`; the receiving side owns and frees it. */
   data object GcHandle : BoundWire
+
+  /**
+   * ADR-245: a `kotlin-winrt` object as one owned COM `IInspectable` pointer, the receiving side
+   * adopts it and releases the transferred reference. [kind] picks how each side adopts.
+   */
+  data class Com(val kind: ComKind) : BoundWire
+}
+
+/** ADR-245 decision 3: how a COM-wired value is adopted on each side. */
+internal enum class ComKind {
+  /** A projected runtime class (`Windows.Media.Core.MediaSource`), adopted typed. */
+  RUNTIME_CLASS,
+
+  /** A CsWinRT-mapped runtime class (`Windows.Foundation.Uri` as `System.Uri`), adopted as an
+   *  object and cast, since the .NET type is not the projection's. */
+  MAPPED_CLASS,
 }
 
 internal sealed interface BridgeType {
@@ -492,6 +508,9 @@ internal sealed interface BridgeType {
      *  [reason] says why (an argument the erased wire cannot read, a projection). The skip
      *  sentence quotes [reason], which no other refusal surfaces. */
     val isGenericRefusal: kotlin.Boolean = false,
+    /** ADR-245: a `kotlin-winrt` type refused for a WinRT limit; one of the three `WINRT_*`
+     *  reasons, and [reason] says which type and why. */
+    val winrtRefusal: ForwardPlanSkipReason? = null,
     /** ADR-245: [rendered] is a bound C# interface at a position no route marshals yet (a
      *  `suspend` result, a `Flow` element), refused for the position and not the type. */
     val isBoundInterfacePosition: kotlin.Boolean = false,

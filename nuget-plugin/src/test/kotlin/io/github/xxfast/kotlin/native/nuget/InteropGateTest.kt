@@ -12,8 +12,9 @@ import kotlin.test.assertTrue
 /**
  * ADR-246 decisions 2 and 3: the gate is computed from `#region knnuget` markers every producer of
  * a `kotlin-winrt` module carries, and rewritten into `#if`/`#endif` from the lexer's directive
- * offsets. The producers here are synthetic (hand-written marked `Interop.cs` files), because no
- * processor emits a `winrt` tag yet.
+ * offsets. The producers here are hand-written marked `Interop.cs` files, the smallest input that
+ * shows each rule. The processor's own `winrt` tags are pinned by its `Tier1WinRT*` tests and run
+ * end to end through `:test-winrt-library`'s superset package (`scripts/verify-winrt.sh`).
  */
 class InteropGateTest {
   private val gate = "WINDOWS10_0_19041_0_OR_GREATER"

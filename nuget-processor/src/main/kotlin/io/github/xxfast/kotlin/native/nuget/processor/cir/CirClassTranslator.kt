@@ -1377,7 +1377,7 @@ internal fun translateClass(
     // ADR-115 / issue #121: the C# half of the Kotlin half's marker gate (the planner names it).
     .filterNot { method -> method.optInMarker(classifier.exportMarkers) != null }
     .mapNotNull { method ->
-      translateCallbackMethod(method, libraryName, prefix, exportedTypes, tracker)
+      translateCallbackMethod(method, libraryName, prefix, exportedTypes, tracker, context)
     }
 
   // ADR-239: `nameof(Shaker<T>)` on a generic owner, since a bare generic name is CS0305.
@@ -3712,7 +3712,7 @@ internal fun translateSealedClass(
       // `addLambdaParamMethodExport`; `forwardArmLambdaMethods` is the selector both read.
       val perCallCallbackMembers: List<CirMember> = subclass.forwardArmLambdaMethods(classifier)
         .mapNotNull { method ->
-          translateCallbackMethod(method, libraryName, subPrefix, exportedTypes, tracker)
+          translateCallbackMethod(method, libraryName, subPrefix, exportedTypes, tracker, context)
         }
 
       // ADR-116 amendment (2026-09-13): and the pair routes on the arm, through the same two
@@ -4740,7 +4740,9 @@ internal fun translateInterface(
     tracker.trackPlan(plan)
     val method = CirInterfaceMethod(
       name = plan.publicSignature.name,
-      returnType = plan.publicSignature.result.forwardPublicCsharpType(),
+      // ADR-235: a viewed result is declared as its struct, as the implementing class returns it.
+      returnType = (plan.publicSignature.resultView?.declared ?: plan.publicSignature.result)
+        .forwardPublicCsharpType(),
       // ADR-164: the same widened parameters (nullable form, `Optional<T>`, defaults) the
       // implementing class renders, so `IFoo` and its implementer declare one signature.
       parameters = ForwardCirPlanProjection.interfaceParameters(plan),
@@ -4983,6 +4985,15 @@ private fun typeParameterMethods(
       // (2026-09-26): keyed on the rendered parameter types, not the arity, so `peek(x: T)`
       // beside a planned `peek(x: Int)` is a legal C# overload and is no longer silently dropped.
       if (listOf(csMethodName) + params.map { it.type } in plannedShapes) return@mapNotNull null
+      // Nor is a planned member this carve-out could only spell `IntPtr` at some position (a WinRT
+      // runtime class beside a `T`, ADR-245): the same member, declared twice (CS0535).
+      val spelledPlanned: Boolean = planned.any { method ->
+        method.name == csMethodName && method.parameters.size == params.size &&
+          params.zip(method.parameters).all { (mine, theirs) ->
+            mine.type == theirs.type || mine.type == "IntPtr" && theirs.type !in typeParamNames
+          }
+      }
+      if (spelledPlanned) return@mapNotNull null
       CirInterfaceMethod(csMethodName, csReturnType, params)
     }
     .toList()
@@ -5755,6 +5766,7 @@ private fun translateCallbackMethod(
   classPrefix: String,
   exportedTypes: Set<String>,
   tracker: CollectionHelperTracker,
+  context: NugetContext,
 ): CirCallbackMethod? {
   val methodName: String = method.simpleName.asString()
   val csMethodName: String = method.csharpMemberName()
@@ -5852,6 +5864,13 @@ private fun translateCallbackMethod(
     tracker.callbackDelegates.add(delegate)
   }
 
+  // A type from another module (an admitted dependency type) is declared under its own namespace,
+  // so it is spelled `global::`-qualified as the stored-callback route spells every argument
+  // (issue #41). A type of this module keeps the bare spelling this route has always rendered.
+  fun dependencySpelling(type: KSType): String =
+    if (type.declaration.containingFile == null) qualifiedElementCsType(type, context)
+    else type.declaration.simpleName.asString()
+
   // C# callback body (inside the nativeCallback lambda)
   val callbackBody: String = buildString {
     lambdaArgTypes.forEachIndexed { i, argType ->
@@ -5859,7 +5878,7 @@ private fun translateCallbackMethod(
       val csArgType: String = when {
         argKotlin == "String" -> "string"
         byValueArgs[i] -> KOTLIN_TO_CSHARP_PARAM.getValue(argKotlin)
-        else -> argKotlin
+        else -> dependencySpelling(argType)
       }
       when {
         argKotlin == "Boolean" -> appendLine("            bool arg$i = arg${i}Byte != 0;")
@@ -5900,7 +5919,7 @@ private fun translateCallbackMethod(
     val isVoidReturn: Boolean = lambdaRetKotlin == "Unit"
     val argCsTypes: List<String> = lambdaArgTypes.map { t ->
       val k: String = t.declaration.simpleName.asString()
-      KOTLIN_TO_CSHARP_PARAM[k] ?: k
+      KOTLIN_TO_CSHARP_PARAM[k] ?: dependencySpelling(t)
     }
     if (isVoidReturn) {
       if (lambdaArity == 0) append("Action")
