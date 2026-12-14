@@ -505,18 +505,14 @@ private fun buildSuspendFunctionBody(
   // three callback arms -- belongs to the runtime's `launchForCSharp`. This route still owns its
   // ad-hoc scope (the top-level route has no C#-owned scope to launch on), the call, and the mint:
   // the body's last expression is the handle the helper hands the success arm, or `null`.
-  append(paramPrelude)
   val resultRefCode: String = resultRefExpression(isNullable, boxed)
-  appendLine(
-    "return launchForCSharp(CoroutineScope(Dispatchers.Default), ${names.callback}, " +
-        "${names.userData}, ::nugetMappedType) {"
-  )
+  val launch: String = "launchForCSharp(CoroutineScope(Dispatchers.Default), ${names.callback}, " +
+    "${names.userData}, ::nugetMappedType) {"
   // ADR-231: a plain callback's key is released when the launched body ends, on every arm.
   val launched: String =
     if (isUnit) "$call\nnull"
     else "val result = $call\nval resultRef = $resultRefCode\nresultRef"
-  names.legacyCallbackReleased(launched).trimEnd().lines().forEach { line -> appendLine("  $line") }
-  append("}")
+  appendGuardedLaunch(paramPrelude, launch, launched, names)
 }
 
 private fun buildSuspendMethodBody(
@@ -536,16 +532,49 @@ private fun buildSuspendMethodBody(
   // always used (the one `nuget_scope_cancel` cancels). ADR-114/ADR-122's prelude locals stay
   // *before* the helper call, so they are still evaluated on the caller's thread, before launch.
   appendLine("val ${names.scope} = ${names.scopeHandle}.asStableRef<CoroutineScope>().get()")
-  append(paramPrelude)
   val resultRefCode: String = resultRefExpression(isNullable, boxed)
-  appendLine("return launchForCSharp(${names.scope}, ${names.callback}, ${names.userData}, ::nugetMappedType) {")
+  val launch: String =
+    "launchForCSharp(${names.scope}, ${names.callback}, ${names.userData}, ::nugetMappedType) {"
   // `result` / `resultRef` need no minting: they are declared inside the launch lambda and their
   // initializers read the user's argument before the local is in scope.
   // ADR-231: a plain callback's key is released when the launched body ends, on every arm.
   val launched: String =
     if (isUnit) "$call\nnull"
     else "val result = $call\nval resultRef = $resultRefCode\nresultRef"
-  names.legacyCallbackReleased(launched).trimEnd().lines().forEach { line -> appendLine("  $line") }
+  appendGuardedLaunch(paramPrelude, launch, launched, names)
+}
+
+/**
+ * `return` [launch] over [launched], after [prelude]. The prelude stays on the caller's thread,
+ * before the launch (ADR-114), but a throw from it (a lowering, a bound read) used to escape the
+ * `@CName` export and abort the process. Inside a `try`, it reaches C# on the call's own error arm
+ * instead, through a second launch that rethrows it, releasing the plain callbacks' keys as any
+ * other failure does (ADR-231). No prelude keeps the shipped text.
+ */
+internal fun StringBuilder.appendGuardedLaunch(
+  prelude: String,
+  launch: String,
+  launched: String,
+  names: ForwardLegacyNames,
+) {
+  fun launchLines(indent: String, body: String) {
+    appendLine("$indent$launch")
+    names.legacyCallbackReleased(body).trimEnd().lines()
+      .forEach { line -> appendLine("$indent  $line") }
+  }
+  if (prelude.isEmpty()) {
+    append("return ")
+    launchLines("", launched)
+    append("}")
+    return
+  }
+  appendLine("return try {")
+  prelude.trimEnd().lines().forEach { line -> appendLine("  $line") }
+  launchLines("  ", launched)
+  appendLine("  }")
+  appendLine("} catch (${names.preludeFailure}: Throwable) {")
+  launchLines("  ", "throw ${names.preludeFailure}")
+  appendLine("  }")
   append("}")
 }
 

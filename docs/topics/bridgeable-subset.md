@@ -212,6 +212,8 @@ is `Inspect(Func<IFeedable, int>)`, and the lambda receives the same object you 
 result your lambda returns is the one Kotlin reads. See
 [Lambdas and callbacks](lambdas-and-callbacks.md#callback-vocabulary).
 
+A bound interface crosses every position a Kotlin interface does: a `List`, `Set` or `Map` component (as a value or a key, nested, in a lambda payload), a `suspend` argument or result, a `Flow`, `StateFlow` or `SharedFlow` element, a `Flow` parameter, `Result<T>`, `Result<T?>`, `Result<List<T>>` and `Any`, nullable or not. `fun residents(): List<IFeedable>` is `IReadOnlyList<IFeedable> Residents()`, `suspend fun fetch(): IFeedable` is `Task<IFeedable> FetchAsync()`, and `fun parade(): Flow<IFeedable>` is `KotlinFlow<IFeedable> Parade()`. A `null` element in a non-null list throws `ArgumentNullException` before anything crosses.
+
 A bound interface also works as a property (`val` or `var`, on a class, an `object`, at top level,
 as an extension property, on a data class, a sealed type or a value class) and as a nullable return or property
 (`IFeedable?`). A value class over a bound interface binds too. The object you set comes back as the same C# instance, and a Kotlin implementation
@@ -240,8 +242,8 @@ Assert.Null(barn.StrayOrNone());
 
 Not supported, each named on a build warning instead of silently skipped:
 
-- An interface as a collection component (`List<IFeedable>`), a `suspend` return, a `Flow`
-  element (`suspend fun later(): IFeedable?`, `Flow<IFeedable>`) or `Any`.
+- A value class over a bound interface at a `suspend`, `Flow`, `Result` or `Any` position, (`SKIPPED_BOUND_TYPE_POSITION`).
+- An interface Kotlin cannot implement (no C#-side bridge, see below) anywhere but a plain parameter: a collection, `suspend` result, `Flow`, lambda or `Result` skips with `SKIPPED_UNIMPLEMENTABLE_BOUND_INTERFACE`, whichever generic code it would have had.
 - A bound **class** at a forward position (`fun sanctuary(): Sanctuary`): not attempted at all.
 - A return of a Kotlin implementation of an interface that has no C#-side bridge for it (see
   [Implementing a C#-declared interface in Kotlin](#implementing-a-c-declared-interface-in-kotlin)
@@ -249,6 +251,18 @@ Not supported, each named on a build warning instead of silently skipped:
 - An interface stays unavailable at a forward position at all if it, or a base it extends, has a
   member that references an internal bound class: a public interface referencing an internal type
   wouldn't compile.
+
+### Identity across crossings {id="bound-interface-identity"}
+
+A C# object that crosses into Kotlin twice is two unequal Kotlin proxies: a proxy over a C# object has never had `equals` or `hashCode`. So `===`, `Set.contains` and `Map.get` on a crossed key miss, although the same C# object is behind both proxies. Compare by a domain key instead, as the fixture does by name:
+
+```kotlin
+private fun IFeedable.isNamed(other: IFeedable): Boolean = describe() == other.describe()
+
+fun isHoused(feedable: IFeedable): Boolean = residents.any { it.isNamed(feedable) }
+```
+
+A C# object that comes back out of Kotlin is still your own object. A `kotlin-winrt` object on the COM wire is not affected: [Windows Runtime objects](winrt.md) matches it by COM identity.
 
 ### Interface limitations
 

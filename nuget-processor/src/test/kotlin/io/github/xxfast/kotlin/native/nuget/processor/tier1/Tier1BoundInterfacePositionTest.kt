@@ -4,6 +4,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticK
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -328,6 +329,90 @@ class Tier1BoundInterfacePositionTest {
   private fun assertCompiles(result: Tier1Result) {
     val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(result, consumerFeedable)
     assertTrue(build.exitCode == 0, "expected the generated C# to compile:\n${build.log}")
+  }
+
+  /**
+   * Backlog `gchandle-lambda-payload-late-invocation-disposes-a-gchandle`: a lambda payload on the
+   * GCHandle wire is a fresh GCHandle, not a `StableRef`, so it has its own delegate segment
+   * (`Bound`) and thunk, whose ctx miss frees the handle, never `NugetMarshal.Dispose`. Its
+   * delegate claims the slot before its read, as a COM payload's does. A suspend lambda's Begin
+   * thunk frees it the same way.
+   */
+  @Test
+  fun `a GCHandle lambda payload has its own thunk that frees it on a ctx miss`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundlate
+
+          import bound.menagerie.IFeedable
+
+          class Pen {
+            fun inspect(look: (IFeedable) -> Int): Int = 0
+            suspend fun inspectLater(look: suspend (IFeedable) -> Int): Int = 0
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+      libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    val cs: String = result.generatedCSharp
+    val free = "if (a0 != IntPtr.Zero) GCHandle.FromIntPtr(a0).Free();"
+    listOf(
+      "internal static int NugetBoundIntCallbackThunk(",
+      "internal static IntPtr NugetAsyncBoundBeginThunk(",
+    ).forEach { head ->
+      val miss: String = member(cs, head).substringAfter("if (target is null)")
+        .substringBefore("}")
+      assertTrue(free in miss, "expected the GCHandle freed on a miss:\n$miss")
+      assertFalse("NugetMarshal.Dispose(a0)" in miss, "expected no StableRef dispose:\n$miss")
+    }
+    assertTrue(
+      "nugetClaimed = a0; a0 = IntPtr.Zero; " +
+        "var nugetPayload0 = NugetMarshal.TakeGcHandle<global::Test.Menagerie.IFeedable>" +
+        "(nugetClaimed);" in cs,
+      "expected the GCHandle slot claimed before its read:\n$cs",
+    )
+    assertTrue(result.compileErrors.isEmpty(), "got: ${result.compileErrors}")
+    assertCompiles(result)
+  }
+
+  /**
+   * A legacy `suspend` or Flow prelude takes a bound argument ahead of every other lowering but a
+   * suspend lambda's: a throw from an earlier lowering would strand the reference C# gave (the
+   * guarded prelude reports the throw and never reaches a later take).
+   */
+  @Test
+  fun `a legacy prelude takes a bound argument before the other lowerings`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Bound.kt" to boundStubWithFunnel,
+        "Fixture.kt" to """
+          package tier1.boundorder
+
+          import bound.menagerie.IFeedable
+          import kotlinx.coroutines.flow.Flow
+          import kotlinx.coroutines.flow.flowOf
+
+          class Pen {
+            suspend fun mix(names: List<String>, feedable: IFeedable): Int = names.size
+            fun parade(names: List<String>, feedable: IFeedable): Flow<String> = flowOf()
+          }
+        """.trimIndent(),
+      ),
+      processorOptions = manifestOption(),
+      libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
+    )
+    listOf("_pen_mix_async\")", "_pen_parade_collect\")").forEach { export ->
+      val start: Int = result.generated.indexOf(export)
+      assertTrue(start >= 0, "expected `$export`:\n${result.generated}")
+      val body: String = result.generated.substring(start).substringBefore("@CName(")
+      val bound: Int = body.indexOf("val feedableArg = ")
+      val names: Int = body.indexOf("val namesArg = ")
+      assertTrue(bound in 0 until names, "expected the bound take first:\n$body")
+    }
+    assertTrue(result.compileErrors.isEmpty(), "got: ${result.compileErrors}")
   }
 
   /** The text of the C# member that starts at [head], up to its closing brace at member depth. */
@@ -943,13 +1028,14 @@ class Tier1BoundInterfacePositionTest {
   }
 
   /**
-   * ADR-245 slice 5 binds a bound interface as a `suspend` result and a `Flow` element. Until then
-   * each skips with the position's own diagnostic, nullable or not, at a method, a property and
-   * top level. They used to spell `Task<IFeedable>` (CS0246) and
+   * ADR-245 slice 5: a bound interface binds as a `suspend` result and a `Flow` element, nullable
+   * or not, at a method, a property, top level, a value class and an interface member, and a C#
+   * class implementing that interface crosses. Each used to skip with
+   * `SKIPPED_BOUND_TYPE_POSITION`; before that they spelled `Task<IFeedable>` (CS0246) and
    * `KotlinFlow<global::Interop.IFeedable>` (CS0234).
    */
   @Test
-  fun `a bound interface suspend result or Flow element skips with SKIPPED_BOUND_TYPE_POSITION`() {
+  fun `a bound interface binds as a suspend result and a Flow element`() {
     val result = Tier1Harness.run(
       sources = mapOf(
         "Bound.kt" to boundStubWithFunnel,
@@ -977,7 +1063,6 @@ class Tier1BoundInterfacePositionTest {
             fun name(): String
           }
 
-          // Reachable, so `IWaiter` gets a C# implementer bridge that must not name the members.
           class Diner {
             fun seat(waiter: Waiter): String = waiter.name()
           }
@@ -992,33 +1077,28 @@ class Tier1BoundInterfacePositionTest {
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
 
+    val skipped: List<String> =
+      result.kspWarnings.filter { warning -> "[nuget:SKIPPED_" in warning }
+    assertTrue(skipped.isEmpty(), "expected every member to bind; skipped=$skipped")
+    val cs: String = result.generatedCSharp
+    val feedable = "global::Test.Menagerie.IFeedable"
     listOf(
-      "Later.later", "Later.now", "Later.flowMaybe", "Later.flow", "Later.stream", "Later.state",
-      "adopted", "Waiter.serve", "Waiter.watch", "Waiter.queue",
-      // A value class's async member is static on its C# owner, named bare like an object's.
-      "fill", "stream",
-    ).forEach { member ->
-      assertTrue(
-        result.kspWarnings.any { warning ->
-          ForwardDiagnosticKind.SKIPPED_BOUND_TYPE_POSITION.name in warning &&
-            "Skipping $member:" in warning
-        },
-        "expected SKIPPED_BOUND_TYPE_POSITION for $member; kspWarnings=${result.kspWarnings}",
-      )
+      "public Task<$feedable?> LaterAsync(",
+      "public Task<$feedable> NowAsync(",
+      "public KotlinFlow<$feedable?> FlowMaybe()",
+      "public KotlinFlow<$feedable> Flow()",
+      "public KotlinFlow<$feedable> Stream",
+      "public KotlinStateFlow<$feedable?> State()",
+      "public static Task<$feedable> AdoptedAsync(",
+      "Task<$feedable?> ServeAsync(",
+      "KotlinFlow<$feedable> Watch()",
+      "KotlinFlow<$feedable?> Queue",
+      "public Task<$feedable> FillAsync(",
+    ).forEach { head -> assertTrue(head in cs, "expected `$head` in the C#:\n$cs") }
+    // The erased reads go through the GCHandle wire's own boxer and unboxer entries.
+    listOf("NugetMarshal.FromHandle<$feedable>(", "[typeof($feedable)] = ").forEach { expected ->
+      assertTrue(expected in cs, "expected `$expected` in the C#:\n$cs")
     }
-    assertTrue(
-      result.kspWarnings.any { warning ->
-        ForwardDiagnosticKind.SKIPPED_UNIMPLEMENTABLE_INTERFACE.name in warning &&
-          "awaits or emits a bound C# interface" in warning
-      },
-      "expected the C# implementer bridge refused; kspWarnings=${result.kspWarnings}",
-    )
-    // Declarations only: a doc remark may name the skipped member.
-    val emitted: List<String> = result.generatedCSharp.lines().filter { line ->
-      !line.trimStart().startsWith("///") && "IFeedable" in line &&
-        ("Task<" in line || "Flow<" in line)
-    }
-    assertTrue(emitted.isEmpty(), "expected no async member over IFeedable:\n$emitted")
     assertTrue(result.compiledClean, "expected the module to compile; got: ${result.compileErrors}")
     assertCompiles(result)
   }

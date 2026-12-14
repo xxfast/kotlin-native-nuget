@@ -32,6 +32,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedCallbackMember
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedInterfaceBridgePair
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.boundLambdaRefusal
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardLegacyParameterShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
@@ -40,7 +41,6 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardPlanSkipRea
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardSkipPosition
 import io.github.xxfast.kotlin.native.nuget.processor.forward.diagnosticHint
 import io.github.xxfast.kotlin.native.nuget.processor.forward.diagnosticReason
-import io.github.xxfast.kotlin.native.nuget.processor.forward.laterSliceWinRTRefusal
 import io.github.xxfast.kotlin.native.nuget.processor.forward.skipDetail
 import io.github.xxfast.kotlin.native.nuget.processor.forward.skipReason
 import io.github.xxfast.kotlin.native.nuget.processor.forward.toDiagnosticKind
@@ -190,6 +190,8 @@ internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
     // A `T` component included: the plan reads it boxed, and the stored route never spells it.
     val callback: BridgeType? = classifier.classify(param.type.resolve())
     if (callback is BridgeType.Callback) return@firstNotNullOfOrNull null
+    // ADR-245: a bound value the callback cannot carry is the cause, named by its wire.
+    classifier.boundLambdaRefusal(expanded)?.let { refusal -> return@firstNotNullOfOrNull refusal }
     val paramName: String = param.name?.asString() ?: "_"
     // Every argument, the last of which is the lambda's RETURN type: both positions are refused,
     // and they are dropped by separate lines of the route's own selector, so neither is redundant.
@@ -240,13 +242,11 @@ internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
       )
     }
     // A payload C# declares nothing for (a dependency type outside the export scope) was spelled
-    // anyway, by its bare simple name (`Action<MediaSource>`, CS0246); a WinRT one crosses only on
-    // the plan's callback (ADR-245). Refused for the classifier's own reason, as at a parameter.
+    // anyway, by its bare simple name (`Action<MediaSource>`, CS0246). Refused for the classifier's
+    // own reason, as at a parameter.
     val unspellable: BridgeType.Unsupported? = arguments.dropLast(1)
       .firstNotNullOfOrNull { argument ->
-        val classified: BridgeType = classifier.classify(argument)
-        classified.laterSliceWinRTRefusal()
-          ?: classified.unwrapNullable() as? BridgeType.Unsupported
+        classifier.classify(argument).unwrapNullable() as? BridgeType.Unsupported
       }
     val unspellableReason: ForwardPlanSkipReason? = unspellable?.skipReason()
     if (unspellable != null && unspellableReason != null) {

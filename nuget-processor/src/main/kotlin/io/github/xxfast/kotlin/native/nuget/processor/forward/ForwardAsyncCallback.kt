@@ -459,9 +459,12 @@ internal fun asyncCallbackExpression(
   // Payloads, the completion callback, awaitForKotlin's pending ctx, the key, then ADR-161's slot.
   val beginSignature: String =
     (payloadWire + listOf(POINTER, POINTER, POINTER, "$POINTER?")).joinToString(", ")
+  // #631 review 3: the COM payloads are taken first, as the plain callback takes them, so a failing
+  // take strands no payload already minted for a Begin that never ran.
+  val owned: Map<Int, String> = ownedComPayloads(type.parameters, name)
   val beginArguments: String = (
       type.parameters.mapIndexed { index, parameter ->
-        parameter.asyncPayloadArgument(arguments[index])
+        owned[index] ?: parameter.asyncPayloadArgument(arguments[index])
       } + listOf("nugetCallback", "nugetCtx", "$holder.key", "nugetErr")
       ).joinToString(", ")
   // ADR-239: a boxed result is the owned `Object` box, whatever its payload wire would be.
@@ -488,6 +491,8 @@ internal fun asyncCallbackExpression(
           ".invoke(nugetSource, if (nugetCancelled) 1 else 0) },"
     )
     appendLine("      begin = { nugetCallback, nugetCtx ->")
+    ownedComPayloadTakes(type.parameters, owned, arguments, POINTER)
+      .forEach { line -> appendLine("        $line") }
     appendLine(
       "        nugetCallbackCall { nugetErr -> ${slots.begin}" +
           ".reinterpret<$CFUNCTION<($beginSignature) -> $POINTER?>>()" +
@@ -657,6 +662,22 @@ internal fun flowSourceExpression(
         appendLine("    },")
       }
 
+      // ADR-245 slice 5: a bound element rides the same owned box, its `BoundBoxers` entry having
+      // handed the value to Kotlin; read, cast to the bound type, release.
+      is BridgeType.BoundInterface -> {
+        appendLine("    current = { nugetEnumeration ->")
+        boundBoxedRead(element, nullable = false, read, box, value)
+          .forEach { line -> appendLine("      $line") }
+        appendLine("    },")
+      }
+
+      is BridgeType.Nullable if element.type is BridgeType.BoundInterface -> {
+        appendLine("    current = { nugetEnumeration ->")
+        boundBoxedRead(element.type as BridgeType.BoundInterface, nullable = true, read, box, value)
+          .forEach { line -> appendLine("      $line") }
+        appendLine("    },")
+      }
+
       // ADR-215 lane C: `CurrentBoxed()` hands back an owned box per element: read, cast, release.
       is BridgeType.TypeParameter, is BridgeType.Nullable -> {
         appendLine("    current = { nugetEnumeration ->")
@@ -672,7 +693,6 @@ internal fun flowSourceExpression(
       is BridgeType.Enum,
       is BridgeType.ObjectHandle, is BridgeType.DataValue,
       is BridgeType.Interface,
-      is BridgeType.BoundInterface,
       is BridgeType.ValueClass,
       BridgeType.ByteArray,
       is BridgeType.Collection,
@@ -733,4 +753,31 @@ internal fun asyncParameterKotlinType(type: BridgeType): String = when (type.asy
   ForwardAsyncKind.FLOW -> (type as BridgeType.FlowSource).kotlinFlowType()
   ForwardAsyncKind.CALLBACK -> error("ADR-231 declares no local for a plain callback $type")
   null -> error("ADR-210 has no asynchronous parameter type for $type")
+}
+
+/**
+ * ADR-245 slice 5: a bound [type] read from the owned box [invocation] returns (`CurrentBoxed()`):
+ * the box holds the value its `BoundBoxers` entry handed to Kotlin, so the read is a cast, then the
+ * box is released. [nullable] reads a null pointer as `null`.
+ */
+private fun boundBoxedRead(
+  type: BridgeType.BoundInterface,
+  nullable: Boolean,
+  invocation: String,
+  box: String,
+  value: String,
+): List<String> = if (nullable) {
+  listOf(
+    "val $box = $invocation",
+    "val $value = $box?.asStableRef<Any>()?.get() as ${type.qualifiedName}?",
+    "if ($box != null) NugetHandles.release($box)",
+    value,
+  )
+} else {
+  listOf(
+    "val $box = $invocation!!",
+    "val $value = $box.asStableRef<Any>().get() as ${type.qualifiedName}",
+    "NugetHandles.release($box)",
+    value,
+  )
 }

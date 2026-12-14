@@ -90,9 +90,13 @@ internal fun FunSpec.Builder.addGuardedReturn(
   fallback: String,
   vararg arguments: Any,
   errorOut: String = "errorOut",
+  // Statements run inside the `try` before [expression]: a legacy prelude, whose throw reaches
+  // the error slot rather than escaping the `@CName` export.
+  prelude: String = "",
 ): FunSpec.Builder = addCode(
   buildString {
     appendLine("return try {")
+    prelude.trimEnd().lines().filter { it.isNotEmpty() }.forEach { line -> appendLine("  $line") }
     appendLine("  $expression")
     appendLine("} catch (e: Throwable) {")
     appendLine("  if ($errorOut != null) {")

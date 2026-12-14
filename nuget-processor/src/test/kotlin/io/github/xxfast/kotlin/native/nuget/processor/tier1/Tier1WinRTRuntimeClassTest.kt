@@ -169,9 +169,10 @@ class Tier1WinRTRuntimeClassTest {
       "internal static IntPtr Give(object value)",
       "internal static IntPtr GiveNullable(object? value)",
       "ArgumentNullException.ThrowIfNull(value)",
-      // Qualified: a user type named `Func` in the root namespace must not capture it.
-      "internal static T Claim<T>(ref IntPtr slot, global::System.Func<IntPtr, T> read)",
     ).forEach { expected -> assertTrue(expected in helper, "expected `$expected`:\n$helper") }
+    // ADR-245 slice 5: a payload is claimed by statements at its read, so the helper names no
+    // `Func` that a user type named `Func` in the root namespace could capture.
+    assertTrue("Func<" !in helper, "expected no `Func` in the helper:\n$helper")
 
     val branches: List<Pair<String, String>> =
       Regex("""#if CSWINRT3_0\n(.*?)\n\s*#else\n(.*?)\n\s*#endif""", RegexOption.DOT_MATCHES_ALL)
@@ -524,12 +525,12 @@ class Tier1WinRTRuntimeClassTest {
   }
 
   /**
-   * Later slices: an enum (slice 7), a struct (slice 8), and a runtime class at a `suspend`,
-   * collection or `Result` position (slice 5). In slice 4 each still skips cleanly with a named
-   * diagnostic, the build does not break, and nothing of the member reaches either side.
+   * Later slices: an enum (slice 7) and a struct (slice 8) still skip cleanly with a named
+   * diagnostic, the build does not break, and nothing of the member reaches either side. A runtime
+   * class at a `suspend`, collection or `Result` position binds since slice 5.
    */
   @Test
-  fun `later-slice kinds and positions skip cleanly and never break the build`() {
+  fun `later-slice kinds skip cleanly and never break the build`() {
     val result: Tier1Result = Tier1Harness.run(
       sources = mapOf(
         "Fixture.kt" to """
@@ -557,7 +558,7 @@ class Tier1WinRTRuntimeClassTest {
     assertTrue(result.compiledClean, "expected the module to compile: ${result.compileErrors}")
     val cs: String = code(result.generatedCSharp)
     assertTrue("public string Title()" in cs, "expected the plain member to bind:\n$cs")
-    listOf("corner", "verdict", "openLater", "reels", "attempt").forEach { name ->
+    listOf("corner", "verdict").forEach { name ->
       assertTrue(
         result.kspWarnings.any { warning -> "[nuget:" in warning && "Projector.$name" in warning },
         "expected a named diagnostic for $name; kspWarnings=${result.kspWarnings}",
@@ -565,7 +566,10 @@ class Tier1WinRTRuntimeClassTest {
       val pascal: String = name.replaceFirstChar { it.uppercase() }
       assertTrue(" $pascal(" !in cs && " ${pascal}Async(" !in cs, "expected $name absent:\n$cs")
     }
-    assertTrue("NugetWinRT" !in cs, "no COM position exists, so no helper:\n$cs")
+    // Slice 5: a runtime class at a `suspend`, collection or `Result` position binds.
+    listOf("OpenLaterAsync(", "Reels(", "Attempt(").forEach { head ->
+      assertTrue(" $head" in cs, "expected `$head` to bind:\n$cs")
+    }
   }
 
   /**
@@ -778,7 +782,7 @@ class Tier1WinRTRuntimeClassTest {
       fun MediaSource.label(): String = "reel"
       """.trimIndent()
 
-    private const val RUNTIME: String =
+    internal const val RUNTIME: String =
       """
       package io.github.composefluent.winrt.runtime
 
@@ -814,6 +818,12 @@ class Tier1WinRTRuntimeClassTest {
       abstract class WinRTObjectBase : IWinRTObject {
         override val nativeObject: ComObjectReference = ComObjectReference()
       }
+
+      class WinRTTypeHandle
+
+      object ComWrappersSupport {
+        fun createRcwForOwnedComObject(pointer: RawAddress, tryUseCache: Boolean = true): Any? = null
+      }
       """
 
     /**
@@ -830,6 +840,7 @@ class Tier1WinRTRuntimeClassTest {
 
         import io.github.composefluent.winrt.runtime.IInspectableReference
         import io.github.composefluent.winrt.runtime.WinRTObjectBase
+        import io.github.composefluent.winrt.runtime.WinRTTypeHandle
         import io.github.composefluent.winrt.runtime.WindowsRuntimeType
 
         ${type("rc($winrt;{$iid})")}
@@ -840,6 +851,8 @@ class Tier1WinRTRuntimeClassTest {
 
           companion object Metadata {
             const val TYPE_NAME: String = "$winrt"
+
+            val TYPE_HANDLE: WinRTTypeHandle = WinRTTypeHandle()
 
             fun wrap(instance: IInspectableReference): $name = $name()
           }
@@ -908,12 +921,15 @@ class Tier1WinRTRuntimeClassTest {
       namespace Windows.Storage.Streams { public sealed class InMemoryRandomAccessStream { } }
       namespace WinRT
       {
+          public interface IWinRTObject { }
+
           public static class MarshalInspectable<T>
           {
               public static System.IntPtr FromManaged(T o, bool unwrapObject = true) => default;
               public static T FromAbi(System.IntPtr ptr) => default!;
           }
       }
+      namespace WindowsRuntime { public abstract class WindowsRuntimeObject { } }
       namespace WindowsRuntime.InteropServices
       {
           public static unsafe class WindowsRuntimeMarshal

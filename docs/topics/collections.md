@@ -413,6 +413,27 @@ already built before the throw is disposed too. You don't need to add cleanup co
 direction; both are handled by the generated bridge code. Only wrappers the bridge built are disposed: a
 C#-implemented interface element you passed in is never disposed on your behalf.
 
+A returned list, set or map whose own read throws on the Kotlin side (a custom `get`, `size` or
+iterator that fails part-way) reaches C# as an exception, not an aborted process. The wrappers the
+read already built are released by the failing read itself, at once, instead of waiting for their
+`SafeHandle` to be collected.
+
+```kotlin
+fun brokenStables(): List<Stable> = object : AbstractList<Stable>() {
+  override val size: Int get() = 3
+
+  override fun get(index: Int): Stable =
+    if (index == 1) error("Billy kicked the second stall down") else Stable()
+}
+```
+
+```C#
+Exception thrown = Assert.ThrowsAny<Exception>(() => granary.BrokenStables());
+// thrown.Message contains "Billy kicked the second stall down"
+```
+
+If the Kotlin read throws one of your exported exception types, C# gets that typed exception only after an export that hands C# a suspend lambda or a hot flow has run in the process. Before that it gets the generic exception, so catch the base type when a collection is the first thing you call.
+
 ## Limitations
 
 - `Sequence<T>` does not cross the bridge; there is no eager-copy story for a lazy sequence. It is

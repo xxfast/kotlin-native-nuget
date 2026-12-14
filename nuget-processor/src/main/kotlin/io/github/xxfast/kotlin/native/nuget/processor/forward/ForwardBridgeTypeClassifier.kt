@@ -125,7 +125,10 @@ internal class ForwardBridgeTypeClassifier(
    * what the async End thunk names need: they are rendered mid-translation.
    */
   internal val boundAsyncEndNamesakes: Set<String> by lazy {
-    boundNamesakes(context.boundInterfaces.values.map { bound -> bound.csharpName })
+    // ADR-245: and every WinRT type the name table can resolve, which crosses on the COM wire
+    // through the same End thunks (`Windows.Media` and `Windows.Media.PlayTo` share a name).
+    val winrt: List<String> = context.winrtNames?.values?.map { name -> name.name }.orEmpty()
+    boundNamesakes(context.boundInterfaces.values.map { bound -> bound.csharpName } + winrt)
   }
 
   /** ADR-239: every bound C# interface a callback component or lambda type argument carries. */
@@ -138,6 +141,10 @@ internal class ForwardBridgeTypeClassifier(
   /** ADR-245 decision 12: the C# spelling of every WinRT type classified onto the COM wire, which
    *  the C# post-pass marks experimental and gates wherever a member names one. */
   internal val winrtSpellings: MutableSet<String> = linkedSetOf()
+
+  /** ADR-245 decision 5: every WinRT type classified onto the COM wire, which an `Any` position
+   *  may carry: registered before an untyped adoption, and a mapped one matched by type. */
+  internal val winrtTypes: MutableSet<BridgeType.BoundInterface> = linkedSetOf()
 
   /**
    * ADR-245 decision 1: every `kotlin-winrt` type whose name-table row disagrees with its own
@@ -436,7 +443,11 @@ internal class ForwardBridgeTypeClassifier(
       )
     }
     specializedProtocol(qualifiedName)?.let { return it }
-    collectionType(qualifiedName, type.arguments)?.let { return it }
+    // ADR-245 slice 5: a bound element crosses erased, through its `BoundBoxers` entry.
+    collectionType(qualifiedName, type.arguments)?.let { collection ->
+      boundInterfaces += collection.boundInterfaceComponents().filter { it.isErasable() }
+      return collection
+    }
 
     // ADR-115: a class/object/interface/enum/value class carrying a `@RequiresOptIn` marker is
     // never declared in C#, so every member typed with it skips -- ahead of every membership test
@@ -806,7 +817,7 @@ internal class ForwardBridgeTypeClassifier(
     if (signature == null && row == null) return null
 
     fun refuse(reason: ForwardPlanSkipReason, why: String): BridgeType =
-      BridgeType.Unsupported(rendered = qualifiedName, reason = why, winrtRefusal = reason)
+      BridgeType.Unsupported(rendered = qualifiedName, reason = why, boundRefusal = reason)
 
     val runtimeClass: Boolean =
       signature?.startsWith(KotlinWinRTContract.RUNTIME_CLASS_PREFIX)
@@ -843,6 +854,7 @@ internal class ForwardBridgeTypeClassifier(
     ).also { bound ->
       classifiedWires += bound.wire
       winrtSpellings += bound.csharpType
+      winrtTypes += bound
     }
   }
 
@@ -1650,8 +1662,12 @@ internal class ForwardBridgeTypeClassifier(
         ?: classified
     }
     // ADR-215 lane C: a `T` element is read as an owned box (`CurrentBoxed()`).
-    val readable: Boolean =
-      element == BridgeType.String || element is BridgeType.Primitive || element.isAsyncBoxed()
+    // ADR-245 slice 5: a bound element rides the same owned box, given by its `BoundBoxers` entry.
+    val bound: BridgeType.BoundInterface? = element.unwrapNullable() as? BridgeType.BoundInterface
+    val readsAsScalar: Boolean = element == BridgeType.String || element is BridgeType.Primitive
+    val readsAsBox: Boolean = element.isAsyncBoxed() || bound?.isErasable() == true
+    val readable: Boolean = readsAsScalar || readsAsBox
+    if (bound != null && readable) boundInterfaces += bound
     if (!readable) return null
     return BridgeType.FlowSource(element, nullable).also { minted -> flowSources += minted }
   }

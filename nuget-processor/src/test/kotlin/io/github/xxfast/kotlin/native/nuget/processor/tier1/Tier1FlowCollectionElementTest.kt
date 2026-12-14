@@ -440,7 +440,7 @@ class Tier1FlowCollectionElementTest {
     val missing: List<String> = listOf(
       "internal static void ReleaseAbandoned(object? value)",
       "if (!_channel.Writer.TryWrite(value)) _release?.Invoke(value);",
-      "while (_channel.Reader.TryRead(out T? abandoned)) _release(abandoned);",
+      "while (_channel.Reader.TryRead(out T? abandoned)) _release?.Invoke(abandoned);",
       ": base(startCollect, read, ownedHandle, release, ownedScope)",
     ).filterNot(csharp::contains)
     assertTrue(

@@ -20,7 +20,11 @@ internal fun BridgeType.boxesIntoKotlin(): Boolean = when (this) {
   // ADR-239: every boxed callback result, not only a `T` (ADR-215) or a class (ADR-231).
   is BridgeType.Callback -> result.isBoxedCallbackResult()
   is BridgeType.AsyncCallback -> result.isBoxedCallbackResult()
-  is BridgeType.FlowSource -> element.unwrapNullable() is BridgeType.TypeParameter
+  // ADR-245 slice 5: a bound element reads through `CurrentBoxed()` too, as the `Current` thunk
+  // projects it, so a module whose only boxed route is one still declares it.
+  is BridgeType.FlowSource -> element.unwrapNullable().let { inner ->
+    inner is BridgeType.TypeParameter || inner is BridgeType.BoundInterface
+  }
   BridgeType.Unit,
   is BridgeType.Primitive,
   BridgeType.Char,
@@ -96,3 +100,15 @@ internal fun ForwardSymbolTable.throwableEnvelopeExport(): String = "${librarySe
 
 /** ADR-239: the export that builds a `NugetManagedException` from C#'s managed-exception text. */
 internal fun ForwardSymbolTable.throwableFromTextExport(): String = "${librarySegment}__throwable_from_text"
+
+/**
+ * ADR-245 decision 5 (out): the export `NugetMarshal.ReadAny` probes first in a `kotlin-winrt`
+ * module, an owned COM pointer when a Kotlin `Any` box holds a WinRT object, else null.
+ */
+internal fun ForwardSymbolTable.winrtTryUnboxExport(): String = "${librarySegment}__winrt_try_unbox"
+
+/**
+ * ADR-245 decision 5 (in): the export `NugetMarshal.WrapAnyReference` hands a C# WinRT object to,
+ * adopting the owned pointer untyped into a Kotlin `Any` handle.
+ */
+internal fun ForwardSymbolTable.winrtAdoptAnyExport(): String = "${librarySegment}__winrt_adopt_any"

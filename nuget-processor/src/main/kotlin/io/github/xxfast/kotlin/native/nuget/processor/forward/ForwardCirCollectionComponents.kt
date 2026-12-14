@@ -285,6 +285,9 @@ private fun componentWireExpression(
   // the caller passed: a null element used to reach Kotlin and surface as its
   // `NullPointerException`. A `String?` element is a legitimate null and passes through.
   if (component == BridgeType.String) return nonNullStringOrThrow(access, root)
+  // ADR-245 slice 5: a non-null bound element too, so a null never reaches Kotlin's element cast
+  // (the COM wire's `Give` refuses one the same way at a direct position, decision 4).
+  if (component is BridgeType.BoundInterface) return nonNullStringOrThrow(access, root)
   if (component.boxedValueClassComponent() != null) return access
   val valueClass: BridgeType.ValueClass = component.componentValueClass() ?: return access
   val property: String = valueClass.underlyingPropertyName.replaceFirstChar { it.uppercase() }
@@ -421,7 +424,9 @@ internal fun BridgeType.componentNeedsProjection(): Boolean = when {
 private fun BridgeType.componentNeedsWireProjection(): Boolean =
   this is BridgeType.Collection || unwrapNullable() == BridgeType.ByteArray ||
       // A non-null `String` crosses as itself, but its read is the null guard.
-      this == BridgeType.String || componentNeedsProjection()
+      this == BridgeType.String || componentNeedsProjection() ||
+      // ADR-245 slice 5: and so is a non-null bound element's.
+      this is BridgeType.BoundInterface
 
 /**
  * ADR-099, read side: one nested component read back through the `ReadList`/`ReadSet`/`ReadMap`

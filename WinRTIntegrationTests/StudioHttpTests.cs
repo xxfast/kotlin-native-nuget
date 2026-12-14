@@ -96,13 +96,44 @@ public class StudioHttpTests
         Assert.NotNull(await server.WaitForAsync(Budget, "live.m3u8", "X-Session: oreo-secret"));
     }
 
-    // ADR-245 slice 5 owns a WinRT object at a `suspend` result. The fixture declares
-    // `openSource` now; until slice 5 it must skip with a diagnostic, never reach C# half-built.
-    // Slice 5 replaces this row with the real one.
+    // Issue #623 itself (ADR-245 slice 5): Kotlin awaits `AdaptiveMediaSource.createFromUriAsync`
+    // on its own `HttpClient` and the `MediaSource` comes back through `Task<MediaSource>` as the
+    // projected type, with Kotlin's header on the wire.
     [Fact]
-    public void SuspendWinRTResult_IsSlice5_AndIsAbsentUntilThen()
+    public async Task OpenSource_AwaitsTheAdaptiveSourceOverKotlinsClient()
     {
-        Assert.Null(typeof(Studio).GetMethod("OpenSourceAsync"));
-        Assert.Null(typeof(Studio).GetMethod("OpenSource"));
+        using LoopbackServer server = LoopbackServer.Http();
+        string url = server.ManifestUrl("oreo-source");
+
+        MediaSource source = await Studio.OpenSourceAsync(url, "X-Session", "oreo-secret");
+
+        Assert.Equal(
+            typeof(Task<MediaSource>),
+            typeof(Studio).GetMethod("OpenSourceAsync")!.ReturnType);
+        Assert.IsType<MediaSource>(source);
+        Assert.Null(Record.Exception(() => source.State));
+        Assert.NotNull(await server.WaitForAsync(Budget, "live.m3u8", "X-Session: oreo-secret"));
+    }
+
+    // Cancelling the C# token cancels the coroutine, which cancels the WinRT operation it awaits:
+    // the server, which never answers a stalled manifest, sees the connection closed.
+    [Fact]
+    public async Task OpenSource_Cancelled_CancelsTheWinRTOperation()
+    {
+        using LoopbackServer server = LoopbackServer.Http();
+        string url = server.StallUrl("mylo-cancel");
+        using var cancellation = new CancellationTokenSource();
+
+        Task<MediaSource> opening =
+            Studio.OpenSourceAsync(url, "X-Session", "mylo-secret", cancellation.Token);
+        Assert.NotNull(
+            await server.WaitForAsync(Budget, "GET /stall-mylo-cancel", "X-Session: mylo-secret"));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);
+        Assert.True(
+            await server.WaitForAsync(Budget, "closed GET /stall-mylo-cancel") is not null,
+            "the WinRT request stayed open after the C# token was cancelled; server saw:\n" +
+            string.Join("\n", server.Requests));
     }
 }

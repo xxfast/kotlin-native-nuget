@@ -205,6 +205,18 @@ class TreatStore {
   }
 
   /**
+   * A runtime-owned route: a list whose second read throws, classified inside the runtime by
+   * `nuget_list_get` with whatever `nugetInstallMappedType` installed. No export installs it for a
+   * collection, so it is typed only once a mint site above has run in the process.
+   */
+  fun shelf(): List<String> = object : AbstractList<String>() {
+    override val size: Int get() = 2
+
+    override fun get(index: Int): String =
+      if (index == 1) throw remember(StoreException.NotFound("second-shelf")) else "tuna"
+  }
+
+  /**
    * A runtime-owned route: a returned suspend lambda, invoked through `nuget_suspend_func1_invoke`.
    * Its export installs the module classifier (ADR-241 added this mint site to ADR-202's).
    */

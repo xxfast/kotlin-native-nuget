@@ -354,10 +354,8 @@ internal fun BridgeType.isErasedBoxable(): Boolean = when (this) {
   // ADR-239: a closed collection, read and minted through `NugetMarshal`'s per-type tables. A `T`
   // component has no closed `typeof` to key a table entry on, and a .NET dictionary holds no null
   // key.
-  // ADR-245: a WinRT component is not boxed in a collection until a later slice carries it.
   is BridgeType.Collection -> !containsTypeParameter() && key !is BridgeType.Nullable &&
-      listOfNotNull(element, key, value).all { component -> component.isErasedBoxable() } &&
-      boundInterfaceComponents().none { bound -> bound.wire.isWinRT }
+      listOfNotNull(element, key, value).all { component -> component.isErasedBoxable() }
 
   // ADR-239: a bound C# interface at an erased position, through `NugetMarshal`'s per-type bound
   // tables over the two generated box exports. A payload out of Kotlin needs a mintable bridge.

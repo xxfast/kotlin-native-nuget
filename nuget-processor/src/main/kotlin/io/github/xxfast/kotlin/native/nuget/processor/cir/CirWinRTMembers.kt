@@ -23,7 +23,9 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWinRTHelper
 internal fun String.withWinRTMembers(spellings: Set<String>, rootNamespace: String): String {
   val lines: List<String> = split('\n')
   val mentioned: Boolean = lines.any { line -> spellings.any { spelling -> spelling.mentionedIn(line) } }
-  if (!mentioned) return this
+  // The `Any` arms call `NugetWinRT` for every type the classifier reached, which a member that
+  // then skipped may be the only one to name: the helper comes with them all the same.
+  if (!mentioned && "NugetWinRT." !in this) return this
   // A generated type gated for naming a WinRT type (`Reel` over `MediaSource`, then `OuterReel`
   // over `Reel`) is one itself to every declaration that names it: gathered again with its
   // spelling, to a fixpoint, before anything is wrapped.
@@ -247,6 +249,14 @@ private class WinRTMemberPass(
         }
       }
     }.toMutableSet()
+    // A statement-level region that names a WinRT type itself.
+    keys += bodies.flatMap { body ->
+      body.members.filterNot { it.gated }.flatMap { chunk ->
+        (chunk.start until chunk.end).mapNotNull { index ->
+          statementRegion(chunk, index)?.key?.takeIf { mentions(index, index + 1) }
+        }
+      }
+    }
     val bridges: List<KeyedRegion> = regions.filter { it.key.startsWith(BRIDGE_KEY) }
     // A bridge no `HandleFor` arm calls (a generic interface's, reached through `HandleOf<T>`) is
     // gated once every member it declares is; its `[DllImport]` is called from another type.
@@ -317,7 +327,13 @@ private class WinRTMemberPass(
       }
       !type
     }
-    members.forEach { chunk -> chunk.gated = mentions(chunk.start, chunk.end) }
+    // A line inside a statement-level keyed region (a `CollectionReaders` row over a WinRT element)
+    // tags that region ([tagDependentRegions]), not the member: the floor keeps the helper.
+    members.forEach { chunk ->
+      chunk.gated = (chunk.start until chunk.end).any { index ->
+        statementRegion(chunk, index) == null && mentions(index, index + 1)
+      }
+    }
     gateDependents(members, owner?.substringAfterLast('.'))
     bodies += Body(members, indent, owner, namespace, typeHead)
   }
@@ -448,10 +464,13 @@ private class WinRTMemberPass(
 
   private fun isExtern(chunk: Chunk): Boolean = " extern " in lines[chunk.head]
 
+  // A marker line is no code: a keyed region's key may spell a WinRT type
+  // (`helper:collection.<T>`).
   private fun mentions(start: Int, end: Int): Boolean = (start until end).any { index ->
     val line: String = lines[index]
-    !covered[index] && !isDoc(line) &&
-      ("NugetWinRT." in line || patterns.any { it.containsMatchIn(line) })
+    val inCode: Boolean = !covered[index] && !isDoc(line) && !isMarker(line)
+    val namesWinRT: Boolean = "NugetWinRT." in line || patterns.any { it.containsMatchIn(line) }
+    inCode && namesWinRT
   }
 
   private fun isDoc(line: String): Boolean = line.trimStart().startsWith("///")

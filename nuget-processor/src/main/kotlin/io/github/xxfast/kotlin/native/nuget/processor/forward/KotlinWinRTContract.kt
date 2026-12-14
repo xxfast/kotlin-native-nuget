@@ -54,6 +54,13 @@ internal object KotlinWinRTContract {
    */
   val MAPPED_CLASSES: Map<String, String> = mapOf("Windows.Foundation.Uri" to "System.Uri")
 
+  /** Kotlin: adopts an owned COM pointer untyped, as the projected class once it is registered. */
+  const val ADOPT_UNTYPED: String =
+    "$RUNTIME_PACKAGE.ComWrappersSupport.createRcwForOwnedComObject"
+
+  /** A projected class's companion member whose first read registers the projection. */
+  const val TYPE_HANDLE: String = "TYPE_HANDLE"
+
   /** The C# `Experimental` attribute every member naming a WinRT type carries (decision 12). */
   const val EXPERIMENTAL_ID: String = "KNNUGETWINRT001"
 

@@ -654,8 +654,10 @@ internal fun FileSpec.Builder.addFlowMethodExports(
       .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
       .addCode("val ${names.obj} = handle.asStableRef<$qualifiedName>().get()\n")
-      .addCode(paramPrelude)
-      .addGuardedReturn("($call as Any?)?.let { NugetHandles.retain(it) }", "null", errorOut = errorOut)
+      .addGuardedReturn(
+        "($call as Any?)?.let { NugetHandles.retain(it) }", "null", errorOut = errorOut,
+        prelude = paramPrelude,
+      )
     if (paramShapes.castsGenericBound()) mintBuilder.addAnnotation(forwardUncheckedCastSuppression)
     // ADR-230: a static member mints through its owner, or its receiver slot's read.
     addFunction(
@@ -682,10 +684,9 @@ internal fun FileSpec.Builder.addFlowMethodExports(
       .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
       .addCode("val ${names.obj} = handle.asStableRef<$qualifiedName>().get()\n")
-      .addCode(paramPrelude)
       .addGuardedReturn(
         classifier.replayCacheExpression(flow, requireNotNull(returnType)), "null",
-        errorOut = errorOut,
+        errorOut = errorOut, prelude = paramPrelude,
       )
     addFunction(
       replayBuilder.build().staticReceived(slots).flowTrampolined(trampoline, qualifiedName),
@@ -846,19 +847,16 @@ private fun buildFlowMethodCollectBody(
   // method that throws on the way to its Flow reaches C# as `onError`, which is the shipped
   // behaviour and the reason the helper takes a body rather than a `Flow` argument.
   appendLine("val $scope = ${names.scopeHandle}.asStableRef<CoroutineScope>().get()")
-  append(paramPrelude)
-  appendLine(
-    "return collectForCSharp($scope, ${names.onNext}, ${names.onComplete}, ${names.onError}, " +
+  val launch: String =
+    "collectForCSharp($scope, ${names.onNext}, ${names.onComplete}, ${names.onError}, " +
         "${names.userData}, ::nugetMappedType) { $emit ->"
-  )
   // ADR-231: a plain callback's key is released when the collection ends, on every arm.
   val collected: String = "${memberAccessor(call, memberNullable)}.collect { value ->\n" +
       "  val itemRef = ${itemBoxExpr(elementNullable, elementCollection, envelope, wire)}\n" +
       "  $emit(itemRef)\n" +
       "}"
-  names.legacyCallbackReleased(collected).trimEnd().lines()
-    .forEach { line -> appendLine("  $line") }
-  append("}")
+  // A prelude that throws reaches C# as `onError`, as a throwing member does.
+  appendGuardedLaunch(paramPrelude, launch, collected, names)
 }
 
 // ADR-065: the `_value` export body -- boxes `stateFlow.value as Any` into a StableRef, byte-for-

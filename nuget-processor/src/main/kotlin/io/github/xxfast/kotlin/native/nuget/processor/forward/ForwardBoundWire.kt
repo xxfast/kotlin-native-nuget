@@ -1,5 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.forward
 
+import com.google.devtools.ksp.symbol.KSType
+import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.OWNED_POINTER
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RAW_ADDRESS
@@ -52,50 +54,40 @@ internal fun BoundWire.csharpReleaseUnsent(handle: String): String = when (this)
 
 /**
  * A per-call callback delegate's name segment for a payload on this wire (ADR-036: the name is a
- * function of the wire). A GCHandle payload keeps the shared `Object` segment it has always had.
- * A COM payload is an owned pointer no `StableRef` thunk may dispose, so it gets its own segment,
- * and with it its own thunk, whose ctx miss releases it ([csharpReleaseUnsent]).
+ * function of the wire). Neither payload is a `StableRef` box a shared `Object` thunk may dispose
+ * (a fresh GCHandle, an owned COM pointer), so each wire has its own segment, and with it its own
+ * thunk, whose ctx miss frees the payload by its wire ([csharpReleaseUnsent]). The delegate claims
+ * such a slot before its read, so a throw from an earlier read frees it the same way.
  */
 internal val BoundWire.callbackSegment: String
   get() = when (this) {
-    BoundWire.GcHandle -> "Object"
+    BoundWire.GcHandle -> "Bound"
     is BoundWire.Com -> "Com"
   }
 
 /**
- * Whether a callback payload on this wire is freed by its own spelling ([csharpReleaseUnsent])
- * wherever the delegate does not read it: on a ctx miss (its thunk is its own, [callbackSegment]),
- * and on a throw from an earlier payload's read, the delegate claiming each slot before its read
- * ([csharpClaim]) so its `finally` releases only the slots no read reached. A COM conversion can
- * throw. A GCHandle payload shares the `Object` thunk and its text.
- */
-internal val BoundWire.ownsCallbackSlot: Boolean
-  get() = when (this) {
-    BoundWire.GcHandle -> false
-    is BoundWire.Com -> true
-  }
-
-/**
- * C#: [read] of a callback payload [slot] after zeroing it, through `NugetWinRT.Claim`, so the
- * delegate's `finally` releases only the slots no read reached. Zeroed BEFORE the read: `Adopt`
- * releases its pointer even when its conversion throws. [parameter] names the read's own lambda
- * parameter, minted clear of the delegate's names.
- */
-internal fun csharpClaim(slot: String, parameter: String, read: (String) -> String): String =
-  "NugetWinRT.Claim(ref $slot, static $parameter => ${read(parameter)})"
-
-/**
  * The reason and hint a C# implementer bridge refuses a slot with when it awaits or emits a value
- * on this wire (ADR-245: no bound type crosses as a `suspend` result or a `Flow` element yet). Per
- * wire, so a WinRT runtime class is never called a C# interface.
+ * on this wire that it cannot carry erased (ADR-245 slice 5): a value class over one ([valueClass],
+ * which has no box pair yet, on either wire), or a GCHandle interface with no mint bridge (see
+ * [isErasable]). Per wire, so a WinRT runtime class is never called a C# interface.
  */
-internal fun BoundWire.asyncSlotRefusal(): Pair<String, String> = when (this) {
-  BoundWire.GcHandle ->
-    "awaits or emits a bound C# interface, which is not marshalled yet" to
-      "return the bound interface from a synchronous member instead"
-  is BoundWire.Com ->
-    "awaits or emits a WinRT runtime class, which is not carried at this position yet" to
-      "return the runtime class from a synchronous member instead"
+internal fun BoundWire.asyncSlotRefusal(valueClass: String? = null): Pair<String, String> {
+  val noun: String = when (this) {
+    BoundWire.GcHandle -> "bound C# interface"
+    is BoundWire.Com -> "WinRT runtime class"
+  }
+  if (valueClass != null) {
+    return "awaits or emits `$valueClass`, a value class over a $noun, which has no box pair " +
+      "at this position yet" to "expose the $noun itself from that member instead"
+  }
+  return when (this) {
+    BoundWire.GcHandle ->
+      "awaits or emits a bound C# interface, which is not marshalled yet" to
+        "return the bound interface from a synchronous member instead"
+    is BoundWire.Com ->
+      "awaits or emits a WinRT runtime class, which is not carried at this position yet" to
+        "return the runtime class from a synchronous member instead"
+  }
 }
 
 /**
@@ -255,7 +247,6 @@ internal fun Collection<BoundWire>.csharpHelperMembersKey(): String =
  * for both CsWinRT generations: `#if CSWINRT3_0` for 3.0, `#else` for 2.x. Owned transfer both
  * ways: `Give` hands out one owned `IInspectable` pointer (`ThrowIfNull` first, so a `null!` never
  * crosses), and every `Adopt` converts then releases the pointer it was handed, in a `finally`.
- * `Claim` zeroes a callback payload slot before its read ([csharpClaim]).
  */
 internal fun csharpWinRTHelper(): List<String> = listOf(
   "    internal static unsafe class NugetWinRT",
@@ -285,13 +276,6 @@ internal fun csharpWinRTHelper(): List<String> = listOf(
   "",
   "        internal static IntPtr GiveNullable(object? value) => value is null ? IntPtr.Zero : " +
     "Give(value);",
-  "",
-  "        internal static T Claim<T>(ref IntPtr slot, global::System.Func<IntPtr, T> read)",
-  "        {",
-  "            IntPtr claimed = slot;",
-  "            slot = IntPtr.Zero;",
-  "            return read(claimed);",
-  "        }",
   "",
   "        private static T Convert<T>(IntPtr abi) where T : class",
   "        {",
@@ -427,6 +411,52 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
     is BoundWire.Com -> "($invocation).$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>()!!"
   }
 
+/**
+ * #631 review 1: whether this wire's erased read (the unbox export) can throw, and so reports
+ * through an error slot. Taking a COM pointer throws for a reference Kotlin already closed, and
+ * an unbox runs lazily, outside any route's `try`; a GCHandle read cannot throw and keeps its
+ * one-parameter shape.
+ */
+internal val BoundWire.unboxReportsFailure: Boolean
+  get() = when (this) {
+    BoundWire.GcHandle -> false
+    is BoundWire.Com -> true
+  }
+
+/**
+ * Kotlin: the body of an export handing out [pointer], a throw written to its `errorOut` slot as
+ * the ADR-107 envelope instead of escaping `@CName`. The slot is written on success too, so C#
+ * never reads a stale value (#631 review 1).
+ */
+internal fun kotlinPointerOrFail(pointer: String): String = listOf(
+  "return try {",
+  "  ($pointer).also { errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value = null }",
+  "} catch (e: Throwable) {",
+  "  errorOut?.reinterpret<COpaquePointerVar>()?.pointed?.value =",
+  "    NugetHandles.retain(buildError(e, ::nugetMappedType))",
+  "  null",
+  "}",
+).joinToString("\n", postfix = "\n")
+
+/** C#: the unbox import's parameter list, an error slot where [unboxReportsFailure]. */
+internal fun BoundWire.csharpUnboxParameters(): String =
+  if (unboxReportsFailure) "IntPtr handle, out IntPtr error" else "IntPtr handle"
+
+/**
+ * C#: [import] called on `handle`, its error slot (where [unboxReportsFailure]) checked by
+ * `NugetMarshal.Unboxed`, which throws Kotlin's exception before any pointer is adopted.
+ */
+internal fun BoundWire.csharpUnboxCall(import: String): String =
+  if (unboxReportsFailure) "Unboxed($import(handle, out IntPtr error), error)"
+  else "$import(handle)"
+
+/** C#: `NugetMarshal.Unboxed`, the check [csharpUnboxCall] makes. */
+internal val CSHARP_UNBOXED: List<String> = listOf(
+  "        private static IntPtr Unboxed(IntPtr pointer, IntPtr error) =>",
+  "            error == IntPtr.Zero ? pointer : throw NugetErrorNative.BuildException(error);",
+  "",
+)
+
 /** Kotlin: [handleOutExpression] for a nullable [invocation], null handing out the null pointer. */
 internal fun BridgeType.BoundInterface.nullableHandleOutExpression(invocation: String): String =
   "$invocation?.let { ${handleOutExpression("it")} }"
@@ -440,42 +470,10 @@ internal fun Collection<BoundWire>.kotlinImports(): List<String> = distinct().fl
 }.distinct()
 
 /**
- * ADR-245 decision 13: the refusal a position slice 4 does not cross (a `suspend` result or
- * parameter, a `Flow` element, a `Result` payload, any legacy route) gives a COM value this type
- * is or holds, carrying `WINRT_UNSUPPORTED_SHAPE` for the skip; null when it holds none. The
- * GCHandle wire keeps whatever those positions already do with it.
- */
-internal fun BridgeType.laterSliceWinRTRefusal(): BridgeType.Unsupported? =
-  boundInterfaceComponents().firstNotNullOfOrNull { bound ->
-    when (bound.wire) {
-      BoundWire.GcHandle -> null
-      is BoundWire.Com -> BridgeType.Unsupported(
-        rendered = bound.qualifiedName,
-        reason = "a WinRT type at a position a later slice carries",
-        winrtRefusal = ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
-      )
-    }
-  }
-
-/**
- * ADR-245 decision 13: [laterSliceWinRTRefusal] for the values a `suspend` lambda or a `Flow`
- * source parameter carries, which the plan otherwise binds wherever it reaches (ADR-210). Null
- * for every other type.
- */
-internal fun BridgeType.asyncWinRTRefusal(): BridgeType.Unsupported? {
-  val inner: BridgeType = unwrapNullable()
-  val carried: List<BridgeType> = (inner as? BridgeType.AsyncCallback)
-    ?.let { it.parameters + it.result }
-    ?: (inner as? BridgeType.FlowSource)?.let { listOf(it.element) }
-    ?: return null
-  return carried.firstNotNullOfOrNull { value -> value.laterSliceWinRTRefusal() }
-}
-
-/**
- * ADR-245 decision 13: why a bound value skips at a position no route marshals, by wire. The
- * GCHandle wire names the position (or the missing mint bridge); a COM value's later-slice
- * positions (a collection element, a `suspend` or `Flow` value, `Result`, `Any`) are shapes
- * slice 4 does not cross.
+ * ADR-245 decision 13: why a bound value skips at a position no route marshals, by wire. A
+ * GCHandle value with no mint bridge (ADR-085) cannot go out or erased at all; an implementable
+ * one, and a COM value, reach every slice-5 position, so what is left for them is the position
+ * itself (a value class over one, which has no box pair).
  */
 internal fun BridgeType.BoundInterface.positionSkipReason(): ForwardPlanSkipReason = when (wire) {
   BoundWire.GcHandle ->
@@ -483,3 +481,191 @@ internal fun BridgeType.BoundInterface.positionSkipReason(): ForwardPlanSkipReas
     else ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE
   is BoundWire.Com -> ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE
 }
+
+/**
+ * ADR-245: the reasons a bound or WinRT type's wire refuses with, each read under its own code at
+ * every position, a property included, so no skip of one hides behind a generic code.
+ */
+internal val BOUND_SKIP_REASONS: Set<ForwardPlanSkipReason> = setOf(
+  ForwardPlanSkipReason.BOUND_INTERFACE_POSITION,
+  ForwardPlanSkipReason.UNIMPLEMENTABLE_BOUND_INTERFACE,
+  ForwardPlanSkipReason.WINRT_UNNAMED_TYPE,
+  ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE,
+  ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION,
+)
+
+/** The refusal of this bound value at [rendered]'s position, named by [positionSkipReason]. */
+internal fun BridgeType.BoundInterface.positionRefusal(rendered: String): BridgeType.Unsupported =
+  BridgeType.Unsupported(
+    rendered = rendered,
+    reason = "a bound C# interface is not marshalled at this position",
+    boundRefusal = positionSkipReason(),
+  )
+
+/**
+ * ADR-245: why a value class over a bound type on this wire skips at a position it has no box pair
+ * or receiver lowering for. A GCHandle one names the position; a COM value is a WinRT shape no
+ * route carries yet.
+ */
+internal fun BoundWire.valueClassSkipReason(): ForwardPlanSkipReason = when (this) {
+  BoundWire.GcHandle -> ForwardPlanSkipReason.BOUND_INTERFACE_POSITION
+  is BoundWire.Com -> ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE
+}
+
+/** [valueClassSkipReason] for [this] classified type, or null unless it is such a value class. */
+internal fun BridgeType.valueClassBoundSkipReason(): ForwardPlanSkipReason? =
+  (unwrapNullable() as? BridgeType.ValueClass)?.boundInterfaceComponents()?.firstOrNull()
+    ?.wire?.valueClassSkipReason()
+
+/** A value class over a bound type on this wire ([rendered]) refused at a legacy position. */
+internal fun BoundWire.valueClassRefusal(rendered: String): BridgeType.Unsupported =
+  BridgeType.Unsupported(
+    rendered = rendered,
+    reason = "a value class over a bound type has no box pair to cross this position yet",
+    boundRefusal = valueClassSkipReason(),
+  )
+
+/**
+ * ADR-245: why a member whose erased type ([this], classified) holds a bound value cannot cross,
+ * when that value is the cause: a value class over one (no box pair, whatever the wire), or one
+ * that cannot cross erased (a GCHandle value with no mint bridge). Null when every bound value it
+ * holds crosses erased, so a skip for another reason (a nullable map key) keeps its own code.
+ */
+internal fun BridgeType.erasedBoundRefusal(rendered: String): BridgeType.Unsupported? {
+  val type: BridgeType = unwrapNullable()
+  if (type is BridgeType.ValueClass) {
+    val held: BridgeType.BoundInterface =
+      type.boundInterfaceComponents().firstOrNull() ?: return null
+    return held.wire.valueClassRefusal(rendered)
+  }
+  return boundInterfaceComponents().firstOrNull { bound -> !bound.isErasable() }
+    ?.positionRefusal(rendered)
+}
+
+/**
+ * ADR-245: a hand-written route's refusal of a member whose lambda holds a bound value it cannot
+ * carry ([erasedBoundRefusal]), under that wire's own code, reason and hint.
+ */
+internal fun ForwardBridgeTypeClassifier.boundLambdaRefusal(
+  lambda: KSType,
+): LegacyRefusedInterfaceBridgePair? {
+  val refusal: BridgeType.Unsupported = erasedBoundRefusal(lambda) ?: return null
+  val reason: ForwardPlanSkipReason = refusal.skipReason() ?: return null
+  val detail: String? = refusal.skipDetail()
+  return LegacyRefusedInterfaceBridgePair(
+    kind = reason.toDiagnosticKind(ForwardSkipPosition.INPUT),
+    reason = reason.diagnosticReason(detail),
+    hint = reason.diagnosticHint(detail),
+  )
+}
+
+/**
+ * [erasedBoundRefusal] for the refused erased [type], read at every type argument of it (a `Flow`
+ * element, a lambda's payload or result, a collection component) and named by the first bound
+ * value that is the cause, as [type] spells it. Only the leaves are classified, so no `Flow` or
+ * lambda is minted by asking.
+ */
+internal fun ForwardBridgeTypeClassifier.erasedBoundRefusal(type: KSType): BridgeType.Unsupported? {
+  val expanded: KSType = type.expandAliases()
+  if (expanded.arguments.isEmpty()) {
+    return classify(expanded).erasedBoundRefusal(expanded.kotlinSpelling())
+  }
+  return expanded.arguments.firstNotNullOfOrNull { argument ->
+    argument.type?.resolve()?.let { component -> erasedBoundRefusal(component) }
+  }
+}
+
+/**
+ * ADR-245 slice 5: whether this bound type crosses erased (a collection element, a `suspend` or
+ * `Flow` value), as a plain Kotlin handle its `BoundBoxers` entry gives and its unboxer takes. A
+ * GCHandle value going out needs a mint bridge (ADR-085), so only an implementable one does.
+ */
+internal fun BridgeType.BoundInterface.isErasable(): Boolean = when (wire) {
+  BoundWire.GcHandle -> implementable
+  is BoundWire.Com -> true
+}
+
+/**
+ * Kotlin: ADR-245 decision 5 (out), the owned COM pointer of the WinRT object behind the `Any`
+ * box [handle] (borrowed), or null when it holds anything else. The C# caller adopts it.
+ */
+internal fun kotlinWinRTTryUnbox(handle: String): String =
+  "($handle.asStableRef<Any>().get() as? ${KotlinWinRTContract.WINRT_OBJECT})" +
+    "?.let { winrt -> winrt.$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>() }"
+
+/**
+ * Kotlin: ADR-245 decision 5 (in), the owned COM [pointer] adopted untyped into a Kotlin `Any`
+ * handle, null when the runtime yields no object. Every reached projection ([types]) is
+ * registered first, so the object arrives as its projected class rather than a generic wrapper.
+ */
+internal fun kotlinWinRTAdoptAny(
+  pointer: String,
+  types: Collection<BridgeType.BoundInterface>,
+): List<String> {
+  val handles: String =
+    types.joinToString { type -> "${type.qualifiedName}.${KotlinWinRTContract.TYPE_HANDLE}" }
+  return listOf(
+    "listOf<Any>($handles)",
+    "return ${KotlinWinRTContract.ADOPT_UNTYPED}($RAW_ADDRESS($pointer.toLong()))" +
+      "?.let { adopted -> NugetHandles.retain(adopted) }",
+  )
+}
+
+/**
+ * C#: ADR-245 decision 5 (out), `ReadAny`'s first arm: a Kotlin box over a WinRT object releases
+ * the box and adopts the owned pointer [tryUnbox] hands out, as the object's own C# type. A null
+ * pointer still means "not a WinRT object", so a throw (a closed reference, #631 review 1) is read
+ * from the error slot, and releases the box before it is rethrown.
+ */
+internal fun csharpWinRTReadAnyArm(tryUnbox: String, dispose: String): List<String> = listOf(
+  "            IntPtr winrt = $tryUnbox(handle, out IntPtr winrtError);",
+  "            if (winrtError != IntPtr.Zero)",
+  "            {",
+  "                $dispose(handle);",
+  "                throw NugetErrorNative.BuildException(winrtError);",
+  "            }",
+  "            if (winrt != IntPtr.Zero)",
+  "            {",
+  "                $dispose(handle);",
+  "                return NugetWinRT.AdoptObject<object>(winrt);",
+  "            }",
+)
+
+/**
+ * C#: ADR-245 decision 5 (in), `WrapAnyReference`'s WinRT arm: every reached mapped class by type
+ * ([mapped], as CsWinRT never makes it a projected object), then any CsWinRT object, handed to
+ * [adopt] as one owned pointer. A null back means Kotlin adopted nothing.
+ */
+internal fun csharpWinRTWrapAnyArm(mapped: List<String>, adopt: String): List<String> {
+  val give = "                IntPtr adopted = $adopt(NugetWinRT.Give(value));"
+  val arm: List<String> = listOf(
+    "            {",
+    give,
+    "                return adopted != IntPtr.Zero ? adopted : throw new " +
+      "InvalidOperationException(\"Kotlin adopted no object for a WinRT value.\");",
+    "            }",
+  )
+  fun test(winrtObject: String): String =
+    (mapped + winrtObject).joinToString(" || ") { type -> "value is $type" }
+  return listOf(
+    "#if CSWINRT3_0",
+    "            if (${test("global::WindowsRuntime.WindowsRuntimeObject")})",
+    "#else",
+    "            if (${test("global::WinRT.IWinRTObject")})",
+    "#endif",
+  ) + arm
+}
+
+/**
+ * ADR-245 decision 5: whether `WrapAnyReference` matches a value on this wire by its own C# type,
+ * ahead of the CsWinRT object test. A mapped class's .NET type (`System.Uri`) is no projected
+ * object, so only its type finds it; a runtime class is one, so the object test does.
+ */
+internal val BoundWire.matchedByTypeAtAny: Boolean
+  get() = when (this) {
+    BoundWire.GcHandle -> false
+    is BoundWire.Com -> when (kind) {
+      ComKind.RUNTIME_CLASS -> false
+      ComKind.MAPPED_CLASS -> true
+    }
+  }

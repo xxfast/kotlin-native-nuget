@@ -341,3 +341,19 @@ nuget {
     }
   }
 }
+
+/**
+ * One Kotlin/Native link of this fixture at a time. A release link needs most of the daemon's
+ * 3 GiB heap, and a Linux or macOS host links two targets, which ran side by side and ran out of
+ * heap on CI once the fixture grew (`OutOfMemoryError` in `linkReleaseShared*`).
+ */
+abstract class TestLibraryLinkLock : BuildService<BuildServiceParameters.None>
+
+val testLibraryLinkLock: Provider<TestLibraryLinkLock> =
+  gradle.sharedServices.registerIfAbsent("testLibraryLinkLock", TestLibraryLinkLock::class) {
+    maxParallelUsages = 1
+  }
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink>().configureEach {
+  usesService(testLibraryLinkLock)
+}

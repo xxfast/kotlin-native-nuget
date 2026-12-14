@@ -269,7 +269,10 @@ internal fun slotLambdaParameters(slot: ForwardBridgeSlot): String {
  * subscription route's listener-property body (receiver `listener`), so a listener `val` returns
  * its value across exactly as it does on the bridge factory.
  */
-internal fun slotBody(slot: ForwardBridgeSlot, receiver: String): String {
+internal fun slotBody(slot: ForwardBridgeSlot, receiver: String): String =
+  claimed(slot, unguardedSlotBody(slot, receiver))
+
+private fun unguardedSlotBody(slot: ForwardBridgeSlot, receiver: String): String {
   val body: StringBuilder = StringBuilder(parameterReads(slot))
   val arguments: String = slot.parameters.indices.joinToString(", ") { "value$it" }
   // ADR-179: the slot keeps the unescaped declared name; the call site escapes it.
@@ -343,39 +346,44 @@ internal fun slotBody(slot: ForwardBridgeSlot, receiver: String): String {
   return body.toString()
 }
 
+/**
+ * The scratch local a claimed slot read goes through ([claimed]). Spelled once: no user name
+ * reaches a slot body, whose locals are the generated `argN`, `valueN` and `result`.
+ */
+private const val CLAIMED: String = "nugetClaimed"
+
+/**
+ * Whether [this] slot's pointer payloads are claimed before their reads: with two or more, an
+ * earlier read that throws (a value class whose `init` C# re-runs) would strand every later
+ * `StableRef`, so each is zeroed before its read and the slot's `finally` disposes the ones no
+ * read reached. With one or none the slot keeps its shipped text.
+ */
+private fun ForwardBridgeSlot.claimsPayloads(): Boolean =
+  parameters.count { parameter -> parameter.type.wire == ForwardBridgeWire.OBJECT } >= 2
+
+/** [body] guarded by [slot]'s claim `finally` ([claimsPayloads]), or [body] itself. */
+private fun claimed(slot: ForwardBridgeSlot, body: String): String {
+  if (!slot.claimsPayloads()) return body
+  // Every pointer payload of a slot is a `StableRef` Kotlin retained (a box, a lambda handle, an
+  // ADR-107 envelope), so an unread one is disposed as the thunk's ctx miss disposes it.
+  val releases: String = slot.parameters.indices
+    .filter { index -> slot.parameters[index].type.wire == ForwardBridgeWire.OBJECT }
+    .joinToString(" ") { index -> "if (arg$index != IntPtr.Zero) NugetMarshal.Dispose(arg$index);" }
+  return "IntPtr $CLAIMED; try { $body } finally { $releases }"
+}
+
 /** Each payload `argN` of [slot] read into its `valueN`, as statements. */
 private fun parameterReads(slot: ForwardBridgeSlot): String {
   val body: StringBuilder = StringBuilder()
+  val claims: Boolean = slot.claimsPayloads()
   slot.parameters.forEachIndexed { index, parameter ->
     when (parameter.type.wire) {
-      // ADR-201 amendment: the ADR-107 envelope, rebuilt (and disposed) by `BuildException`; a
-      // null argument is the null pointer.
-      // FromHandle disposes the StableRef the Kotlin side minted; that side deliberately does not.
-      // ADR-236: a lambda argument is a handle Kotlin retained, which the wrapper owns from here.
-      ForwardBridgeWire.OBJECT -> if (parameter.type.lambda != null) {
-        val lambda: BridgeType.ReturnedLambda = parameter.type.lambda
-        val wrapper: String = lambda.lambdaWrapperCsharpType()
-        val read = "new $wrapper(arg$index).${lambda.lambdaInvokeMethod()}"
-        val value: String =
-          if (parameter.type.nullable) "arg$index == IntPtr.Zero ? null : $read" else read
-        body.append("${parameter.type.csharp} value$index = $value; ")
-      } else if (parameter.type.boxed != null) {
-        // ADR-233: read as a class member's result of the same type is, releasing the box.
-        val box: BridgeType = requireNotNull(parameter.type.boxed)
-        body.append("${parameter.type.csharp} value$index = ${boxRead(box, "arg$index")}; ")
-      } else if (parameter.type.throwable != null) {
-        val read = "NugetErrorNative.BuildException(arg$index)"
-        val value: String =
-          if (parameter.type.nullable) "arg$index == IntPtr.Zero ? null : $read" else read
-        body.append("${parameter.type.csharp} value$index = $value; ")
-      } else
-        body.append(
-          "${parameter.type.csharp} value$index = NugetMarshal.FromHandle<${
-            parameter.type.csharp.removeSuffix(
-              "?"
-            )
-          }>(arg$index); "
-        )
+      ForwardBridgeWire.OBJECT -> {
+        val source: String = if (claims) CLAIMED else "arg$index"
+        if (claims) body.append("$CLAIMED = arg$index; arg$index = IntPtr.Zero; ")
+        val read: String = objectRead(parameter.type, source)
+        body.append("${parameter.type.csharp} value$index = $read; ")
+      }
 
       ForwardBridgeWire.BOOLEAN -> body.append("bool value$index = arg$index != 0; ")
       ForwardBridgeWire.ENUM -> body.append(
@@ -392,6 +400,29 @@ private fun parameterReads(slot: ForwardBridgeSlot): String {
   }
 
   return body.toString()
+}
+
+/**
+ * The read of one pointer payload [source] into its [type]'s C# value, which frees what it reads.
+ * ADR-201 amendment: the ADR-107 envelope, rebuilt (and disposed) by `BuildException`; a null
+ * argument is the null pointer. FromHandle disposes the StableRef the Kotlin side minted; that side
+ * deliberately does not. ADR-236: a lambda argument is a handle Kotlin retained, which the wrapper
+ * owns from here.
+ */
+private fun objectRead(type: ForwardBridgeType, source: String): String {
+  val lambda: BridgeType.ReturnedLambda? = type.lambda
+  if (lambda != null) {
+    val read = "new ${lambda.lambdaWrapperCsharpType()}($source).${lambda.lambdaInvokeMethod()}"
+    return if (type.nullable) "$source == IntPtr.Zero ? null : $read" else read
+  }
+  // ADR-233: read as a class member's result of the same type is, releasing the box.
+  val box: BridgeType? = type.boxed
+  if (box != null) return boxRead(box, source)
+  if (type.throwable != null) {
+    val read = "NugetErrorNative.BuildException($source)"
+    return if (type.nullable) "$source == IntPtr.Zero ? null : $read" else read
+  }
+  return "NugetMarshal.FromHandle<${type.csharp.removeSuffix("?")}>($source)"
 }
 
 /**
@@ -487,9 +518,12 @@ private fun suspendSlotBody(slot: ForwardBridgeSlot, receiver: String): String {
   }
   // ADR-233 amendment: the flow's enumeration factory is registered under the member's name.
   val named: String = if (element?.typeParameter == true) "\"${slot.csName}\", " else ""
-  return parameterReads(slot) +
-    "return $begin(nugetToken => $receiver.${toCSharpName(slot.csName)}($arguments), " +
-    "${named}nugetCallback, nugetAwaitCtx);"
+  return claimed(
+    slot,
+    parameterReads(slot) +
+      "return $begin(nugetToken => $receiver.${toCSharpName(slot.csName)}($arguments), " +
+      "${named}nugetCallback, nugetAwaitCtx);",
+  )
 }
 
 /** The delegate type a slot's pinned delegate is declared as. */

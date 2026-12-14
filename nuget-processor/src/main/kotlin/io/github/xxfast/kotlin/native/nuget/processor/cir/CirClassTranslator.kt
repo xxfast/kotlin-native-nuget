@@ -4566,13 +4566,12 @@ internal fun translateCompanionFunction(
       appendLine("                    throw NugetErrorNative.BuildException(error);")
       appendLine("                }")
       appendLine("                NugetErrorNative.ClearManagedFault();")
-      appendLine("                int count = NugetListNative.Count(listHandle);")
-      appendLine("                var result = new List<$listElementType>(count);")
-      appendLine("                for (int i = 0; i < count; i++)")
-      appendLine("                {")
-      appendLine("                    result.Add(NugetMarshal.FromHandle<$listElementType>(NugetListNative.Get(listHandle, i)));")
-      appendLine("                }")
-      appendLine("                NugetListNative.Dispose(listHandle);")
+      // ADR-245 slice 5: through `ReadList`, so a read that throws part-way releases the list
+      // handle and what it already read.
+      appendLine(
+        "                List<$listElementType> result = NugetMarshal.ReadList(listHandle, " +
+          "element => NugetMarshal.FromHandle<$listElementType>(element));",
+      )
       append(if (isMutableListReturn) "                return result;" else "                return result.AsReadOnly();")
     }
     val wrapper = CirMethod(
@@ -5955,13 +5954,11 @@ private fun translateCallbackMethod(
         val elemType = outerRetType?.arguments?.firstOrNull()?.type?.resolve()?.expandAliases()
         val elemKotlin: String = elemType?.declaration?.simpleName?.asString() ?: "string"
         val elemCs: String = KOTLIN_TO_CSHARP_PARAM[elemKotlin] ?: elemKotlin
-        appendLine("            int count = NugetListNative.Count(listHandle);")
-        appendLine("            var result = new List<$elemCs>(count);")
-        appendLine("            for (int i = 0; i < count; i++)")
-        appendLine("            {")
-        appendLine("                result.Add(NugetMarshal.FromHandle<$elemCs>(NugetListNative.Get(listHandle, i)));")
-        appendLine("            }")
-        appendLine("            NugetListNative.Dispose(listHandle);")
+        // ADR-245 slice 5: through `ReadList`, as the companion route reads one.
+        appendLine(
+          "            List<$elemCs> result = NugetMarshal.ReadList(listHandle, " +
+            "element => NugetMarshal.FromHandle<$elemCs>(element));",
+        )
         append("            return result.AsReadOnly();")
       }
     }

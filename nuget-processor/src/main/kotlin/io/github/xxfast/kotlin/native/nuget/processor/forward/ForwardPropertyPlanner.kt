@@ -861,6 +861,9 @@ internal class ForwardPropertyPlanner(
           symbol = symbol,
           node = prop,
           receiverDescription = receiverType.diagnosticTypeName(),
+          // ADR-245: a value class over a bound type names the wire it holds.
+          reason = receiverType.valueClassBoundSkipReason(),
+          detail = receiverType.diagnosticTypeName(),
         ),
       )
       return null
@@ -1693,7 +1696,10 @@ internal class ForwardPropertyPlanner(
     BridgeType.ByteArray -> true
     // ADR-212: a `T` element reads back through `FromHandle<T>`, as `isBridgeableComponent` admits.
     is BridgeType.TypeParameter -> true
-    BridgeType.Unit, is BridgeType.BoundInterface, is BridgeType.SpecializedProtocol,
+    // ADR-245 slice 5: a bound element reads through its unboxer, as `isBridgeableComponent`
+    // admits.
+    is BridgeType.BoundInterface -> isErasable()
+    BridgeType.Unit, is BridgeType.SpecializedProtocol,
     is BridgeType.RawCollection, is BridgeType.RawKSType, is BridgeType.Unsupported -> false
   }
 
