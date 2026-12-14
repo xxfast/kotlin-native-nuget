@@ -217,7 +217,7 @@ nuget {
 }
 ```
 
-The resulting package carries both native libraries. `packNuget` checks that all targets agree on the native contract and generated C# API before it
+The resulting package carries both native libraries. `nugetStageInterop` (run by `check` and `packNuget`) checks that all targets agree on the native contract and generated C# API before it
 writes the package. If a target differs, packing reports the affected RIDs and ABI or C# token
 differences; align the declarations or publish those targets separately. Comparison is
 conservative: comments and whitespace outside literals are ignored, but generated declaration
@@ -235,7 +235,7 @@ MyCatLib.1.0.0.nupkg
 
 Each `packNuget` run also writes `build/nuget-runtimes`, holding every RID in that pack
 (local and prebuilt) as `<rid>/native/<lib>` plus the `ForwardAbi.json` and `Interop.cs` contract
-files that `packNuget` compares. These files stay out of the `.nupkg`. Upload this tree, not the
+files that `nugetStageInterop` compares. These files stay out of the `.nupkg`. Upload this tree, not the
 staged `runtimes/` folder, and download it to a directory other than `build/nuget-runtimes`.
 Hosts can chain: a host's tree includes the RIDs it received. Binary-only prebuilt runtimes from
 older plugin versions must be rebuilt by their original producer. See [The nuget {} DSL](nuget-dsl.md) for the full validation rules and

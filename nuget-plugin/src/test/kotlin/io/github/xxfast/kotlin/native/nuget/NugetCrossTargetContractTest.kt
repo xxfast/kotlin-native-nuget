@@ -30,36 +30,38 @@ class NugetCrossTargetContractTest {
     return task
   }
   @Test fun `native signature drift fails before packing`() {
-    val error = assertFailsWith<IllegalArgumentException> { pack("f(in long) -> int").pack() }
+    val error = assertFailsWith<IllegalArgumentException> { pack("f(in long) -> int").packStaged() }
     assertTrue(error.message.orEmpty().contains("f("))
     assertTrue(error.message.orEmpty().contains("win-x64"))
   }
   @Test fun `managed only enum drift fails before packing`() {
-    val error = assertFailsWith<IllegalArgumentException> { pack(source = "public enum Mode { A = 1 }").pack() }
+    val error: IllegalArgumentException = assertFailsWith<IllegalArgumentException> {
+      pack(source = "public enum Mode { A = 1 }").packStaged()
+    }
     assertTrue(error.message.orEmpty().contains("Mode"))
   }
   @Test fun `missing producer manifest fails with migration guidance`() {
     val task = pack()
     File(task.prebuiltRuntimesDir.get().asFile, "win-x64/ForwardAbi.json").delete()
-    val error = assertFailsWith<IllegalArgumentException> { task.pack() }
+    val error = assertFailsWith<IllegalArgumentException> { task.packStaged() }
     assertTrue(error.message.orEmpty().contains("ForwardAbi.json"))
   }
   @Test fun `matching unknown producer and source trivia pack with sidecars`() {
     val task = pack(source = "// comment\n public enum Mode /* comment */ { A=0 }")
-    task.pack()
+    task.packStaged()
     val manifest = File(task.runtimesOutputDir.get().asFile, "win-arm64/ForwardAbi.json")
     assertTrue(manifest.isFile)
     assertTrue(File(task.outputDir.get().asFile, "TestLibrary.1.0.0/contentFiles/cs/net10.0/Interop.cs").isFile)
   }
   @Test fun `missing extra symbols and constant drift are actionable`() {
     listOf("g(in int) -> int", "f(in int, out pointer) -> int").forEach { abi ->
-      val error = assertFailsWith<IllegalArgumentException> { pack(abi).pack() }
+      val error = assertFailsWith<IllegalArgumentException> { pack(abi).packStaged() }
       assertTrue(error.message.orEmpty().contains("ABI differences"))
       assertTrue(error.message.orEmpty().contains("win-arm64"))
     }
     val task = pack(source = "public const int Count = 2;")
     File(task.prebuiltRuntimesDir.get().asFile, "win-arm64/Interop.cs").writeText("public const int Count = 1;")
-    val error = assertFailsWith<IllegalArgumentException> { task.pack() }
+    val error = assertFailsWith<IllegalArgumentException> { task.packStaged() }
     assertTrue(error.message.orEmpty().contains("Count"))
   }
   @Test fun `malformed unknown and noncanonical manifests fail even for single producer`() {
@@ -69,7 +71,7 @@ class NugetCrossTargetContractTest {
       val task = pack()
       File(task.prebuiltRuntimesDir.get().asFile, "win-arm64").deleteRecursively()
       File(task.prebuiltRuntimesDir.get().asFile, "win-x64/ForwardAbi.json").writeText(json)
-      val error = assertFailsWith<IllegalArgumentException> { task.pack() }
+      val error = assertFailsWith<IllegalArgumentException> { task.packStaged() }
       assertTrue(error.message.orEmpty().contains("win-x64"), error.message)
       assertTrue(error.message.orEmpty().contains("ForwardAbi.json"), error.message)
     }
@@ -77,7 +79,7 @@ class NugetCrossTargetContractTest {
   @Test fun `missing original producer source is never replaced with local source`() {
     val task = pack()
     File(task.prebuiltRuntimesDir.get().asFile, "win-x64/Interop.cs").delete()
-    val error = assertFailsWith<IllegalArgumentException> { task.pack() }
+    val error = assertFailsWith<IllegalArgumentException> { task.packStaged() }
     assertTrue(error.message.orEmpty().contains("Interop.cs"))
     assertTrue(error.message.orEmpty().contains("original producer"))
   }
@@ -90,7 +92,7 @@ class NugetCrossTargetContractTest {
     File(root, "win-arm64").copyRecursively(File(prebuilt, "win-arm64"))
     task.prebuiltRuntimesDir.set(prebuilt)
     File(prebuilt, "win-arm64/Interop.cs").writeText("public enum Mode { A = 99 }")
-    assertFailsWith<IllegalArgumentException> { task.pack() }
+    assertFailsWith<IllegalArgumentException> { task.packStaged() }
     assertTrue(!File(task.outputDir.get().asFile, "TestLibrary.1.0.0").exists())
     assertTrue(task.runtimesOutputDir.get().asFile.listFiles().isNullOrEmpty())
   }
@@ -100,7 +102,7 @@ class NugetCrossTargetContractTest {
     val tree = task.runtimesOutputDir.get().asFile
     task.prebuiltRuntimesDir.get().asFile.copyRecursively(tree)
     task.prebuiltRuntimesDir.set(File(tree, "."))
-    val error: IllegalArgumentException = assertFailsWith { task.pack() }
+    val error: IllegalArgumentException = assertFailsWith { task.packStaged() }
     assertTrue(error.message.orEmpty().contains("nuget-runtimes"), error.message)
     assertTrue(error.message.orEmpty().contains("separate directory"), error.message)
     assertTrue(File(tree, "win-x64/native/kn_testlibrary.dll").isFile)
@@ -110,7 +112,7 @@ class NugetCrossTargetContractTest {
   @Test fun `missing producer contract names the transferable tree to upload`() {
     val task = pack()
     File(task.prebuiltRuntimesDir.get().asFile, "win-arm64/Interop.cs").delete()
-    val error: IllegalArgumentException = assertFailsWith { task.pack() }
+    val error: IllegalArgumentException = assertFailsWith { task.packStaged() }
     assertTrue(error.message.orEmpty().contains("nuget-runtimes"), error.message)
   }
 
@@ -120,16 +122,16 @@ class NugetCrossTargetContractTest {
     task.prebuiltRuntimesDir.unset()
     task.nativeLibDirs.set(listOf("win-x64", "win-arm64").associateWith { File(root, "$it/native").path })
     task.localContractDirs.set(listOf("win-x64", "win-arm64").associateWith { File(root, it).path })
-    task.pack()
+    task.packStaged()
     assertTrue(File(task.runtimesOutputDir.get().asFile, "win-x64/Interop.cs").isFile)
     assertTrue(!task.runtimesOutputDir.get().asFile.canonicalPath.startsWith(task.outputDir.get().asFile.canonicalPath))
     File(root, "win-x64/ForwardAbi.json").writeText("{\"schemaVersion\":1,\"abi\":[\"f(in long) -> int\"]}")
-    assertFailsWith<IllegalArgumentException> { task.pack() }
+    assertFailsWith<IllegalArgumentException> { task.packStaged() }
   }
   @Test fun `literal changes fail with exact managed context`() {
     val task = pack(source = "public const string Text = \"a // b\";")
     File(task.prebuiltRuntimesDir.get().asFile, "win-arm64/Interop.cs").writeText("public const string Text = \"a // c\";")
-    val error = assertFailsWith<IllegalArgumentException> { task.pack() }
+    val error = assertFailsWith<IllegalArgumentException> { task.packStaged() }
     assertTrue(error.message.orEmpty().contains("a // b"))
     assertTrue(error.message.orEmpty().contains("a // c"))
   }
@@ -140,6 +142,6 @@ class NugetCrossTargetContractTest {
       File(task.prebuiltRuntimesDir.get().asFile, "$rid/ForwardAbi.json")
         .writeText("{\"schemaVersion\":1,\"abi\":[\"library_écho(in int) -> int\"]}")
     }
-    task.pack()
+    task.packStaged()
   }
 }

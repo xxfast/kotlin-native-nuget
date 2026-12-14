@@ -21,6 +21,7 @@ kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.re
 ktor-http = { module = "io.ktor:ktor-http", version.ref = "ktor" }
 kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 # ADR-060 Tier 1: the KSP2 programmatic entry point (`KotlinSymbolProcessing`) and its
 # `KSPJvmConfig` builder, plus the in-process JVM compiler used to compile generated
 # `CNameExports.kt`. None of these are third-party test harnesses; all three ship from the

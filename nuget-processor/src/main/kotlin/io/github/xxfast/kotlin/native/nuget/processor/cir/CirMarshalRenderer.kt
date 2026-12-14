@@ -185,7 +185,13 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     // the sealed renderer already emits for it rather than through `new`.
     // ADR-171: a value class is a record struct with no handle constructor; its `NugetUnbox` reads
     // the boxed Kotlin value back and disposes the handle.
-    appendLine("            [typeof(global::${entry.qualifiedTypeName})] = static handle => ${entry.construct()},")
+    // ADR-246: each row keyed as its declaration, so a Windows-only type gates its row too.
+    region("            ", "decl:${entry.qualifiedTypeName}") {
+      appendLine(
+        "            [typeof(global::${entry.qualifiedTypeName})] = " +
+            "static handle => ${entry.construct()},",
+      )
+    }
   }
   appendLine("        };")
   appendLine()
@@ -196,49 +202,63 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>>")
   appendLine("        {")
   helper.boxers.forEach { boxer ->
-    appendLine(
-      "            [typeof(global::$boxer)] = static value => " +
-          "global::$boxer.NugetBox((global::$boxer)value),",
-    )
+    region("            ", "decl:$boxer") {
+      appendLine(
+        "            [typeof(global::$boxer)] = static value => " +
+            "global::$boxer.NugetBox((global::$boxer)value),",
+      )
+    }
   }
   // ADR-094 (write side): an enum unboxes to itself, lowers to its ordinal, and crosses through
   // its own box export; an out-of-range ordinal (`(Mood)99`) throws through the error slot.
   helper.enumBoxers.forEach { boxer ->
     val type: String = "global::${boxer.qualifiedTypeName}"
-    appendLine(
-      "            [typeof($type)] = static value => NugetErrorNative.Check(" +
-          "${boxer.boxImport.name}((int)($type)value, out IntPtr error), error),",
-    )
+    region("            ", "decl:${boxer.qualifiedTypeName}") {
+      appendLine(
+        "            [typeof($type)] = static value => NugetErrorNative.Check(" +
+            "${boxer.boxImport.name}((int)($type)value, out IntPtr error), error),",
+      )
+    }
   }
   appendLine("        };")
   appendLine()
-  helper.enumBoxers.forEach { boxer -> renderDllImport(boxer.boxImport) }
-  helper.flowArgumentImports.forEach { import -> renderDllImport(import) }
+  helper.enumBoxers.forEach { boxer ->
+    region("        ", "decl:${boxer.qualifiedTypeName}.box") { renderDllImport(boxer.boxImport) }
+  }
+  helper.flowArgumentImports.forEach { import ->
+    region("        ", "helper:import.${import.entryPoint}") { renderDllImport(import) }
+  }
   // ADR-239: a bound C# interface at an erased position: the GCHandle wire (ADR-088) behind a
   // Kotlin handle, through the two generated exports per interface.
   helper.boundBoxes.forEachIndexed { index, bound ->
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.boxEntry}\")]")
-    appendLine("        private static extern IntPtr Native_bound_box_$index(IntPtr gcHandle);")
-    appendLine()
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.unboxEntry}\")]")
-    appendLine("        private static extern IntPtr Native_bound_unbox_$index(IntPtr handle);")
-    appendLine()
+    region("        ", boundKey(bound)) {
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.boxEntry}\")]")
+      appendLine("        private static extern IntPtr ${boundBoxName(helper, index, bound)}(IntPtr gcHandle);")
+      appendLine()
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${bound.unboxEntry}\")]")
+      appendLine("        private static extern IntPtr ${boundUnboxName(helper, index, bound)}(IntPtr handle);")
+      appendLine()
+    }
   }
   // ADR-239: a `Throwable` at an erased position, over the two generated throwable exports.
   helper.throwableEntries?.let { (envelope, fromText) ->
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$envelope\")]")
-    appendLine("        private static extern IntPtr Native_throwable_envelope(IntPtr handle);")
-    appendLine()
-    appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$fromText\")]")
-    appendLine("        private static extern IntPtr Native_throwable_from_text([MarshalAs(UnmanagedType.LPUTF8Str)] string text);")
-    appendLine()
+    region("        ", "helper:NugetMarshal.throwable") {
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$envelope\")]")
+      appendLine("        private static extern IntPtr Native_throwable_envelope(IntPtr handle);")
+      appendLine()
+      appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$fromText\")]")
+      appendLine("        private static extern IntPtr Native_throwable_from_text([MarshalAs(UnmanagedType.LPUTF8Str)] string text);")
+      appendLine()
+    }
   }
   appendLine("        internal static readonly System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>> BoundBoxers =")
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>>")
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
     val given: String = bound.wire.csharpGiveCall("value", inMarshal = true)
-    appendLine("            [typeof(${bound.csharpType})] = static value => Native_bound_box_$index($given),")
+    region("            ", boundKey(bound)) {
+      appendLine("            [typeof(${bound.csharpType})] = static value => ${boundBoxName(helper, index, bound)}($given),")
+    }
   }
   appendLine("        };")
   appendLine()
@@ -246,7 +266,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<IntPtr, IntPtr>>")
   appendLine("        {")
   helper.boundBoxes.forEachIndexed { index, bound ->
-    appendLine("            [typeof(${bound.csharpType})] = static handle => Native_bound_unbox_$index(handle),")
+    region("            ", boundKey(bound)) {
+      appendLine("            [typeof(${bound.csharpType})] = static handle => ${boundUnboxName(helper, index, bound)}(handle),")
+    }
   }
   appendLine("        };")
   appendLine()
@@ -257,7 +279,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<IntPtr, object>>")
   appendLine("        {")
   helper.boxedCollections.forEach { collection ->
-    appendLine("            [typeof(${collection.type})] = static handle => ${collection.read},")
+    region("            ", "helper:collection.${collection.type}") {
+      appendLine("            [typeof(${collection.type})] = static handle => ${collection.read},")
+    }
   }
   appendLine("        };")
   appendLine()
@@ -265,12 +289,16 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            new System.Collections.Generic.Dictionary<Type, Func<object, IntPtr>>")
   appendLine("        {")
   helper.boxedCollections.forEach { collection ->
-    appendLine("            [typeof(${collection.type})] = static value => ${collection.write},")
+    region("            ", "helper:collection.${collection.type}") {
+      appendLine("            [typeof(${collection.type})] = static value => ${collection.write},")
+    }
   }
   appendLine("        };")
   appendLine()
   // ADR-239: a bound C# interface at a callback position crosses as a GCHandle (ADR-088): the
   // receiving side takes the target and frees the handle; the sending side allocates a fresh one.
+  // ADR-246: unmarked, since one wire renders the same members on every producer (a baseline
+  // with no box at all); a wire only Windows renders fails the token comparison loudly.
   helper.boundBoxes.map { bound -> bound.wire }.csharpHelperMembers()
     .forEach { line -> appendLine(line) }
   renderAnyWire(helper)
@@ -295,7 +323,10 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   )
   // ADR-199: an instantiation only the consumer chose (`Crate<Outcome<long>>`) has no static
   // entry; its generated static constructor filled this slot the first time it was used.
-  if (helper.includesFactorySlot) {
+  if (helper.includesFactorySlot) region(
+    "                ",
+    "helper:NugetMarshal.Materialize.factorySlot",
+  ) {
     appendLine("                Func<NugetKotlinHandle, object>? slot = NugetFactory<T>.Create;")
     appendLine("                if (slot != null) return (T)slot(owned);")
   }
@@ -336,10 +367,13 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("                return (T)(object)uuid;")
   appendLine("            }")
   // ADR-239: a Kotlin `ByteArray` box, copied out (and disposed) by `ReadBytes`.
-  if (helper.includesBytes) {
+  if (helper.includesBytes) region("            ", "helper:NugetMarshal.FromHandle.bytes") {
     appendLine("            if (typeof(T) == typeof(byte[])) return (T)(object)ReadBytes(handle);")
   }
-  if (helper.throwableEntries != null) {
+  if (helper.throwableEntries != null) region(
+    "            ",
+    "helper:NugetMarshal.FromHandle.throwable",
+  ) {
     appendLine("            if (typeof(Exception).IsAssignableFrom(typeof(T)))")
     appendLine("            {")
     appendLine("                IntPtr envelope = Native_throwable_envelope(handle);")
@@ -605,14 +639,17 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("            if (type == typeof(Guid)) return Owning(nuget_wrap_uuid(((Guid)(object)value!).ToString()), out owned);")
   appendLine("            if (CollectionWriters.TryGetValue(typeof(T), out Func<object, IntPtr>? writeCollection)) return Owning(writeCollection(value!), out owned);")
   appendLine("            if (BoundBoxers.TryGetValue(typeof(T), out Func<object, IntPtr>? boxBound)) return Owning(boxBound(value!), out owned);")
-  if (helper.throwableEntries != null) {
+  if (helper.throwableEntries != null) region(
+    "            ",
+    "helper:NugetMarshal.Wrap.throwable",
+  ) {
     // ADR-241: an exported exception type is an Exception AND a Kotlin-backed wrapper; its handle
     // (the `INugetHandle` arm below) keeps the Kotlin object's identity, so only a managed
     // exception crosses as text.
     appendLine("            if (value is Exception exception && value is not INugetHandle) return Owning(Native_throwable_from_text((exception.GetType().FullName ?? \"System.Exception\") + \": \" + exception.Message), out owned);")
   }
   // ADR-239: a `byte[]` at an erased position, copied into a fresh Kotlin `ByteArray`.
-  if (helper.includesBytes) {
+  if (helper.includesBytes) region("            ", "helper:NugetMarshal.Wrap.bytes") {
     appendLine("            if (type == typeof(byte[])) return Owning(CreateBytes((byte[])(object)value!), out owned);")
   }
   appendLine("            if (type == typeof(int)) return Owning(nuget_wrap_int((int)(object)value!), out owned);")
@@ -647,7 +684,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // bridge first. `owned` is assigned only after the mint (ADR-135).
   // ADR-224: a C# implementation of a bridged generic interface mints its own bridge, at the
   // instantiation `T` names (`NugetBridge.HandleFor` has no generic-interface arm).
-  if (helper.includesBridge) appendBridgeableMint()
+  if (helper.includesBridge) region("            ", "helper:NugetMarshal.Wrap.bridge") {
+    appendBridgeableMint()
+  }
   appendLine("            return Owning(HandleOf((object)value!, typeof(T)), out owned);")
   appendLine("        }")
   appendLine()
@@ -655,7 +694,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // Kotlin always receives a box it owns. A borrowed wrapper handle is retained first, and the
   // wrapper is kept alive past that retain so its finalizer cannot release the handle under it.
   val retain: String? = helper.retainHandleExport
-  if (retain != null) {
+  if (retain != null) region("        ", "helper:NugetMarshal.WrapOwned") {
     appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$retain\")]")
     appendLine("        private static extern IntPtr Native_retain_handle(IntPtr handle);")
     appendLine()
@@ -670,7 +709,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   }
   // ADR-151: gated on helper.includesBytes for the same CS0103 reason as the list/map/set bodies
   // below -- NugetBytesNative only exists in a file that planned a ByteArray somewhere.
-  if (helper.includesBytes) {
+  if (helper.includesBytes) region("        ", "helper:NugetMarshal.ReadBytes") {
     appendLine("        /// <summary>Copies a Kotlin ByteArray handle into a fresh byte[], disposing the handle.</summary>")
     appendLine("        public static byte[] ReadBytes(IntPtr handle)")
     appendLine("        {")
@@ -694,7 +733,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // Gated on helper.includesList, mirroring includesSet/includesMap below: NugetListNative is only
   // emitted when the tracker actually saw a List/MutableList collection in the file, so this body
   // must not exist unconditionally.
-  if (helper.includesList) {
+  if (helper.includesList) region("        ", "helper:NugetMarshal.CreateList") {
     appendLine("        public static IntPtr CreateList<T>(IEnumerable<T> values)")
     appendLine("        {")
     appendLine("            IntPtr listHandle = NugetListNative.Create();")
@@ -713,7 +752,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   }
   // Gated on helper.includesSet: NugetSetNative is only emitted when the tracker actually saw a
   // Set/MutableSet collection somewhere in the file, so this body must not exist unconditionally.
-  if (helper.includesSet) {
+  if (helper.includesSet) region("        ", "helper:NugetMarshal.CreateSet") {
     appendLine("        public static IntPtr CreateSet<T>(IEnumerable<T> values)")
     appendLine("        {")
     appendLine("            IntPtr setHandle = NugetSetNative.Create();")
@@ -727,7 +766,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine()
   }
   // Gated on helper.includesMap, mirroring includesSet above.
-  if (helper.includesMap) {
+  if (helper.includesMap) region("        ", "helper:NugetMarshal.CreateMap") {
     appendLine("        public static IntPtr CreateMap<TKey, TValue>(IEnumerable<KeyValuePair<TKey, TValue>> values)")
     appendLine("        {")
     appendLine("            IntPtr mapHandle = NugetMapNative.Create();")
@@ -775,7 +814,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // own box, and a wrapper built around one owns it, so a wrapper stranded in a half-built
   // collection nobody can reach is a leak of the same shape as the handle above. The re-throw
   // preserves the original exception and its stack.
-  if (helper.includesList) {
+  if (helper.includesList) region("        ", "helper:NugetMarshal.ReadList") {
     appendLine("        public static List<T> ReadList<T>(IntPtr handle, Func<IntPtr, T> read)")
     appendLine("        {")
     appendLine("            var result = new List<T>();")
@@ -792,7 +831,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine()
     renderReadOwnedList()
   }
-  if (helper.includesSet) {
+  if (helper.includesSet) region("        ", "helper:NugetMarshal.ReadSet") {
     appendLine("        public static HashSet<T> ReadSet<T>(IntPtr handle, Func<IntPtr, T> read)")
     appendLine("        {")
     appendLine("            var result = new HashSet<T>();")
@@ -807,7 +846,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine("        }")
     appendLine()
   }
-  if (helper.includesMap) {
+  if (helper.includesMap) region("        ", "helper:NugetMarshal.ReadMap") {
     appendLine("        public static Dictionary<TKey, TValue> ReadMap<TKey, TValue>(")
     appendLine("            IntPtr handle, Func<IntPtr, TKey> readKey, Func<IntPtr, TValue> readValue) where TKey : notnull")
     appendLine("        {")
@@ -834,7 +873,8 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // ADR-176: the throw-path cleanup disposes only what the marshaller built (every generated
   // wrapper is an `INugetHandle`, ADR-094). With interface components an element built before the
   // throw can be a token-resolved C#-implemented original the consumer owns, which must survive.
-  if (helper.includesList || helper.includesSet || helper.includesMap) {
+  val includesCollection: Boolean = helper.includesList || helper.includesSet || helper.includesMap
+  if (includesCollection) region("        ", "helper:NugetMarshal.DisposeMaterialized") {
     appendLine("        private static void DisposeMaterialized<T>(System.Collections.Generic.IEnumerable<T> materialized)")
     appendLine("        {")
     // Issue #610: through `ReleaseAbandoned`, the same ownership rule, so a nested collection the
@@ -849,7 +889,12 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
     appendLine("        internal static void ReleaseAbandoned(object? value)")
     appendLine("        {")
     // Issue #610: a nested owned list releases through its own `Dispose()`, honouring its `Keep`.
-    if (helper.includesList) appendLine("            if (value is INugetOwnedList && value is IDisposable owned) { owned.Dispose(); return; }")
+    if (helper.includesList) region(
+      "            ",
+      "helper:NugetMarshal.DisposeMaterialized.list",
+    ) {
+      appendLine("            if (value is INugetOwnedList && value is IDisposable owned) { owned.Dispose(); return; }")
+    }
     appendLine("            if (value is INugetHandle && value is IDisposable disposable) { disposable.Dispose(); return; }")
     appendLine("            if (value is string || value is byte[]) return;")
     appendLine("            if (value is System.Collections.IDictionary map)")
@@ -882,16 +927,20 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("        internal static IntPtr HandleOf(object value, Type declared)")
   appendLine("        {")
   appendLine("            if (value is INugetHandle wrapper) return wrapper.Handle;")
-  if (helper.includesBridge) {
-    appendLine("            return NugetBridge.HandleFor(value, declared);")
-  } else {
-    appendLine("            throw new NotSupportedException(")
-    // ADR-084: names the declared interface and where the build said why, never only the C# type.
-    appendLine("                $\"{value.GetType().Name} is not a Kotlin-backed object, \" +")
-    appendLine("                $\"and {declared.Name} has no bridge for C# implementations; \" +")
-    appendLine("                \"the Kotlin build names the members that keep it out \" +")
-    appendLine("                \"(SKIPPED_* in NugetDiagnostics.json).\");")
-  }
+  regionOrElse(
+    "            ",
+    "helper:NugetMarshal.HandleOf.bridge",
+    helper.includesBridge,
+    primary = { appendLine("            return NugetBridge.HandleFor(value, declared);") },
+    fallback = {
+      appendLine("            throw new NotSupportedException(")
+      // ADR-084: names the declared interface and where the build said why, never only the C# type.
+      appendLine("                $\"{value.GetType().Name} is not a Kotlin-backed object, \" +")
+      appendLine("                $\"and {declared.Name} has no bridge for C# implementations; \" +")
+      appendLine("                \"the Kotlin build names the members that keep it out \" +")
+      appendLine("                \"(SKIPPED_* in NugetDiagnostics.json).\");")
+    },
+  )
   appendLine("        }")
   appendLine()
   // ADR-084 stage 3: the same extraction, reporting whether it *minted* a transfer handle. A
@@ -911,7 +960,9 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   // the call site reads `owned` in its `finally`: assigning it first meant a failed mint ran
   // `NugetMarshal.Dispose(IntPtr.Zero)`, whose non-nullable `COpaquePointer` export took the host
   // down with a Kotlin NullPointerException instead of surfacing the managed throw.
-  if (helper.includesBridge) appendBridgeableMint()
+  if (helper.includesBridge) region("            ", "helper:NugetMarshal.WrapHandle.bridge") {
+    appendBridgeableMint()
+  }
   appendLine("            IntPtr handle = HandleOf((object)value!, typeof(T));")
   appendLine("            owned = true;")
   appendLine("            return handle;")
@@ -956,7 +1007,7 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
   appendLine("    }")
   appendLine()
   renderKotlinObject()
-  if (helper.includesFactorySlot) {
+  if (helper.includesFactorySlot) region("    ", "helper:NugetMarshal.NugetFactory") {
     // ADR-199: one slot per closed type, set by the static constructor of a generic sealed base
     // or arm. No reflection, so it holds under trimming and NativeAOT as `Factories` does.
     appendLine("    internal static class NugetFactory<T>")
@@ -973,6 +1024,17 @@ internal fun StringBuilder.renderMarshalHelper(helper: CirMarshalHelper) {
  * `Dispose` members bind to the same `nuget_dispose` entry point, but a file that only ever saw a
  * Map never emits NugetListNative at all, so naming the wrong one is a CS0103.
  */
+// ADR-246: a bound box's region key and extern names. Under `nuget.winrtSuperset` the names come
+// from its exports, so they read the same on every producer that has the box; otherwise they stay
+// positional, as every module without `kotlin-winrt` has always rendered them.
+private fun boundKey(bound: CirBoundBox): String = "helper:bound.${bound.boxEntry}"
+
+private fun boundBoxName(helper: CirMarshalHelper, index: Int, bound: CirBoundBox): String =
+  if (helper.stableBoundNames) "Native_${bound.boxEntry}" else "Native_bound_box_$index"
+
+private fun boundUnboxName(helper: CirMarshalHelper, index: Int, bound: CirBoundBox): String =
+  if (helper.stableBoundNames) "Native_${bound.unboxEntry}" else "Native_bound_unbox_$index"
+
 private fun StringBuilder.appendCollectionFactoryGuard(
   native: String,
   handle: String,

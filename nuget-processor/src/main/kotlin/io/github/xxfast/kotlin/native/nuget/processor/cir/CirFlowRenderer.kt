@@ -333,7 +333,7 @@ internal fun StringBuilder.renderFlowHelper(helper: CirFlowHelper) {
   appendLine("    }")
   appendLine()
 
-  if (helper.includesStateFlow) {
+  if (helper.includesStateFlow) region("    ", "helper:KotlinStateFlow") {
     // ADR-065: KotlinStateFlow<T> IS-A KotlinFlow<T> -- it inherits the entire collect/enumerator/
     // cancellation/error machinery above unchanged and adds only a synchronous `Value` read.
     // ADR-068: an optional `ownedHandle` -- set only for the awaited-suspend variant, where this
@@ -358,7 +358,7 @@ internal fun StringBuilder.renderFlowHelper(helper: CirFlowHelper) {
     appendLine()
     renderStateFlowObservable()
 
-    if (helper.includesMutableStateFlow) {
+    if (helper.includesMutableStateFlow) region("    ", "helper:KotlinMutableStateFlow") {
       // ADR-071: settable `.Value`. `new`, not `override` -- KotlinStateFlow<T>.Value has no
       // overridable set accessor, so C# rejects `override` with CS0546 (verified by spike, see
       // ADR-071 "Spikes run for this ADR"). The base and derived getters read the same
@@ -387,7 +387,8 @@ internal fun StringBuilder.renderFlowHelper(helper: CirFlowHelper) {
       appendLine("            _writeValue = writeValue;")
       appendLine("            _compareAndSet = compareAndSet;")
       appendLine("        }")
-      if (helper.includesHotFlowHandles) {
+      val create: String = "helper:KotlinMutableStateFlow.Create"
+      if (helper.includesHotFlowHandles) region("        ", create) {
         appendLine()
         appendLine("        /// <summary>A Kotlin <c>MutableStateFlow</c> holding <paramref name=\"initial\"/>, which a C# implementation of a Kotlin interface may hand to Kotlin.</summary>")
         appendLine("        public static KotlinMutableStateFlow<T> Create(T initial) => NugetHotFlowNative.CreateState(initial);")

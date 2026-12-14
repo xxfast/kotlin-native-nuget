@@ -829,6 +829,9 @@ internal data class CirMarshalHelper(
   val boundBoxes: List<CirBoundBox> = emptyList(),
   // ADR-239: the (envelope, from-text) exports when a `Throwable` crosses an erased position.
   val throwableEntries: Pair<String, String>? = null,
+  // ADR-246: under `nuget.winrtSuperset` a bound box's externs are named for its exports, not its
+  // position, so a Windows-only box ahead of a shared one leaves the shared one's tokens alone.
+  val stableBoundNames: Boolean = false,
 ) : CirDeclaration
 
 /**

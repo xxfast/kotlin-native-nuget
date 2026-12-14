@@ -48,6 +48,24 @@ public abstract class NugetExtension @Inject constructor(objects: ObjectFactory)
 
   public val publish: NugetPublishConfig = objects.newInstance(NugetPublishConfig::class.java)
 
+  // ADR-246 decision 1: the `kotlin-winrt` modules the mingw classpath resolves, one provider the
+  // plugin builds when it applies and every reader shares.
+  internal lateinit var winrtModules: Provider<Map<String, String>>
+
+  @OptIn(ExperimentalNugetWinRTApi::class)
+  internal val winrtConfig: NugetWinRTConfig = objects.newInstance(NugetWinRTConfig::class.java)
+
+  // ADR-246 decision 4: [winrtConfig]'s build, for the plugin's own wiring without an opt-in.
+  @OptIn(ExperimentalNugetWinRTApi::class)
+  internal val minWindowsSdkBuild: Provider<Int>
+    get() = winrtConfig.minWindowsSdkBuild
+
+  /** ADR-246: the `kotlin-winrt` superset package's settings. */
+  @ExperimentalNugetWinRTApi
+  public fun winrt(action: Action<in NugetWinRTConfig>) {
+    action.execute(winrtConfig)
+  }
+
   // Keyed by package id. Iterates in id order, not declaration order.
   public val dependencies: NamedDomainObjectContainer<NugetDependency> =
     objects.domainObjectContainer(NugetDependency::class.java)
@@ -99,6 +117,7 @@ internal const val DEFAULT_TARGET_FRAMEWORK = "net10.0"
 private const val MINIMUM_TARGET_FRAMEWORK_MAJOR = 10
 
 private val TARGET_FRAMEWORK_FORM = Regex("""net(\d+)\.0""")
+private val WINDOWS_TARGET_FRAMEWORK = Regex("""net\d+\.0-windows.*""")
 
 /**
  * ADR-184: exactly `netX.0`, X >= 10. The exact form keeps the `project.assets.json` target key
@@ -107,11 +126,18 @@ private val TARGET_FRAMEWORK_FORM = Regex("""net(\d+)\.0""")
 internal fun validateTargetFramework(value: String): String {
   val major: Int? = TARGET_FRAMEWORK_FORM.matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()
   if (major != null && major >= MINIMUM_TARGET_FRAMEWORK_MAJOR) return value
+  // ADR-246 decision 7: a Windows-only package is a later slice; a kotlin-winrt module packs
+  // net10.0 and gates its Windows-only members behind `#if` instead.
+  val windows: String = if (!WINDOWS_TARGET_FRAMEWORK.matches(value)) "" else {
+    " A Windows package target framework is not supported yet (a later ADR-246 slice); a " +
+      "kotlin-winrt module ships its Windows-only members behind " +
+      "#if WINDOWS10_0_<B>_0_OR_GREATER in the $DEFAULT_TARGET_FRAMEWORK package."
+  }
   throw GradleException(
     "[nuget] targetFramework '$value' is not supported. Use the form netX.0 with " +
       "X >= $MINIMUM_TARGET_FRAMEWORK_MAJOR, for example nuget { targetFramework = " +
       "\"$DEFAULT_TARGET_FRAMEWORK\" }. The generated C# needs C# 14 (ADR-188), the default " +
       "language of net10.0, so net10.0 is the floor; platform TFMs, netstandard and .NET " +
-      "Framework are not supported (ADR-184)."
+      "Framework are not supported (ADR-184).$windows"
   )
 }

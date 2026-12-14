@@ -15,6 +15,14 @@ import io.github.xxfast.kotlin.native.nuget.processor.freshName
  */
 internal fun StringBuilder.renderSharedFlowTemplates(helper: CirFlowHelper) {
   if (!helper.includesSharedFlow) return
+  // ADR-246: each template keyed on its own, so a flow kind only Windows uses is gated alone.
+  region("    ", "helper:KotlinSharedFlow") { renderSharedFlowTemplate() }
+  if (helper.includesMutableSharedFlow) region("    ", "helper:KotlinMutableSharedFlow") {
+    renderMutableSharedFlowTemplate(helper)
+  }
+}
+
+private fun StringBuilder.renderSharedFlowTemplate() {
   appendLine("    public class KotlinSharedFlow<T> : KotlinFlow<T>")
   appendLine("    {")
   appendLine("        private readonly Func<IntPtr> _readReplayCache;")
@@ -31,7 +39,9 @@ internal fun StringBuilder.renderSharedFlowTemplates(helper: CirFlowHelper) {
   appendLine("        public IReadOnlyList<T> ReplayCache => NugetMarshal.ReadList(_readReplayCache(), _read);")
   appendLine("    }")
   appendLine()
-  if (!helper.includesMutableSharedFlow) return
+}
+
+private fun StringBuilder.renderMutableSharedFlowTemplate(helper: CirFlowHelper) {
   appendLine("    public class KotlinMutableSharedFlow<T> : KotlinSharedFlow<T>")
   appendLine("    {")
   appendLine("        private readonly Func<NugetKotlinHandle> _scope;")
@@ -58,7 +68,7 @@ internal fun StringBuilder.renderSharedFlowTemplates(helper: CirFlowHelper) {
   appendLine("            _startEmit = startEmit;")
   appendLine("            _tryEmit = tryEmit;")
   appendLine("        }")
-  if (helper.includesHotFlowHandles) {
+  if (helper.includesHotFlowHandles) region("        ", "helper:KotlinMutableSharedFlow.Create") {
     appendLine()
     appendLine("        /// <summary>A Kotlin <c>MutableSharedFlow</c> replaying <paramref name=\"replay\"/> values, with an unbounded buffer, which a C# implementation of a Kotlin interface may hand to Kotlin.</summary>")
     appendLine("        public static KotlinMutableSharedFlow<T> Create(int replay = 0) => NugetHotFlowNative.CreateShared<T>(replay);")

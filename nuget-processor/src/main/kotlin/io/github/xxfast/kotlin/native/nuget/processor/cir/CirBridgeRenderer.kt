@@ -58,10 +58,12 @@ internal fun StringBuilder.renderBridgeHelper(helper: CirBridgeHelper) {
   plain.forEach { entry ->
     val plan: ForwardBridgeInterfacePlan = entry.plan
     val implCast: String = "(${entry.csQualifiedName})impl"
-    appendLine("            if (declared == typeof(${entry.csQualifiedName}))")
-    appendLine("            {")
-    appendLine("                return ${plan.stateClassName}.Create($implCast).KotlinHandle;")
-    appendLine("            }")
+    region("            ", bridgeKey(entry)) {
+      appendLine("            if (declared == typeof(${entry.csQualifiedName}))")
+      appendLine("            {")
+      appendLine("                return ${plan.stateClassName}.Create($implCast).KotlinHandle;")
+      appendLine("            }")
+    }
   }
   // Fallback for a static type that names no bridgeable interface directly (`object`, a class
   // type): the runtime type, in generation order.
@@ -72,10 +74,12 @@ internal fun StringBuilder.renderBridgeHelper(helper: CirBridgeHelper) {
     // declared `keeperImpl` twice (CS0128). Deriving it from `stateClassName` is also what keeps
     // the two names from drifting; a top-level interface still reads `petImpl`.
     val implVariable: String = plan.bridgeImplVariable()
-    appendLine("            if (impl is ${entry.csQualifiedName} $implVariable)")
-    appendLine("            {")
-    appendLine("                return ${plan.stateClassName}.Create($implVariable).KotlinHandle;")
-    appendLine("            }")
+    region("            ", bridgeKey(entry)) {
+      appendLine("            if (impl is ${entry.csQualifiedName} $implVariable)")
+      appendLine("            {")
+      appendLine("                return ${plan.stateClassName}.Create($implVariable).KotlinHandle;")
+      appendLine("            }")
+    }
   }
   // ADR-237: a managed object at `object` (a Kotlin `Any`) with no bridge crosses as a GCHandle.
   appendLine("            if (declared == typeof(object)) return NugetMarshal.BoxManaged(impl);")
@@ -87,7 +91,9 @@ internal fun StringBuilder.renderBridgeHelper(helper: CirBridgeHelper) {
   appendLine("                \"(SKIPPED_* in NugetDiagnostics.json).\");")
   appendLine("        }")
   helper.interfaces.filter { entry -> entry.plan.isGeneric }
-    .forEach { entry -> renderGenericEntry(helper.libraryName, entry) }
+    .forEach { entry ->
+      region("        ", bridgeKey(entry)) { renderGenericEntry(helper.libraryName, entry) }
+    }
   // ADR-186: the `nuget_gc_collect` import lives on `NugetMarshal` (CirMarshalRenderer), which
   // every library renders, not here behind the bridge-plan gate.
   appendLine()
@@ -108,7 +114,9 @@ internal fun StringBuilder.renderBridgeHelper(helper: CirBridgeHelper) {
   appendLine("    }")
   appendLine()
   helper.hotFlowSegment?.let { segment ->
-    renderHotFlowNative(helper.libraryName) { stem -> "${segment}__hotflow_$stem" }
+    region("    ", "helper:NugetBridge.NugetHotFlowNative") {
+      renderHotFlowNative(helper.libraryName) { stem -> "${segment}__hotflow_$stem" }
+    }
   }
   appendLine("    internal abstract class NugetBridgeState")
   appendLine("    {")
@@ -174,7 +182,17 @@ internal fun StringBuilder.renderBridgeHelper(helper: CirBridgeHelper) {
   appendLine("    }")
   appendLine()
 
-  helper.interfaces.forEach { entry -> renderBridgeState(helper.libraryName, entry) }
+  helper.interfaces.forEach { entry ->
+    region("    ", bridgeKey(entry)) { renderBridgeState(helper.libraryName, entry) }
+  }
+}
+
+// ADR-246: every rendering of one bridged interface, keyed alike, so a Windows-only interface gates
+// its `HandleFor` arms, its generic entry and its state class together. The arity keeps a generic
+// `IFoo<T>` apart from a plain `IFoo`, as C# does (`IFoo`1`).
+private fun bridgeKey(entry: CirBridgeInterface): String {
+  val arity: Int = entry.typeParameters.size
+  return "helper:bridge.${entry.csQualifiedName}" + (if (arity > 0) "`$arity" else "")
 }
 
 private fun StringBuilder.renderBridgeState(libraryName: String, entry: CirBridgeInterface) {

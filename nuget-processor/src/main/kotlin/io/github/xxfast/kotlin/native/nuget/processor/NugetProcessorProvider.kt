@@ -61,6 +61,7 @@ public class NugetProcessorProvider : SymbolProcessorProvider {
       // prints the marker's real fully-qualified name.
       exportMarkers = environment.options["nuget.exportMarkers"]
         ?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet(),
+      winrtSuperset = environment.options["nuget.winrtSuperset"] == "true",
     )
 
     return NugetProcessor(

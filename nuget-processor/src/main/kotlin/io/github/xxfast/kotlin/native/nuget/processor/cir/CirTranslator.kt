@@ -114,6 +114,9 @@ internal data class NugetContext(
    *  exportMarkers(...) }` waives, so a declaration carrying one exports as if it carried no
    *  marker at all. Empty is the shipped default (every marked declaration skips). */
   val exportMarkers: Set<String> = emptySet(),
+  // ADR-246 decision 3: `nuget.winrtSuperset`, set for every target of a module whose mingwX64
+  // classpath resolves kotlin-winrt. Interop.cs then carries the `#region knnuget` markers.
+  val winrtSuperset: Boolean = false,
 ) {
   /**
    * ADR-163: the one forward symbol table, derived from [libraryName] and [rootPackage] and carried
@@ -1345,6 +1348,7 @@ internal fun translate(
       } else {
         null
       },
+      stableBoundNames = context.winrtSuperset,
       boundBoxes = classifier.boundInterfaces.map { bound ->
         CirBoundBox(
           bound.csharpType,
@@ -1512,7 +1516,11 @@ internal fun translate(
   // here enables implicit usings.
   val usings: MutableList<String> =
     mutableListOf("System", "System.Runtime.InteropServices", "System.Threading")
-  if (tracker.needsList || tracker.needsMap || tracker.needsSet) {
+  // ADR-246: under `nuget.winrtSuperset` the order is a function of the set, so a producer that
+  // reaches `System.Collections.Generic` only through a flow places it where one with a `List`
+  // does. Without it the flow-only order stays as every other module has always rendered it.
+  val collections: Boolean = tracker.needsList || tracker.needsMap || tracker.needsSet
+  if (collections || (context.winrtSuperset && tracker.needsFlow)) {
     usings.add("System.Collections.Generic")
   }
   if (tracker.needsAsync) {

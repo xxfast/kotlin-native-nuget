@@ -1,5 +1,9 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+// ADR-246: the `BuildException`/`BuildCauses` lines that exist only with an exported exception
+// class.
+private const val EXPORTS_KEY: String = "helper:NugetErrorNative.exports"
+
 /** ADR-177: how the Kotlin side decides a throwable belongs to a [KotlinExceptionRow]. */
 internal enum class KotlinExceptionMatch {
   /** `t is T`: the row's class and every subclass. */
@@ -71,7 +75,7 @@ internal const val KOTLIN_CANCELLATION_TYPE: String =
 
 internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   // ADR-241: what a generated exception type's immutable base is built from.
-  if (helper.envelopeEntry != null) {
+  if (helper.envelopeEntry != null) region("    ", "helper:NugetErrorSnapshot") {
     appendLine(
       "    internal readonly record struct NugetErrorSnapshot(" +
         "string KotlinType, string Message, string KotlinStackTrace, Exception? Inner);",
@@ -218,7 +222,7 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   appendLine("                && CauseMessage(errorPtr, 1) == msg;")
   // ADR-241: an exported top node is built from this one envelope read, over the cause chain just
   // built, and its handle is minted before the envelope is released.
-  if (exports) {
+  if (exports) region("            ", EXPORTS_KEY) {
     appendLine("            Exception? exported = MapExported(errorPtr, 0, mappedType, kotlinType, msg, stackTrace, inner);")
   }
   appendLine("            NugetMarshal.Dispose(errorPtr);")
@@ -231,7 +235,9 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   appendLine("                : TakeOriginalManagedFault(kotlinType, msg);")
   appendLine("            if (original != null)")
   appendLine("            {")
-  if (exports) appendLine("                (exported as IDisposable)?.Dispose();")
+  if (exports) region("                ", EXPORTS_KEY) {
+    appendLine("                (exported as IDisposable)?.Dispose();")
+  }
   appendLine("                NugetRuntime.TraceError(caller, kotlinType, mappedType, msg, original);")
   appendLine("                return original;")
   appendLine("            }")
@@ -239,11 +245,13 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   // class, so a subclass of a row maps to that row. The switch is the shared contract's
   // `KotlinException.CreateMapped`, whose rows a processor test pins to KOTLIN_EXCEPTION_TYPES.
   val mapped = "global::Kotlin.Native.Interop.KotlinException.CreateMapped(kotlinType, mappedType, msg, stackTrace, inner)"
-  if (exports) {
-    appendLine("            Exception built = exported ?? $mapped;")
-  } else {
-    appendLine("            Exception built = $mapped;")
-  }
+  regionOrElse(
+    "            ",
+    EXPORTS_KEY,
+    exports,
+    primary = { appendLine("            Exception built = exported ?? $mapped;") },
+    fallback = { appendLine("            Exception built = $mapped;") },
+  )
   appendLine("            NugetRuntime.TraceError(caller, kotlinType, mappedType, msg, built);")
   appendLine("            return built;")
   appendLine("        }")
@@ -262,18 +270,24 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   appendLine("                string causeStack = CauseStackTrace(errorPtr, i);")
   appendLine("                string causeMapped = CauseMappedType(errorPtr, i);")
   val causeMapped = "global::Kotlin.Native.Interop.KotlinException.CreateMapped(causeType, causeMapped, causeMsg, causeStack, inner)"
-  if (exports) {
-    appendLine(
-      "                inner = MapExported(errorPtr, i, causeMapped, causeType, causeMsg, causeStack, inner) ?? $causeMapped;",
-    )
-  } else {
-    appendLine("                inner = $causeMapped;")
-  }
+  regionOrElse(
+    "                ",
+    EXPORTS_KEY,
+    exports,
+    primary = {
+      appendLine(
+        "                inner = MapExported(errorPtr, i, causeMapped, causeType, causeMsg, causeStack, inner) ?? $causeMapped;",
+      )
+    },
+    fallback = { appendLine("                inner = $causeMapped;") },
+  )
   appendLine("            }")
   appendLine("            return inner;")
   appendLine("        }")
   appendLine()
-  if (helper.envelopeEntry != null) renderExportedExceptionMapping(helper)
+  if (helper.envelopeEntry != null) region("        ", "helper:NugetErrorNative.exported") {
+    renderExportedExceptionMapping(helper)
+  }
   appendLine(
     "        internal static T Check<T>(T result, IntPtr error, " +
         "[System.Runtime.CompilerServices.CallerMemberName] string caller = \"\")"
@@ -384,18 +398,20 @@ private fun StringBuilder.renderExportedExceptionMapping(helper: CirErrorHelper)
   appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$envelope\")]")
   appendLine("        private static extern IntPtr Native_exceptionEnvelope(IntPtr handle);")
   appendLine()
-  if (helper.exported.isNotEmpty()) {
+  if (helper.exported.isNotEmpty()) region("        ", "helper:NugetErrorNative.MapExported") {
     appendLine(
       "        private static Exception? MapExported(IntPtr errorPtr, int index, string key, " +
         "string kotlinType, string msg, string stackTrace, Exception? inner) => key switch",
     )
     appendLine("        {")
     helper.exported.forEach { arm ->
-      appendLine(
-        "            \"${arm.key}\" => new ${arm.constructed}(" +
+      region("            ", "helper:NugetErrorNative.MapExported.${arm.key}") {
+        appendLine(
+          "            \"${arm.key}\" => new ${arm.constructed}(" +
           "new NugetKotlinHandle(Native_causeThrowable(errorPtr, index)), " +
           "new NugetErrorSnapshot(kotlinType, msg, stackTrace, inner), out _),",
-      )
+        )
+      }
     }
     appendLine("            _ => null,")
     appendLine("        };")

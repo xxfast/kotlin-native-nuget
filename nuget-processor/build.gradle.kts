@@ -39,7 +39,21 @@ dependencies {
   // Jupiter-annotated tests once `useJUnitPlatform()` is enabled below.
   testImplementation(libs.junit.jupiter.api)
   testRuntimeOnly(libs.junit.jupiter.engine)
+  // ADR-246: the plugin's `ForwardPackageContract.kt` reads `ForwardAbi.json` through it.
+  testImplementation(libs.kotlinx.serialization.json)
 }
+
+// ADR-246: the plugin's Gradle-free gate (the marker parser, the gate rewrite and the cross-RID
+// contract check), compiled into this module's tests so real processor output is staged by the
+// very code `nugetStageInterop` runs. `nuget-plugin` is an included build, so its classes are not
+// on this classpath; its three source files are.
+val interopGateSources: TaskProvider<Sync> = tasks.register<Sync>("syncInteropGateSources") {
+  from(rootProject.file("nuget-plugin/src/main/kotlin/io/github/xxfast/kotlin/native/nuget")) {
+    include("InteropGate.kt", "ForwardPackageContract.kt", "NugetTaskNames.kt")
+  }
+  into(layout.buildDirectory.dir("generated/interop-gate/kotlin"))
+}
+kotlin.sourceSets.named("test") { kotlin.srcDir(interopGateSources) }
 
 // Needed for `@XFail` (a JUnit 5 extension) and it also flips the Kotlin Gradle plugin's
 // automatic `kotlin-test` variant selection from `kotlin-test-junit` to `kotlin-test-junit5`

@@ -8,7 +8,7 @@ internal fun StringBuilder.renderFuncNativeHelper(helper: CirFuncNativeHelper) {
   appendLine("    internal static class NugetFuncNative")
   appendLine("    {")
 
-  for (arity in helper.arities.sorted()) {
+  for (arity in helper.arities.sorted()) region("        ", "helper:NugetFuncNative.$arity") {
     val paramStr: String = (listOf("NugetKotlinHandle handle") +
         (0 until arity).map { "IntPtr arg$it" }).joinToString(", ")
 
@@ -29,7 +29,7 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
   val marshalRef: String = "$ns.NugetMarshal"
   val funcNativeRef: String = "$ns.NugetFuncNative"
 
-  for (arity in helper.arities.sorted()) {
+  for (arity in helper.arities.sorted()) region("    ", "helper:KotlinFunc.$arity") {
     // Generate KotlinFunc variants (non-Unit)
     if (arity == 0) {
       appendLine("    public class KotlinFunc<TResult> : IDisposable, INugetHandle")
@@ -172,7 +172,7 @@ internal fun StringBuilder.renderSuspendFuncNativeHelper(helper: CirSuspendFuncN
   appendLine("    internal static class NugetSuspendFuncNative")
   appendLine("    {")
 
-  for (arity in helper.arities.sorted()) {
+  for (arity in helper.arities.sorted()) region("        ", "helper:NugetSuspendFuncNative.$arity") {
     val paramStr: String = (listOf("NugetKotlinHandle handle") +
         (0 until arity).map { "IntPtr arg$it" } +
         listOf("IntPtr callback", "IntPtr userData")).joinToString(", ")
@@ -194,7 +194,7 @@ internal fun StringBuilder.renderSuspendFuncHelper(helper: CirSuspendFuncHelper)
   val marshalRef: String = "$ns.NugetMarshal"
   val funcNativeRef: String = "$ns.NugetSuspendFuncNative"
 
-  for (arity in helper.arities.sorted()) {
+  for (arity in helper.arities.sorted()) region("    ", "helper:KotlinSuspendFunc.$arity") {
     // Generate KotlinSuspendFunc variants (non-Unit)
     if (arity == 0) {
       appendLine("    public class KotlinSuspendFunc<TResult> : IDisposable, INugetHandle")

@@ -55,29 +55,34 @@ public abstract class NugetReportDiagnosticsTask : DefaultTask() {
 
   @TaskAction
   public fun report() {
-    val files: List<File> = diagnosticsFiles.files
-      .flatMap { file ->
-        when {
-          file.isDirectory -> file.listFiles()?.filter { it.name == DIAGNOSTICS_FILE }.orEmpty()
-          file.name == DIAGNOSTICS_FILE -> listOf(file)
-          else -> emptyList()
-        }
+    forwardDiagnosticLines(diagnosticsFiles.files).forEach { line -> logger.warn(line) }
+  }
+}
+
+private const val DIAGNOSTICS_FILE: String = "NugetDiagnostics.json"
+
+/** The console lines of every `NugetDiagnostics.json` in [inputs], a directory or the file. */
+internal fun forwardDiagnosticLines(inputs: Set<File>): List<String> {
+  val files: List<File> = inputs
+    .flatMap { file ->
+      when {
+        file.isDirectory -> file.listFiles()?.filter { it.name == DIAGNOSTICS_FILE }.orEmpty()
+        file.name == DIAGNOSTICS_FILE -> listOf(file)
+        else -> emptyList()
       }
+    }
 
-    files
-      .flatMap { file -> parseForwardDiagnostics(file.readText(), file.path) }
-      // The message body is the exact string ForwardDiagnostic.format() produced: one renderer, no
-      // drift between the two sides. ADR-162 (ROADMAP line 58) adds the one thing this side owns,
-      // the LEADING `<path>:<line>: ` that `format()` deliberately does not carry (KSP's own Gradle
-      // logger already prefixes it on the `e:`/`w:` path, so putting it in `format()` would print
-      // it twice there). Gradle's Logger has no source-location overload, so the kotlinc shape in
-      // plain text is the linkifiable form available without the incubating Problems API.
-      .forEach { entry -> logger.warn(entry.consoleLine()) }
-  }
-
-  private companion object {
-    const val DIAGNOSTICS_FILE: String = "NugetDiagnostics.json"
-  }
+  return files
+    .flatMap { file -> parseForwardDiagnostics(file.readText(), file.path) }
+    // The message body is the exact string ForwardDiagnostic.format() produced: one renderer, no
+    // drift between the two sides. ADR-162 (ROADMAP line 58) adds the one thing this side owns,
+    // the LEADING `<path>:<line>: ` that `format()` deliberately does not carry (KSP's own Gradle
+    // logger already prefixes it on the `e:`/`w:` path, so putting it in `format()` would print
+    // it twice there). Gradle's Logger has no source-location overload, so the kotlinc shape in
+    // plain text is the linkifiable form available without the incubating Problems API.
+    // ADR-246: a WinRT module reads its `win-` producers too, which repeat every shared entry.
+    .map { entry -> entry.consoleLine() }
+    .distinct()
 }
 
 /** ADR-100: one entry of `NugetDiagnostics.json`, as written by the KSP processor. */

@@ -11,9 +11,10 @@ Registered when the build script declares `nuget { publish { } }` **and** the Ko
 
 | Task | Description | Depends on |
 |---|---|---|
-| `packNuget` | Packages the Kotlin/Native shared library as a NuGet package | the shared-lib link tasks, `kspKotlin{Target}`, `nugetReportDiagnostics`, `nugetCompileInterop`, `nugetGenerateShims` (only if the project also binds a dependency), and `nugetSnapshotVersion`/`nugetSnapshotVersionProps` (only when `snapshot = true`) |
+| `packNuget` | Packages the Kotlin/Native shared library as a NuGet package | the shared-lib link tasks, `kspKotlin{Target}`, `nugetReportDiagnostics`, `nugetStageInterop`, `nugetCompileInterop`, `nugetGenerateShims` (only if the project also binds a dependency), and `nugetSnapshotVersion`/`nugetSnapshotVersionProps` (only when `snapshot = true`) |
 | `nugetReportDiagnostics` | Reports declarations the forward bridge could not generate | `kspKotlin{Target}` |
-| `nugetCompileInterop` | Compiles the generated C# bindings with dotnet. Runs as part of `check` and before `packNuget` stages them | `kspKotlin{Target}`, `nugetGenerateShims` (only if the project also binds a dependency) |
+| `nugetStageInterop` | Checks that every target agrees on the native contract and generated C#, and stages the C# files `packNuget` ships. Runs as part of `check` | `kspKotlin{Target}` |
+| `nugetCompileInterop` | Compiles the generated C# bindings with dotnet. Runs as part of `check` and before `packNuget` stages them | `nugetStageInterop`, `kspKotlin{Target}`, `nugetGenerateShims` (only if the project also binds a dependency) |
 | `publishNugetTo<Name>Repository` | Pushes the packed `.nupkg` to the named `repositories { nuget("<name>") { } }` feed | `packNuget` |
 | `publishNuget` | Runs every push task in the project | every `PublishNugetTask` in the project |
 
@@ -36,7 +37,7 @@ it merges the reverse-direction C# shims from `nugetGenerateShims` into the same
 ### `nugetCompileInterop` {id="nugetcompileinterop"}
 
 `nugetCompileInterop` runs as part of `check` and before `packNuget` stages the package. It builds every file it would stage (the
-KSP-generated `Interop.cs`, plus any reverse-direction shims) against an exact-version
+KSP-generated `Interop.cs` as `nugetStageInterop` staged it, plus any reverse-direction shims) against an exact-version
 `PackageReference` for each bound dependency, in an isolated build environment that ignores any
 `global.json`, `Directory.Build.props/targets`, `Directory.Packages.props`, or `NuGet.config`
 elsewhere in the repo. If a generated file does not compile, `packNuget` fails with the compiler's
