@@ -291,6 +291,10 @@ nuget {
     // (`errand/Errands.kt`, `errand/ErrandRunner.kt`). In scope on purpose, so the fixture is about
     // the closure reaching the types, not about the scope admitting them.
     admit("dev.other.bysuspend")
+    // Issue #637: receiver and state types of the dependency extensions in `dev.other.bycallable`.
+    admit("dev.other.bycallable")
+    // ADR-247: the extensions themselves, named because KSP cannot enumerate a klib package.
+    admitCallable("dev.other.bycallable.state", "dev.other.bycallable.stateCount")
     // The same by-name arm against real published klibs: ktor's `Url` (a class with an internal
     // constructor, kept whole minus the members typed by un-admitted ktor types) and kermit's
     // `Severity` (a plain enum). Asserted by `IntegrationTests/RealKlibAdmissionTests.cs`.

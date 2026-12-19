@@ -235,6 +235,15 @@ internal enum class ForwardDiagnosticKind(
    *  `exclude(...)`-caused skip is a different reason constant and stays a warning. */
   ERROR_UNEXPORTED_DEPENDENCY_TYPE(ForwardDiagnosticSeverity.ERROR),
 
+  /** ADR-247: an `admitCallable(...)` entry resolved to no public top-level function on the compile
+   *  classpath. Always fatal: the author typed the name and nothing else can satisfy it, and a
+   *  dependency callable cannot be discovered by enumeration, so a silent miss is exactly #637. */
+  ERROR_UNRESOLVED_ADMITTED_CALLABLE(ForwardDiagnosticSeverity.ERROR),
+
+  /** ADR-247: an `admitCallable(...)` entry resolved, but only to declarations v1 does not admit (a
+   *  non-extension top-level function, which has no file-class owner it can name, or an `expect`). */
+  SKIPPED_ADMITTED_CALLABLE_UNSUPPORTED(ForwardDiagnosticSeverity.WARNING),
+
   /** ADR-066: the closure's blast-radius manifest — emitted once per KSP run (not once per
    *  admitted type, which would be noise at scale), aggregating every dependency-module type the
    *  closure admitted into the export set. */

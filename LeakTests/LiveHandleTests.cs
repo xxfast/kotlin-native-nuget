@@ -11,6 +11,8 @@ using Catfeed = TestLibrary.Catfeed;
 using Curlup = TestLibrary.Curlup;
 using TestLibrary.Dev.Other.Bytype;
 using TestLibrary.Dev.Other.Bysuspend;
+using TestLibrary.Dev.Other.Bycallable;
+using TestLibrary.Gadgetry;
 using TestLibrary.Errand;
 using TestLibrary.Clinic;
 using TestLibrary.Dispenser;
@@ -9915,5 +9917,39 @@ public class LiveHandleTests
         await Crossing();
         await AssertNoLeakAsync(Crossing, iterations: 50);
         GC.KeepAlive(rooted);
+    }
+
+    // ADR-247: a dependency-module `Flow<Sealed>` extension admitted by `admitCallable`. Each
+    // crossing mints a gadget, the flow and two sealed elements, and disposes all four.
+    [Fact]
+    public async Task DependencyFlowExtension_CollectedInFull_ReturnsToBaseline()
+    {
+        async Task Crossing()
+        {
+            using Gadget gadget = GadgetBench.MakeGadget(7);
+            int seen = 0;
+            using (KotlinFlow<GadgetState> flow = gadget.State())
+            {
+                await foreach (GadgetState state in flow)
+                {
+                    using (state) seen++;
+                }
+            }
+            Assert.Equal(2, seen);
+        }
+
+        await Crossing();
+        await AssertNoLeakAsync(Crossing, iterations: 50);
+    }
+
+    // ADR-247: the sync arm, on the ADR-062 plan route: the receiver is borrowed, nothing is minted.
+    [Fact]
+    public void DependencySyncExtension_ReturnsToBaseline()
+    {
+        AssertNoLeak(() =>
+        {
+            using Gadget gadget = GadgetBench.MakeGadget(7);
+            Assert.Equal(2, gadget.StateCount());
+        });
     }
 }

@@ -701,6 +701,8 @@ private fun registerKspArgs(project: Project, extension: NugetExtension) {
   // include/exclude. No Kotlin qualified name or package prefix can contain a comma, so the join
   // is unambiguous. Empty is the shipped default (admission by `include(...)` alone).
   arg("nuget.admit", pub.admit.map { it.joinToString(",") })
+  // ADR-247: dependency callable roots by `package.simpleName`, same comma-joined channel.
+  arg("nuget.admitCallable", pub.admitCallable.map { it.joinToString(",") })
   // ADR-154 §6: opt-in strictness, lowered as a plain boolean string. Absent or "false" keeps
   // ADR-066 section 4's warn-and-skip default.
   arg("nuget.strictDependencyTypes", pub.strictDependencyTypes.map { it.toString() })

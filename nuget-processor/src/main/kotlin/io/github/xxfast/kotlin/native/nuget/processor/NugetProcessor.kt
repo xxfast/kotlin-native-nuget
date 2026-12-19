@@ -1769,6 +1769,67 @@ internal class NugetProcessor(
     // publisher's scope without a second, drifting copy of them.
     val ownScope = PackageScope(include = effectiveInclude, exclude = context.excludePackages)
 
+    // ADR-247: dependency callable roots. KSP cannot enumerate a klib package, so each
+    // `admitCallable(...)` entry is resolved by `package.simpleName` (verified by spike: a
+    // receiver-qualified spelling resolves to nothing). Every public, top-level, non-expect
+    // extension hit is a root; module-local hits are already roots and are not duplicated.
+    // An entry with no hit at all is fatal; one that resolves only to something v1 does not
+    // admit is a named skip.
+    val admittedCallables: List<KSFunctionDeclaration> = context.admitCallable.flatMap { entry ->
+      val hits: List<KSFunctionDeclaration> = resolver
+        .getFunctionDeclarationsByName(resolver.getKSNameFromString(entry), includeTopLevel = true)
+        .toList()
+      val dependencyHits: List<KSFunctionDeclaration> = hits.filter { it.containingFile == null }
+      val admitted: List<KSFunctionDeclaration> = dependencyHits.filter { fn ->
+        fn.getVisibility() == Visibility.PUBLIC &&
+            fn.parentDeclaration == null &&
+            fn.extensionReceiver != null &&
+            !fn.isExpect
+      }
+      val unresolved: Boolean = hits.none { it.getVisibility() == Visibility.PUBLIC }
+      if (unresolved) {
+        ForwardDiagnosticSink.emit(
+          listOf(
+            ForwardDiagnostic(
+              kind = ForwardDiagnosticKind.ERROR_UNRESOLVED_ADMITTED_CALLABLE,
+              symbol = null,
+              declaration = entry,
+              reason = "admitCallable(\"$entry\") matched no public top-level function on the " +
+                  "compile classpath.",
+              hint = "Spell it as package + \".\" + simple name, without the receiver " +
+                  "(\"com.example.lib.state\", not \"com.example.lib.Gadget.state\"), and check " +
+                  "the declaring module is a dependency of this one.",
+              // Build configuration, not a member: nothing was resolved to carry a remark.
+              owner = null,
+            ),
+          ),
+          logger,
+        )
+      }
+      val unsupported: List<KSFunctionDeclaration> =
+        if (unresolved) emptyList() else dependencyHits.filter { it !in admitted }
+      ForwardDiagnosticSink.emit(
+        unsupported.map { fn ->
+          ForwardDiagnostic(
+            kind = ForwardDiagnosticKind.SKIPPED_ADMITTED_CALLABLE_UNSUPPORTED,
+            // ADR-066, verified: a klib declaration has no `containingFile`, so there is no
+            // source location to point the author at.
+            symbol = fn.takeIf { it.containingFile != null },
+            declaration = fn.qualifiedName?.asString() ?: entry,
+            reason = "admitCallable(\"$entry\") resolved to " +
+                "${fn.qualifiedName?.asString() ?: entry} in package " +
+                "${fn.packageName.asString()}, which is not a public top-level extension function",
+            hint = "v1 admits top-level extension functions only; declare a module-local " +
+                "wrapper for this callable, or move it to an extension.",
+            // Nothing is generated for it and no C# declaration lost a member.
+            owner = null,
+          )
+        },
+        logger,
+      )
+      admitted
+    }
+
     fun isExported(declaration: KSDeclaration): Boolean {
       val pkg: String = declaration.packageName.asString()
       val qualifiedName: String? = declaration.qualifiedName?.asString()
@@ -1794,7 +1855,9 @@ internal class NugetProcessor(
     // A backticked top-level name with no `@CSharpName` (`fun \`tug hard\`()`) has no C# or C
     // spelling, so it leaves the export set here, once, for every route; named below.
     fun isExportedAndUnmarked(declaration: KSDeclaration): Boolean =
-      isExported(declaration) && !isMarkedOptIn(declaration) && declaration.hasBridgeableName()
+      (isExported(declaration) || declaration in admittedCallables) &&
+        !isMarkedOptIn(declaration) &&
+        declaration.hasBridgeableName()
 
     // ADR-154 §1: the additive `admit(...)` matcher — the exact by-package-or-by-qualified-name
     // rule `exclude` uses (issue #53), so one entry can name a single type or a whole package.
@@ -1837,7 +1900,7 @@ internal class NugetProcessor(
       .flatMap { it.declarations }
       .toList()
 
-    val candidateDeclarations: List<KSDeclaration> = allFilesDeclarations
+    val candidateDeclarations: List<KSDeclaration> = (allFilesDeclarations + admittedCallables)
       .filter { it.packageName.asString() != "io.github.xxfast.kotlin.native.nuget.generated" }
       // ADR-074: the `actual` is the export root. Without this every pair is planned twice under
       // one qualified name and trips a catalog duplicate guard. Same rule, same three declaration
@@ -2143,7 +2206,8 @@ internal class NugetProcessor(
       isAdmitted = ::isAdmitted,
       // ADR-154 §2: `admit(...)` opens rule 4's gate too. Neither set still means "never cross the
       // module boundary"; the per-type predicate above is what keeps the crossing bounded.
-      crossModuleAdmissionAllowed = effectiveInclude.isNotEmpty() || context.admit.isNotEmpty(),
+      crossModuleAdmissionAllowed = effectiveInclude.isNotEmpty() || context.admit.isNotEmpty() ||
+        context.admitCallable.isNotEmpty(),
       actualTypeAliasTargets = actualTypeAliasTargets,
     ).walk(
       classes = rootClasses,

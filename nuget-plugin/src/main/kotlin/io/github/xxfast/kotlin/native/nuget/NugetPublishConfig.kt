@@ -62,6 +62,11 @@ public abstract class NugetPublishConfig @Inject constructor(objects: ObjectFact
   // (ADR-115) still refuses.
   public abstract val admit: ListProperty<String>
 
+  // ADR-247: additive, dependency-only callable roots. Each entry is `package.simpleName` of a
+  // public top-level extension function in a dependency module. KSP cannot enumerate a klib
+  // package, so the author names the callable; an entry that resolves to nothing fails the build.
+  public abstract val admitCallable: ListProperty<String>
+
   // ADR-115 amendment: fully-qualified `@RequiresOptIn` marker names whose declarations keep
   // exporting despite carrying them. The inverse of binary-compatibility-validator's
   // `nonPublicMarkers`: that lists what to hide, this lists what to keep. Entries are trusted
@@ -93,9 +98,14 @@ public abstract class NugetPublishConfig @Inject constructor(objects: ObjectFact
     exclude.addAll(*packages)
   }
 
-  /** ADR-154: qualified type names and/or package prefixes, additive, dependency-only. */
+  /** ADR-154: qualified type names and/or package prefixes, additive. */
   public fun admit(vararg types: String) {
     admit.addAll(*types)
+  }
+
+  /** ADR-247: `package.simpleName` of dependency top-level extensions, additive. */
+  public fun admitCallable(vararg names: String) {
+    admitCallable.addAll(*names)
   }
 
   public fun exportMarkers(vararg markers: String) {
