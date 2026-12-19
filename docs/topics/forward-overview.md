@@ -465,6 +465,22 @@ and stop the build; the `exclude(...)`-caused refusal and the unreachable `expec
 warnings, since both are already a decision the author made on purpose. See
 [The nuget {} DSL](nuget-dsl.md#cross-module-export-closure) for the full set of refusal reasons.
 
+Two kinds cover `admitCallable(...)` ([The nuget {} DSL](nuget-dsl.md#dependency-callables)).
+`ERROR_UNRESOLVED_ADMITTED_CALLABLE` fails the build when an entry matches no public top-level
+function:
+
+```
+[nuget:ERROR_UNRESOLVED_ADMITTED_CALLABLE] admitCallable("com.example.lib.stat") matched no public
+    top-level function on the compile classpath. Spell it as package + "." + simple name, without
+    the receiver ("com.example.lib.state", not "com.example.lib.Gadget.state"), and check the
+    declaring module is a dependency of this one.
+```
+
+`SKIPPED_ADMITTED_CALLABLE_UNSUPPORTED` warns when the entry resolves only to something that is not
+a public top-level extension function (a plain function, a member or a property); its hint is
+`v1 admits top-level extension functions only; declare a module-local wrapper for this callable, or
+move it to an extension.` There is no diagnostic for a dependency callable you did not name.
+
 When the scope admits none of the module's public declarations, the processor warns once with
 `SKIPPED_ALL_DECLARATIONS`, naming the scope and the packages it dropped, instead of returning
 silently with no `Interop.cs` in the package:
