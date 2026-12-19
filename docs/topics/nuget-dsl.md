@@ -119,6 +119,7 @@ itself enforces they're set, but `packNuget` fails once it reads an unset one.
 | `include(vararg packages: String)` | function, adds to a `ListProperty` | no | empty; when set, only these package prefixes (and their sub-packages) are bridged |
 | `exclude(vararg packages: String)` | function, adds to a `ListProperty` | no | empty; a package prefix or a qualified declaration name (a class, object, sealed base, or top-level function, plus everything nested under it); applied after `include`, and always wins over it |
 | `admit(vararg types: String)` | function, adds to a `ListProperty` | no | empty; additively admits a dependency-module type into [the cross-module export closure](#cross-module-export-closure) by qualified name or package prefix, without touching `include`/`rootPackage`; see below |
+| `admitCallable(vararg callables: String)` | function, adds to a `ListProperty` | no | empty; additively exports a top-level extension function declared in a dependency module, named as `package.simpleName`; see [dependency callables](#dependency-callables) |
 | `strictDependencyTypes` | `Property<Boolean>` | no | `false`; when `true`, an un-admitted dependency type in a public signature fails the build (`ERROR_UNEXPORTED_DEPENDENCY_TYPE`) instead of warning; see below |
 | `strictCompileCheck` | `Property<Boolean>` | no | `false`; when `true`, a missing or unusable `dotnet` fails `check` and `packNuget` instead of skipping the pre-pack compile check with a warning; the Gradle property `nuget.strictCompileCheck` is the default, and this value wins; see [Gradle tasks](gradle-tasks.md#nugetcompileinterop) |
 | `snapshot` | `Property<Boolean>` | no | `false`; when `true`, `packNuget` mints `<version>-snapshot.<epochMillis>` at execution time instead of using `version` literally, and always writes an MSBuild props file. Requires `packageId` and a non-blank `version` |
@@ -370,6 +371,30 @@ declaration whose actualization lives in the dependency and can't be brought int
 with an actionable fix for each. See
 [Publishing Kotlin to C#](forward-overview.md#where-these-messages-appear) for the full set of
 messages.
+
+### Dependency callables {id="dependency-callables"}
+
+The closure walks types, never a dependency's top-level functions. A dependency extension such as
+`fun Gadget.state(): Flow<GadgetState>` is therefore not exported even when `Gadget` and
+`GadgetState` are, and nothing warns about it: Kotlin symbol processing cannot list the functions
+of a dependency package, so the build cannot know the extension exists. Name it with
+`admitCallable("<package>.<simpleName>")`, with no receiver in the name:
+
+```kotlin
+nuget {
+  publish {
+    admit("dev.other.bycallable")                    // the receiver and state types
+    admitCallable("dev.other.bycallable.state", "dev.other.bycallable.stateCount")
+  }
+}
+```
+
+Every overload of a named function is admitted, and it then binds exactly as the same extension
+would if you declared it in this module (see
+[Extensions](extensions.md#dependency-extensions)). A name that matches no public top-level function
+fails the build with `ERROR_UNRESOLVED_ADMITTED_CALLABLE`. v1 admits extension functions only: a
+plain top-level function, a member or a property skips with `SKIPPED_ADMITTED_CALLABLE_UNSUPPORTED`;
+wrap it in an extension declared in your own module.
 
 A dependency type nested inside another declaration (`Broadcast.Schedule`) is declared nested under
 its owner in the generated C#, exactly like a module-local nested type, once the owner

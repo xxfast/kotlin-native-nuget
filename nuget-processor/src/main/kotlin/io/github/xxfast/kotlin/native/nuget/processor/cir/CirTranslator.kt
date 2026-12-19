@@ -99,6 +99,10 @@ internal data class NugetContext(
    *  They never pick roots, never replace the `rootPackage` default, and are matched with the
    *  exact `isUnderPackage` rule `exclude` uses (issue #53). Empty is the shipped default. */
   val admit: List<String> = emptyList(),
+  /** ADR-247: the additive `admitCallable(...)` entries, each `package.simpleName` of a public
+   *  top-level extension function in a DEPENDENCY module, resolved by name and added as a root.
+   *  Empty is the shipped default. */
+  val admitCallable: List<String> = emptyList(),
   /** ADR-154 §6: opt-in. Escalates a dependency-scope skip the author can act on (refusal
    *  `NOT_INCLUDED` or `CROSS_MODULE_ADMISSION_DISABLED`) from a warning to an error, on both the
    *  callable and the property route. An `exclude(...)`-caused skip stays a warning: the author

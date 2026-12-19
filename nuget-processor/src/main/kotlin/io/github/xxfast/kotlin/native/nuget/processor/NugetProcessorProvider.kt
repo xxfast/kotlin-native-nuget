@@ -52,6 +52,9 @@ public class NugetProcessorProvider : SymbolProcessorProvider {
       // this processor) reads as empty, which is exactly the pre-ADR-154 behaviour.
       admit = environment.options["nuget.admit"]
         ?.split(",")?.filter { it.isNotBlank() } ?: emptyList(),
+      // ADR-247: dependency callable roots. Absent option reads as empty (pre-ADR-247 behaviour).
+      admitCallable = environment.options["nuget.admitCallable"]
+        ?.split(",")?.filter { it.isNotBlank() } ?: emptyList(),
       // ADR-154 §6: anything but a literal "true" keeps the warn-and-skip default, so a missing or
       // malformed option can never fail a build that used to pass.
       strictDependencyTypes = environment.options["nuget.strictDependencyTypes"] == "true",

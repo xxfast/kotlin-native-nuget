@@ -76,6 +76,9 @@ Complete.
 - [ ] No switch opts a qualifying data class out of crossing as a value; the gate chose on by default with none, so this waits on a real request ([ADR-242](docs/adr/242-scalar-data-classes-as-values.md)).
 - [ ] A would-be data class value whose constructor or a component getter fails to plan fails generation with `ERROR_INTERNAL_GENERATOR_FAILURE` instead of falling back to a handle class; no fixture reaches it, and the fallback needs a second classify-and-plan pass ([ADR-242](docs/adr/242-scalar-data-classes-as-values.md)).
 - [ ] **Consumer build break (C#):** a top-level generic `data class PlushieBag<T>(val item: T)` gets a `Copy` returning the bare `PlushieBag` (CS0305), failing `nugetCompileInterop`; `ForwardCallablePlanner.kt:2564` builds one bare `ObjectHandle(owner)` result for constructors and `copy`. Verified by build, discovered under [ADR-242](docs/adr/242-scalar-data-classes-as-values.md).
+- [ ] A plain top-level function declared in a dependency module cannot be named by `admitCallable(...)`: it needs a file-class owner the klib declaration cannot supply, so it skips named `SKIPPED_ADMITTED_CALLABLE_UNSUPPORTED` ([ADR-247](docs/adr/247-dependency-callable-admission.md)).
+- [ ] A top-level extension property declared in a dependency module cannot be admitted: `getPropertyDeclarationByName` on a klib is not spiked ([ADR-247](docs/adr/247-dependency-callable-admission.md)).
+- [ ] No package-wide discovery of a dependency's callables: KSP cannot enumerate a klib package, so each one must be named; a klib metadata reader beside KSP would lift that ([ADR-247](docs/adr/247-dependency-callable-admission.md)).
 
 ## Phase 5: Exception handling
 
