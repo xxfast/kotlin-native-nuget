@@ -311,25 +311,55 @@ jobs:
   # build. In this repo `NugetPlugin` always finds `:nuget-processor` as a project, so the
   # coordinate fallback it ships to consumers is otherwise never executed.
   #
-  # ADR-195: one leg per end of the supported Kotlin range, and each leg proves two things about
-  # the artifacts published on the repo's pinned compiler. First they are consumable from that
-  # Kotlin (the smoke consumer resolves and links them). Then they behave: `fixture-consumer/`
-  # builds test-library and test-companion against them with that Kotlin, and the real dotnet
-  # tests run. Folded into one job per version to stay inside the free plan's 5 concurrent macOS
-  # jobs. The names resolve through kotlinFloor and kotlinTested in gradle.properties; never put a
-  # number here.
+  # ADR-195: one leg per end of the supported Kotlin range per host, macOS and Windows, so four
+  # jobs. Each leg proves two things about the artifacts published on the repo's pinned compiler.
+  # First they are consumable from that Kotlin (the smoke consumer resolves and links them). Then
+  # they behave: `fixture-consumer/` builds test-library and test-companion against them with that
+  # Kotlin, and the real dotnet tests run. The smoke half runs on macOS only, because the smoke
+  # consumer declares `macosArm64` alone. Folded into one job per version and host, so the macOS
+  # count stays at two, inside the free plan's 5 concurrent macOS jobs. The names resolve through
+  # kotlinFloor and kotlinTested in gradle.properties; never put a number here.
   #
   # Step names carry which of the two a step belongs to: `Published artifacts:` and
   # `Consumer behaviour:`. Neither rebuilds the tooling on this leg's Kotlin. That is the point: a
   # consumer gets the plugin, processor and klibs as released, and only their own code is compiled
   # by their Kotlin.
   consumer:
-    name: Consumer on Kotlin ${{ matrix.kotlin }}
-    runs-on: macos-latest
+    name: Consumer on Kotlin ${{ matrix.kotlin }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-latest, windows-latest]
         kotlin: [floor, tested]
+        include:
+          # `klib_dir` is the fixture's klib output directory and `klib_artifact` the published
+          # runtime klib's artifact suffix, both read by the compiler check. `publish_tasks` is
+          # what the host can build: a Windows host cannot compile the Apple targets.
+          - os: macos-latest
+            klib_dir: macosArm64
+            klib_artifact: macosarm64
+            publish_tasks: >-
+              :nuget-processor:publishAllPublicationsToLocalTestRepository
+              :nuget-runtime:publishMacosArm64PublicationToLocalTestRepository
+              :nuget-runtime:publishMingwX64PublicationToLocalTestRepository
+              :nuget-runtime:publishLinuxX64PublicationToLocalTestRepository
+              :nuget-runtime:publishKotlinMultiplatformPublicationToLocalTestRepository
+              :nuget-annotations:publishMacosArm64PublicationToLocalTestRepository
+              :nuget-annotations:publishMingwX64PublicationToLocalTestRepository
+              :nuget-annotations:publishLinuxX64PublicationToLocalTestRepository
+              :nuget-annotations:publishKotlinMultiplatformPublicationToLocalTestRepository
+              :nuget-plugin:publishAllPublicationsToLocalTestRepository
+          - os: windows-latest
+            klib_dir: mingwX64
+            klib_artifact: mingwx64
+            publish_tasks: >-
+              :nuget-processor:publishAllPublicationsToLocalTestRepository
+              :nuget-runtime:publishMingwX64PublicationToLocalTestRepository
+              :nuget-runtime:publishKotlinMultiplatformPublicationToLocalTestRepository
+              :nuget-annotations:publishMingwX64PublicationToLocalTestRepository
+              :nuget-annotations:publishKotlinMultiplatformPublicationToLocalTestRepository
+              :nuget-plugin:publishAllPublicationsToLocalTestRepository
     # Same reason as `bridge` above: not a job the weekly census schedule should pay for.
     if: github.event_name == 'push' || github.event_name == 'pull_request'
 
@@ -355,25 +385,19 @@ jobs:
 
       # No kotlinVersion override here: these are the artifacts a release ships, built on the pin.
       # The link needs the runtime and annotations klibs too. The smoke consumer targets macosArm64
-      # only, but the fixtures pack a mingwX64 library as well and a macOS host links it, so both
-      # targets' publications go up beside the metadata one. The linuxX64 ones are not linked on
-      # this macOS leg (the fixtures declare that target on Linux hosts only); they are published so
-      # the local repo carries every target the fixtures can declare.
+      # only, but the fixtures pack a mingwX64 library as well and a macOS host links it, so on
+      # macOS both targets' publications go up beside the metadata one. The linuxX64 ones are not
+      # linked on the macOS legs (the fixtures declare that target on Linux hosts only); they are
+      # published so the local repo carries every target the fixtures can declare. A Windows host
+      # cannot compile the Apple targets, so it publishes only what it can build: the mingwX64
+      # klibs the fixtures link there, and the metadata publications. The task list is per host in
+      # the matrix.
       - name: "Published artifacts: publish plugin, processor, runtime and annotations to a local maven repo"
-        run: >
-          ./gradlew
-          :nuget-processor:publishAllPublicationsToLocalTestRepository
-          :nuget-runtime:publishMacosArm64PublicationToLocalTestRepository
-          :nuget-runtime:publishMingwX64PublicationToLocalTestRepository
-          :nuget-runtime:publishLinuxX64PublicationToLocalTestRepository
-          :nuget-runtime:publishKotlinMultiplatformPublicationToLocalTestRepository
-          :nuget-annotations:publishMacosArm64PublicationToLocalTestRepository
-          :nuget-annotations:publishMingwX64PublicationToLocalTestRepository
-          :nuget-annotations:publishLinuxX64PublicationToLocalTestRepository
-          :nuget-annotations:publishKotlinMultiplatformPublicationToLocalTestRepository
-          :nuget-plugin:publishAllPublicationsToLocalTestRepository
+        run: ./gradlew ${{ matrix.publish_tasks }}
 
+      # The smoke consumer (`smoke-test/build.gradle.kts`) declares `macosArm64` only.
       - name: "Published artifacts: resolve by coordinate and link at Kotlin ${{ matrix.kotlin }}"
+        if: runner.os == 'macOS'
         run: >
           ./gradlew -p smoke-test
           verifyProcessorResolvesByCoordinate
@@ -415,6 +439,7 @@ jobs:
       # No coverage and no AOT publish: the `bridge` job owns those on the pinned version.
       - name: "Consumer behaviour: verify and pack shared compiled contract"
         if: steps.range.outputs.run == 'true'
+        shell: bash
         run: |
           dotnet test ContractTests
           dotnet pack Kotlin.Native.Interop -c Release -o build/nuget
@@ -426,6 +451,7 @@ jobs:
       # no change.
       - name: "Consumer behaviour: build the fixtures as an outside consumer at Kotlin ${{ matrix.kotlin }}"
         if: steps.range.outputs.run == 'true'
+        shell: bash
         run: >
           ./gradlew -p fixture-consumer
           :test-library:packNuget
@@ -445,15 +471,20 @@ jobs:
             tested) key=kotlinTested ;;
           esac
           expected=$(grep "^$key=" gradle.properties | cut -d= -f2)
-          manifest=test-library/build/classes/kotlin/macosArm64/main/klib/test-library/default/manifest
+          manifest=test-library/build/classes/kotlin/${{ matrix.klib_dir }}/main/klib/test-library/default/manifest
           actual=$(grep '^compiler_version=' "$manifest" | cut -d= -f2)
           echo "test-library compiled by Kotlin $actual (expected $expected)"
           test "$actual" = "$expected"
 
           version=$(grep '^version=' gradle.properties | cut -d= -f2)
           pin=$(grep '^kotlin = ' gradle/libs.versions.toml | cut -d'"' -f2)
-          klib="build/local-repo/io/github/xxfast/nuget-runtime-macosarm64/$version/nuget-runtime-macosarm64-$version.klib"
-          runtime=$(unzip -p "$klib" default/manifest | grep '^compiler_version=' | cut -d= -f2)
+          klib="build/local-repo/io/github/xxfast/nuget-runtime-${{ matrix.klib_artifact }}/$version/nuget-runtime-${{ matrix.klib_artifact }}-$version.klib"
+          # Git Bash on windows-latest may lack unzip; 7-Zip is on every GitHub Windows image.
+          if command -v unzip >/dev/null 2>&1; then
+            runtime=$(unzip -p "$klib" default/manifest | grep '^compiler_version=' | cut -d= -f2)
+          else
+            runtime=$(7z e -so "$klib" default/manifest | grep '^compiler_version=' | cut -d= -f2)
+          fi
           echo "nuget-runtime $version compiled by Kotlin $runtime (expected the pin, $pin)"
           test "$runtime" = "$pin"
 
