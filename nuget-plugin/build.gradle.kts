@@ -69,7 +69,7 @@ dependencies {
   // ADR-195: compileOnly, so the consumer's own Kotlin Gradle plugin is the one that runs.
   compileOnly(kotlin("gradle-plugin-api"))
   compileOnly(kotlin("gradle-plugin"))
-  implementation("com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.10")
+  implementation("com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.16")
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
   // ADR-245 decision 1: compiled against only. The reader runs in an isolated worker classloader from
   // the consumer's own `nugetWinRTNameReader` configuration (`NugetExtractWinRTNamesTask`), because its jar
