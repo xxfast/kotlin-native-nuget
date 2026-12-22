@@ -72,6 +72,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.exports.addClassExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addCompanionExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addEnumExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
+import io.github.xxfast.kotlin.native.nuget.processor.exports.publicCompanion
 import io.github.xxfast.kotlin.native.nuget.processor.exports.refusedLegacyLambdaShape
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addFlowMethodExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.hasLegacyFlowReturn
@@ -432,9 +433,7 @@ internal fun KSClassDeclaration.nestedOwnerScopeCollision(): NestedOwnerScopeCol
   // included, see `CirClassTranslator`), so they share the one member-name scope the nested type is
   // declared in: `companion object { fun config(): Config }` beside `class Config` is CS0102 just
   // as an instance `val config` is. Static-ness is not part of a C# member name.
-  val companion: KSClassDeclaration? = owner.declarations
-    .filterIsInstance<KSClassDeclaration>()
-    .firstOrNull { it.isCompanionObject }
+  val companion: KSClassDeclaration? = owner.publicCompanion()
   val companionMemberNames: List<String> = if (companion == null) {
     emptyList()
   } else {
@@ -814,9 +813,7 @@ internal fun warnEnumCompanionProperties(
   logger: KSPLogger,
 ) {
   val diagnostics: List<ForwardDiagnostic> = enums.flatMap { enum ->
-    enum.declarations
-      .filterIsInstance<KSClassDeclaration>()
-      .filter { it.isCompanionObject && it.getVisibility() == Visibility.PUBLIC }
+    listOfNotNull(enum.publicCompanion())
       .flatMap { companion ->
         companion.declarations
           .filterIsInstance<KSPropertyDeclaration>()

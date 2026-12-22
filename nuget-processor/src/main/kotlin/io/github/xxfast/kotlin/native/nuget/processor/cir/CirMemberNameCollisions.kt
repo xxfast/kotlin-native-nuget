@@ -10,6 +10,7 @@ import com.google.devtools.ksp.symbol.KSNode
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Visibility
+import io.github.xxfast.kotlin.native.nuget.processor.exports.publicCompanion
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnostic
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticKind
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticSink
@@ -150,10 +151,7 @@ internal class KotlinSpellings {
           .forEach { spellings.recordFunction(it, onCompanion) }
       }
       index(cls, onCompanion = false)
-      cls.declarations
-        .filterIsInstance<KSClassDeclaration>()
-        .firstOrNull { it.isCompanionObject }
-        ?.let { companion -> index(companion, onCompanion = true) }
+      cls.publicCompanion()?.let { companion -> index(companion, onCompanion = true) }
       return spellings
     }
   }

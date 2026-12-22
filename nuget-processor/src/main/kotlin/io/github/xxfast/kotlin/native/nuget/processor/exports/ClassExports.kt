@@ -645,9 +645,7 @@ internal fun FileSpec.Builder.addCompanionExports(
 ) {
   val qualifiedName: String = cls.qualifiedName?.asString() ?: return
 
-  val companion: KSClassDeclaration = cls.declarations
-    .filterIsInstance<KSClassDeclaration>()
-    .firstOrNull { it.isCompanionObject } ?: return
+  val companion: KSClassDeclaration = cls.publicCompanion() ?: return
 
   // ADR-095: companion members come off the catalog — per-companion overload numbering makes the
   // symbol underivable from a `getAllFunctions()` entry (see `addObjectExports`).

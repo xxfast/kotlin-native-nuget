@@ -17,6 +17,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.NESTED_DECLARATION_KINDS
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedDeclaration
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
+import io.github.xxfast.kotlin.native.nuget.processor.exports.publicCompanion
 import io.github.xxfast.kotlin.native.nuget.processor.nestedDeclarationDeferral
 
 /**
@@ -184,9 +185,7 @@ internal class ForwardReachabilityClosure(
       .filter { function -> function.parentDeclaration == cls }
       .filter { function -> !function.isCompilerOwnedMember(cls) }
       .forEach(::walkFunction)
-    cls.declarations.filterIsInstance<KSClassDeclaration>()
-      .firstOrNull { declaration -> declaration.isCompanionObject }
-      ?.let(::walkClassMembers)
+    cls.publicCompanion()?.let(::walkClassMembers)
     // ADR-066 amendment, edge B: a nested declaration ADR-133 declares under this one is part of
     // the exported surface, so the types ITS members are spelled with have to be admitted too.
     // Without this, `Broadcast.Schedule.timetable(): Timetable` leaves `Timetable` neither

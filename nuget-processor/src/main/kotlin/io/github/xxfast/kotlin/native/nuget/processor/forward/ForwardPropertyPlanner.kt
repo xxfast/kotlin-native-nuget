@@ -20,6 +20,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.forwardSuperInterfaceS
 import io.github.xxfast.kotlin.native.nuget.processor.cir.nativePrefix
 import io.github.xxfast.kotlin.native.nuget.processor.cir.nestedCsName
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
+import io.github.xxfast.kotlin.native.nuget.processor.exports.publicCompanion
 import io.github.xxfast.kotlin.native.nuget.processor.toCName
 import io.github.xxfast.kotlin.native.nuget.processor.asCSymbol
 
@@ -612,8 +613,7 @@ internal class ForwardPropertyPlanner(
   }
 
   private fun companionProperties(cls: KSClassDeclaration): List<ForwardPropertyPlan> {
-    val companion: KSClassDeclaration = cls.declarations.filterIsInstance<KSClassDeclaration>()
-      .firstOrNull { it.isCompanionObject } ?: return emptyList()
+    val companion: KSClassDeclaration = cls.publicCompanion() ?: return emptyList()
     val owner: String = cls.qualifiedName?.asString() ?: return emptyList()
     val prefix: String = cls.nativePrefix(symbols)
     return companion.getAllPlainProperties()
