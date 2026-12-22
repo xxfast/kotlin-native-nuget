@@ -19,7 +19,9 @@ import com.google.devtools.ksp.symbol.Variance
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardWriteClassifier
+import io.github.xxfast.kotlin.native.nuget.processor.forward.constrains
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isErasable
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isKotlinWinRTDeclaration
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCollectionCreate
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyWireUnderlyingShape
 import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
@@ -992,6 +994,16 @@ internal fun cirBoundConstraint(
     )
   }
 
+  // A type of C#'s own, a `kotlin-winrt` one or a bound C# interface, has no wrapper to name.
+  if (expanded is KSClassDeclaration && expanded.isCSharpsOwn(context)) {
+    val constraint: String? = bound.csharpsOwnConstraint(expanded)
+    return constraint?.plus(nullable) ?: dropped(
+      "bound '${bound.kotlinSpelling()}' on this type parameter is a C# type no constraint can " +
+        "name (a sealed class, a value type or a delegate, or one that does not cross) and is " +
+        "dropped from the where clause",
+    )
+  }
+
   // A generic bound keeps its type arguments (`IRival<T>`); the bare name is CS0305. One C# cannot
   // spell (a use-site projection, a builtin collection) drops the whole bound, named.
   val arguments: List<String> = bound.arguments.map { argument ->
@@ -1012,6 +1024,26 @@ internal fun cirBoundConstraint(
       classDeclaration.legacyBoundInterfaceCsName(context) + applied + nullable
     else -> legacyBoundClassCsName(bound, context) + applied + nullable
   }
+}
+
+/** Whether C# declares this type itself: a `kotlin-winrt` type or a bound C# interface. */
+private fun KSClassDeclaration.isCSharpsOwn(context: NugetContext): Boolean =
+  qualifiedName?.asString() in context.boundInterfaces || isKotlinWinRTDeclaration()
+
+/** The C# spelling of a type C# declares itself ([isCSharpsOwn]), or null when it doesn't cross. */
+private fun KSType.csharpsOwnName(): String? {
+  val type: BridgeType? = ForwardWriteClassifier.current?.classify(makeNotNullable())
+  return (type as? BridgeType.BoundInterface)?.csharpType
+    ?: (type as? BridgeType.ValueClass)?.csharpType
+}
+
+/** ADR-245: a type of C#'s own as a `where` constraint, or null when C# has none for it. */
+private fun KSType.csharpsOwnConstraint(declaration: KSClassDeclaration): String? {
+  val type: BridgeType.BoundInterface =
+    ForwardWriteClassifier.current?.classify(makeNotNullable()) as? BridgeType.BoundInterface
+      ?: return null
+  val open: Boolean = Modifier.OPEN in declaration.modifiers
+  return type.csharpType.takeIf { type.wire.constrains(open) }
 }
 
 /**
@@ -1035,6 +1067,7 @@ private fun KSTypeArgument.boundArgumentCsName(
     if (type.arguments.isNotEmpty()) return null
     return KOTLIN_TO_CSHARP_PARAM[classDeclaration.simpleName.asString()]?.plus(nullable)
   }
+  if (classDeclaration.isCSharpsOwn(context)) return type.csharpsOwnName()?.plus(nullable)
   val arguments: List<String> = type.arguments.map { argument ->
     argument.boundArgumentCsName(context, typeParameterName) ?: return null
   }
