@@ -136,18 +136,42 @@ internal fun regionKey(namespace: String, declaration: CirDeclaration): String {
 }
 
 /**
- * ADR-246 and ADR-043: the `_dispose` exports a declaration's region owns, its own and its nested
- * types'. The Kotlin side exports one per type while the C# may release the handle through the
- * shared `nuget_dispose` and never import it, so the marker names them for the gate.
+ * The namespace of a [regionKey] for a declaration nested in another, whose own path is not known
+ * where it renders: [inside] puts the owner's in its place, one level at a time.
+ */
+internal const val NESTED: String = "@"
+
+/** The [regionKey] of a sealed arm, nested in its base's. */
+internal fun CirSealedSubclass.regionKey(): String =
+  "decl:$NESTED.$name" + (if (typeParameters.isEmpty()) "" else "`${typeParameters.size}")
+
+/** One arm's [rendered] block in its own region, so a producer may have the base without it. */
+internal fun StringBuilder.armRegion(
+  indent: String,
+  arm: CirSealedSubclass,
+  rendered: String,
+) {
+  val key: String = arm.regionKey()
+  region(indent, key, listOf(disposal(arm.nativePrefix))) { append(rendered.inside(key)) }
+}
+
+/** This rendered text with every nested region named inside [owner] (`decl:Interop.Deck`). */
+internal fun String.inside(owner: String): String =
+  replace(" decl:$NESTED.", " ${owner.substringBefore('`')}.")
+
+/**
+ * ADR-246 and ADR-043: the `_dispose` export a declaration's region owns. The Kotlin side exports
+ * one per type while the C# may release the handle through the shared `nuget_dispose` and never
+ * import it, so the marker names it for the gate. A nested type and a sealed arm have a region of
+ * their own, so the other producer may have the owner without them.
  */
 internal fun regionOwns(declaration: CirDeclaration): List<String> = when (declaration) {
-  is CirClass -> disposals(declaration.nativePrefix, declaration.nestedDeclarations)
-  is CirValueClass -> disposals(declaration.nativePrefix, emptyList())
-  is CirEnum -> disposals(declaration.nativePrefix, emptyList())
-  is CirObject -> disposals(declaration.nativePrefix, declaration.nestedDeclarations)
-  is CirSealedClass -> disposals(declaration.nativePrefix, declaration.nestedDeclarations) +
-    declaration.subclasses.flatMap { disposals(it.nativePrefix, it.nestedDeclarations) }
-  is CirInterface -> declaration.nestedDeclarations.flatMap(::regionOwns)
+  is CirClass -> listOf(disposal(declaration.nativePrefix))
+  is CirValueClass -> listOf(disposal(declaration.nativePrefix))
+  is CirEnum -> listOf(disposal(declaration.nativePrefix))
+  is CirObject -> listOf(disposal(declaration.nativePrefix))
+  is CirSealedClass -> listOf(disposal(declaration.nativePrefix))
+  is CirInterface -> emptyList()
   is CirStaticClass, is CirMarshalHelper, is CirListHelper, is CirBytesHelper, is CirMapHelper,
   is CirSetHelper, is CirFuncNativeHelper, is CirFuncHelper, is CirSuspendFuncNativeHelper,
   is CirSuspendFuncHelper, is CirAsyncHelper, is CirScopeHelper, is CirJobHelper, is CirErrorHelper,
@@ -155,6 +179,5 @@ internal fun regionOwns(declaration: CirDeclaration): List<String> = when (decla
   is CirSubscriptionHelper, is CirBridgeHelper -> emptyList()
 }
 
-private fun disposals(nativePrefix: String, nested: List<CirDeclaration>): List<String> =
-  // Spelled as the `@CName` the export carries (ADR-117), not as a marker word.
-  listOf("${nativePrefix}_dispose".asCSymbol()) + nested.flatMap(::regionOwns)
+// Spelled as the `@CName` the export carries (ADR-117), not as a marker word.
+internal fun disposal(nativePrefix: String): String = "${nativePrefix}_dispose".asCSymbol()

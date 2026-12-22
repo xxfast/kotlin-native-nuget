@@ -116,8 +116,11 @@ private fun StringBuilder.renderInterfaceDiscriminator(
   appendLine("        {")
   appendLine("            return Native_GetType(handle) switch")
   appendLine("            {")
-  discriminator.arms.forEachIndexed { index, arm ->
-    appendLine("                $index => new $arm(handle, out _),")
+  discriminator.arms.forEach { (number, arm) ->
+    // The arm's own name, as it renders: `global::` and a nested owner included.
+    region("                ", "decl:${arm.removePrefix("global::")}") {
+      appendLine("                $number => new $arm(handle, out _),")
+    }
   }
   appendLine(
     "                _ => throw new InvalidOperationException(\"Unknown sealed interface type\")",

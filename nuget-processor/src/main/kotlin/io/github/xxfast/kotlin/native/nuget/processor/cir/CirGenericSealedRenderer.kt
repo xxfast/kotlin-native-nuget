@@ -15,12 +15,15 @@ internal fun StringBuilder.renderGenericSealedClass(sealed: CirSealedClass) {
   appendLine("    {")
   val holder: String = buildString {
     sealed.subclasses.filter { it.isNested && !it.isIntermediate }.forEach { arm ->
-      renderGenericArm(sealed, arm)
+      armRegion("        ", arm, buildString { renderGenericArm(sealed, arm) })
     }
     // An intermediate that closes an invariant parameter (`Cell.Odd : Cell<int>`) is not generic,
     // so it takes ADR-009's own route, its arms nested in it.
     sealed.intermediates.forEach { intermediate ->
-      append(buildString { renderSealedClass(intermediate) }.indentNestedBody())
+      val key: String = regionKey(NESTED, intermediate)
+      region("        ", key, regionOwns(intermediate)) {
+        append(buildString { renderSealedClass(intermediate) }.indentNestedBody().inside(key))
+      }
       appendLine()
     }
   }
@@ -35,7 +38,8 @@ internal fun StringBuilder.renderGenericSealedClass(sealed: CirSealedClass) {
 
   sealed.subclasses.filter { !it.isNested && !it.isIntermediate }.forEach { arm ->
     appendLine()
-    append(buildString { renderGenericArm(sealed, arm) }.outdentToNamespaceLevel())
+    val block: String = buildString { renderGenericArm(sealed, arm) }.outdentToNamespaceLevel()
+    armRegion("    ", arm, block)
   }
 }
 

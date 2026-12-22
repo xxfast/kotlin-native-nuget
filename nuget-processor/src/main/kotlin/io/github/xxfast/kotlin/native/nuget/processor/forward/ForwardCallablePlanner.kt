@@ -1113,9 +1113,10 @@ internal class ForwardCallablePlanner(
       // too, in declaration order, so a suspend overload shares this counter with its ordinary
       // namesakes (`ping`, `ping_2_async`) exactly as a class's suspend method does. It lands as
       // a silent SUSPEND skip that the top-level suspend route reads its number from.
-      val topLevelOccurrences: MutableMap<String, Int> = mutableMapOf()
+      val overloads: Map<KSFunctionDeclaration, String> =
+        classifier.overloadSuffixes(functions) { function -> namesakeKey(function) }
       val topLevel: List<ForwardCallableCatalogEntry> = functions.map { function ->
-        topLevelEntry(function, overloadSuffix(topLevelOccurrences, function))
+        topLevelEntry(function, overloads.getValue(function))
           // Issue #249: per declaration, not per walk -- one call to `catalog` covers every file.
           .ownedBy(function.forwardFileClassOwner())
       }
@@ -1146,14 +1147,12 @@ internal class ForwardCallablePlanner(
         .filter { entry -> entry.plan.invocation.origin != ForwardCallableOrigin.EXTENSION }
         .flatMap { entry -> entry.plan.nativeExports.map { call -> call.exportName } }
         .toSet() + legacyCallbackExports(classes, sealedClasses)
-      val extensionOccurrences: MutableMap<String, Int> = mutableMapOf()
-      val extensions: List<ForwardCallableCatalogEntry> = extensionFunctions.map { function ->
-        extensionEntry(
-          function,
-          overloadSuffix(extensionOccurrences, function, function.extensionOwnerChain()),
-          taken,
-        )
-      }
+      val extensionOverloads: Map<KSFunctionDeclaration, String> =
+        classifier.overloadSuffixes(extensionFunctions) { function ->
+          namesakeKey(function, function.extensionOwnerChain())
+        }
+      val extensions: List<ForwardCallableCatalogEntry> = extensionFunctions
+        .map { function -> extensionEntry(function, extensionOverloads.getValue(function), taken) }
       addAll(extensions)
       carrierless.forEach { companion -> addAll(companion.callables) }
     }
@@ -1403,8 +1402,8 @@ internal class ForwardCallablePlanner(
       .filter { it != cls.primaryConstructor }
       .filter { it.getVisibility() == Visibility.PUBLIC }
       .toList()
-      .mapIndexed { index, ctor ->
-        val suffix = "_${index + 2}"
+      .let { secondaries -> secondaries.zip(classifier.secondarySuffixes(secondaries)) }
+      .map { (ctor, suffix) ->
         // A parameter mentioning the underlying's `T` infers it; none does in
         // `constructor(label: String, times: Int) : this(label.repeat(times) as T)`, the author's
         // unchecked cast, so that one is spelled at the erased bound.
@@ -1482,22 +1481,26 @@ internal class ForwardCallablePlanner(
       .toList()
 
     val excluded: Set<String> = setOf("equals", "hashCode", "toString", "<init>")
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
-    val methods: List<ForwardCallableCatalogEntry> = cls.getAllFunctions()
+    val declared: List<KSFunctionDeclaration> = cls.getAllFunctions()
       .filter { it.getVisibility() == Visibility.PUBLIC }
       .filter { it.simpleName.asString() !in excluded }
       .filter { method -> !method.isCompilerOwnedMember(cls) }
       // ADR-238: a member extension property's accessors, as the methods Kotlin/JVM lowers to.
       .plus(cls.forwardMemberExtensionAccessors().asSequence())
+      .toList()
+    fun isInherited(method: KSFunctionDeclaration): Boolean =
+      method.parentDeclaration != cls || inherited.declares(method)
+    val overloads: Map<KSFunctionDeclaration, String> =
+      classifier.overloadSuffixes(declared.filterNot(::isInherited))
+    val methods: List<ForwardCallableCatalogEntry> = declared
       .map { method ->
         val name: String = method.simpleName.asString()
-        if (method.parentDeclaration != cls || inherited.declares(method)) {
+        if (isInherited(method)) {
           return@map ForwardCallableCatalogEntry.Skipped(
             "$owner.$name", ForwardPlanSkipReason.INHERITED_MEMBER, node = method,
           )
         }
-        val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-        val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+        val suffix: String = overloads.getValue(method)
         val symbol = "$owner.$name$suffix"
         val structuralReason: ForwardPlanSkipReason? = when {
           method.modifiers.contains(Modifier.SUSPEND) -> ForwardPlanSkipReason.SUSPEND
@@ -1671,9 +1674,9 @@ internal class ForwardCallablePlanner(
       if (exportedPrimary != null) {
         add(exportedPrimary to ("${prefix}_create" to ""))
       }
-      secondaryConstructors.forEachIndexed { index, ctor ->
-        val number: Int = index + 2
-        add(ctor to ("${prefix}_create_$number" to "_$number"))
+      val suffixes: List<String> = classifier.secondarySuffixes(secondaryConstructors)
+      secondaryConstructors.zip(suffixes).forEach { (ctor, suffix) ->
+        add(ctor to ("${prefix}_create$suffix" to suffix))
       }
     }
 
@@ -1803,13 +1806,18 @@ internal class ForwardCallablePlanner(
     // Counted over *declared* same-name members in `getAllFunctions()` order, so a skipped
     // (inherited) namesake never consumes a number and the first declared overload keeps the
     // shipped unsuffixed export name.
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
-    return cls.getAllFunctions()
+    val declared: List<KSFunctionDeclaration> = cls.getAllFunctions()
       .filter { it.getVisibility() == Visibility.PUBLIC }
       .filter { it.simpleName.asString() !in excluded }
       .filter { method -> !method.isCompilerOwnedMember(cls) }
       // ADR-238: a member extension property's accessors, as the methods Kotlin/JVM lowers to.
       .plus(cls.forwardMemberExtensionAccessors().asSequence())
+      .toList()
+    fun isInherited(method: KSFunctionDeclaration): Boolean =
+      method.parentDeclaration != cls || inherited.declares(method)
+    val overloads: Map<KSFunctionDeclaration, String> =
+      classifier.overloadSuffixes(declared.filterNot(::isInherited))
+    return declared
       .map { method ->
         val name: String = method.simpleName.asString()
         // ADR-064 (ROADMAP line 77), amended by ADR-066 and narrowed by ADR-082: the supertype
@@ -1818,13 +1826,12 @@ internal class ForwardCallablePlanner(
         // / `subSequence`), the two constructs `parentDeclaration` alone cannot tell apart
         // cross-module, while letting an unrelated same-name overload (`get(key: String)`)
         // through.
-        if (method.parentDeclaration != cls || inherited.declares(method)) {
+        if (isInherited(method)) {
           return@map ForwardCallableCatalogEntry.Skipped(
             "$owner.$name", ForwardPlanSkipReason.INHERITED_MEMBER, node = method,
           )
         }
-        val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-        val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+        val suffix: String = overloads.getValue(method)
         val symbol: String = "$owner.$name$suffix"
         val structuralReason: ForwardPlanSkipReason? = when {
           method.modifiers.contains(Modifier.SUSPEND) -> ForwardPlanSkipReason.SUSPEND
@@ -1946,15 +1953,14 @@ internal class ForwardCallablePlanner(
     // structural skip so a skipped `suspend` namesake still consumes its number. Without it two
     // same-name members shared one symbol and one export name, and a reachable interface aborted
     // generation on a duplicate plan.
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
+    val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(methods)
     // ADR-064 audit amendment: the ADR-174 suspend route carries an interface only when it is
     // reachable. A sealed interface's arms bind it, so only an unreachable, non-sealed interface
     // names its SUSPEND deferral here.
     val namesSuspend: Boolean = !ForwardAsyncInterfaces.carries(iface) && !iface.isSealedInterface()
     return methods.mapIndexed { index, method ->
       val name: String = method.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+      val suffix: String = overloads.getValue(method)
       val symbol: String = "$ifaceName.$name$suffix"
       // A covariant override is planned at the kept super's (substituted) return type: the backing
       // class then implements `IBase`'s member exactly, and the narrower Kotlin value still fits.
@@ -2068,7 +2074,7 @@ internal class ForwardCallablePlanner(
     // secondary-constructor scheme). Counted over the *declared plannable* members in
     // `getAllFunctions()` order — the counter increments before the structural check, so a
     // skipped namesake still consumes its number and numbering stays declaration-order stable.
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
+    val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(methods)
     // ADR-096 amendment (2026-09-11): the C# `override` question. It is *not* the Kotlin
     // `override` keyword: what matters to C# is whether a generated base class declares this
     // member. ADR-164: the widened shape comes off the root's default flags either way, so the
@@ -2077,8 +2083,7 @@ internal class ForwardCallablePlanner(
       method.overridesBaseClassMember(superClass)
     fun entryFor(method: KSFunctionDeclaration): ForwardCallableCatalogEntry {
       val name: String = method.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+      val suffix: String = overloads.getValue(method)
       val symbol: String = "$owner.$name$suffix"
       // ADR-090: the C# modifiers, computed here because a planned entry keeps no declaration.
       // ADR-101 amendment (2026-09-11): keyed on a base *class* overridee, not on the Kotlin
@@ -2323,11 +2328,10 @@ internal class ForwardCallablePlanner(
       .flatMap { pair -> listOf(pair.first, pair.second) }
       .toSet()
 
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
+    val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(methods)
     fun entryFor(method: KSFunctionDeclaration): ForwardCallableCatalogEntry {
       val name: String = method.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+      val suffix: String = overloads.getValue(method)
       val symbol: String = "$owner.$name$suffix"
       // An overridable member of the base (`abstract` or `open`) needs a `virtual` C# base member
       // for an arm's `override`. An interface member carries neither modifier when it has no
@@ -2468,11 +2472,10 @@ internal class ForwardCallablePlanner(
     // ADR-090 overload numbering, exactly as `classEntries` counts it: over the declared plannable
     // members in `getAllFunctions()` order, incremented before the structural check so a skipped
     // namesake still consumes its number.
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
+    val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(methods)
     fun entryFor(method: KSFunctionDeclaration): ForwardCallableCatalogEntry {
       val name: String = method.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+      val suffix: String = overloads.getValue(method)
       val symbol: String = "$owner.$name$suffix"
       // ADR-101 amendment (2026-09-27): an override of the sealed base's kept exported base class
       // is a C# `override` of it, reached through the sealed base's base list (CS0114 otherwise).
@@ -2695,17 +2698,9 @@ internal class ForwardCallablePlanner(
     // factories, and `copy` follows the constructor for the same reason.
     return buildList {
       if (primary != null) add(constructorEntry(primary, owner, "${prefix}_create", "Create", result, ""))
-      secondaries.forEachIndexed { index, constructor ->
-        add(
-          constructorEntry(
-            constructor,
-            owner,
-            "${prefix}_create_${index + 2}",
-            "Create",
-            result,
-            "_${index + 2}",
-          )
-        )
+      secondaries.zip(classifier.secondarySuffixes(secondaries)).forEach { (constructor, suffix) ->
+        val export = "${prefix}_create$suffix"
+        add(constructorEntry(constructor, owner, export, "Create", result, suffix))
       }
       if (copy && cls.modifiers.contains(Modifier.DATA) && primary != null) {
         val receiver = ForwardReceiver.Handle(result)
@@ -2882,14 +2877,8 @@ internal class ForwardCallablePlanner(
       .nameUnroutedPosition { false }
   }
 
-  /**
-   * ADR-095/ADR-090 numbering: the first declared namesake keeps the bare name, the n-th further
-   * one is `_$n` (n from 2). The counter increments before any structural check, so a skipped
-   * namesake still consumes its number and numbering stays declaration-order stable. The suffix
-   * composes *after* `toCName` on the export name: `name_2` is never a C reserved word.
-   */
-  private fun overloadSuffix(
-    occurrences: MutableMap<String, Int>,
+  /** Which declarations outside a type are namesakes of one [overloadSuffixes] counter. */
+  private fun namesakeKey(
     function: KSFunctionDeclaration,
     // ADR-133 amendment: the counter scope beyond the package -- `""` everywhere except an
     // extension, where it is the receiver's enclosing-owner chain ([extensionOwnerChain]).
@@ -2900,12 +2889,7 @@ internal class ForwardCallablePlanner(
     // receivers exactly as shipped (`Mitten.pat`, `Mitten.pat(style)` and `Tomcat.pat` stay
     // `mitten_pat` / `mitten_pat_2` / `tomcat_pat_3`).
     scope: String = "",
-  ): String {
-    val key: String =
-      "${function.packageName.asString()}.$scope.${function.simpleName.asString()}"
-    val occurrence: Int = occurrences.merge(key, 1, Int::plus)!!
-    return if (occurrence == 1) "" else "_$occurrence"
-  }
+  ): String = "${function.packageName.asString()}.$scope.${function.simpleName.asString()}"
 
   private fun topLevelEntry(
     function: KSFunctionDeclaration,
@@ -2940,7 +2924,6 @@ internal class ForwardCallablePlanner(
   private fun objectEntries(obj: KSClassDeclaration): List<ForwardCallableCatalogEntry> {
     val owner: String = obj.qualifiedName?.asString() ?: return emptyList()
     val prefix: String = obj.nativePrefix(symbols)
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
     val members: List<KSFunctionDeclaration> = obj.getAllFunctions()
       .filter { it.getVisibility() == Visibility.PUBLIC }
       .filter { member -> !member.isCompilerOwnedMember(obj) }
@@ -2955,11 +2938,11 @@ internal class ForwardCallablePlanner(
       .toList()
       // ADR-238: a member extension property's accessors, a `Flow` typed one on the flow route.
       .plus(obj.forwardMemberExtensionAccessors())
+    val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(members)
 
     fun entryFor(function: KSFunctionDeclaration): ForwardCallableCatalogEntry {
       val name: String = function.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+      val suffix: String = overloads.getValue(function)
       return staticEntry(
         function = function,
         symbol = "$owner.$name$suffix",
@@ -3028,7 +3011,6 @@ internal class ForwardCallablePlanner(
     val type: BridgeType = classifier.classify(enum.asStarProjectedType())
     if (type !is BridgeType.Enum) return emptyList()
     val prefix: String = enum.nativePrefix(symbols)
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
     val members: List<KSFunctionDeclaration> = enum.declarations
       .filterIsInstance<KSFunctionDeclaration>()
       .filter { it.getVisibility() == Visibility.PUBLIC }
@@ -3037,11 +3019,11 @@ internal class ForwardCallablePlanner(
       .toList()
       // ADR-238: a member extension property's accessors, a `Flow` typed one on the flow route.
       .plus(enum.forwardMemberExtensionAccessors())
+    val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(members)
 
     fun entryFor(function: KSFunctionDeclaration): ForwardCallableCatalogEntry {
       val name: String = function.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+      val suffix: String = overloads.getValue(function)
       val symbol = "$owner.$name$suffix"
       val structural: ForwardPlanSkipReason? = when {
         function.modifiers.contains(Modifier.SUSPEND) -> ForwardPlanSkipReason.SUSPEND
@@ -3169,7 +3151,6 @@ internal class ForwardCallablePlanner(
     val companion: KSClassDeclaration = cls.declarations.filterIsInstance<KSClassDeclaration>()
       .firstOrNull { it.isCompanionObject } ?: return emptyList()
     val prefix: String = cls.nativePrefix(symbols)
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
     val members: List<KSFunctionDeclaration> = companion.getAllFunctions()
       .filter { it.getVisibility() == Visibility.PUBLIC }
       // Issue #235: `Companion.serializer()` never becomes an entry, so it never becomes a skip.
@@ -3177,11 +3158,11 @@ internal class ForwardCallablePlanner(
       .toList()
       // ADR-238: a member extension property's accessors, a `Flow` typed one on the flow route.
       .plus(companion.forwardMemberExtensionAccessors())
+    val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(members)
 
     fun entryFor(function: KSFunctionDeclaration): ForwardCallableCatalogEntry {
       val name: String = function.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
+      val suffix: String = overloads.getValue(function)
       return staticEntry(
         function = function,
         symbol = "$owner.${companion.simpleName.asString()}.$name$suffix",

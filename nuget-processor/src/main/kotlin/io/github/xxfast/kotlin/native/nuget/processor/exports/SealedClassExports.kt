@@ -9,6 +9,7 @@ import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Visibility
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardCallablePlanCatalog
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ENUM_ARM_VALUE_MEMBER
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardPropertyPlan
@@ -34,14 +35,15 @@ internal fun FileSpec.Builder.addSealedClassExports(
   exportMarkers: Set<String>,
   /** ADR-163: the one symbol table. */
   symbols: ForwardSymbolTable,
+  classifier: ForwardBridgeTypeClassifier,
 ) {
   val name: String = sealed.simpleName.asString()
   val qualifiedName: String = sealed.qualifiedName?.asString() ?: return
   val prefix: String = sealed.nativePrefix(symbols)
 
-  val subclasses: List<KSClassDeclaration> = sealed.getSealedSubclasses().toList()
+  val arms: Map<Int, KSClassDeclaration> = classifier.sealedArms(sealed)
 
-  addSealedDiscriminatorExport(sealed, prefix, subclasses)
+  addSealedDiscriminatorExport(sealed, prefix, arms)
 
   // ADR-111/ADR-116 amendment (2026-09-11): the base's own declared members, off the same catalog
   // and the same two emitters an ordinary class uses. The receiver is the base type, so the
@@ -62,7 +64,7 @@ internal fun FileSpec.Builder.addSealedClassExports(
 
   callableCatalog.classMethods(qualifiedName).forEach { plan -> addForwardKotlinPlanExport(plan) }
 
-  for (subclass in subclasses) {
+  for (subclass in arms.values) {
     val subName: String = subclass.simpleName.asString()
     val subQualifiedName: String = subclass.qualifiedName?.asString() ?: continue
     val subPrefix: String = "${prefix}_${subName.lowercase()}"
@@ -187,13 +189,13 @@ internal fun FileSpec.Builder.addSealedClassExports(
 
 /**
  * The `<prefix>_get_type` discriminator: an ordered `when` of `is` tests over [arms], answering
- * each arm's index. Shared by a sealed type (ADR-009) and a sealed interface over its declared arms
- * (ADR-204), whose C# `FromHandle` switches on the same indices.
+ * each arm's number. Shared by a sealed type (ADR-009) and a sealed interface over its declared arms
+ * (ADR-204), whose C# `FromHandle` switches on the same numbers.
  */
 internal fun FileSpec.Builder.addSealedDiscriminatorExport(
   owner: KSClassDeclaration,
   prefix: String,
-  arms: List<KSClassDeclaration>,
+  arms: Map<Int, KSClassDeclaration>,
 ) {
   addFunction(
     FunSpec.builder("export_${prefix}_get_type")
@@ -207,9 +209,9 @@ internal fun FileSpec.Builder.addSealedDiscriminatorExport(
       )
       .addStatement("return when (obj) {")
       .apply {
-        arms.forEachIndexed { index, arm ->
-          if (arm.qualifiedName == null) return@forEachIndexed
-          addStatement("    is %L -> %L", arm.forwardStarSpelling(), index)
+        arms.forEach { (number, arm) ->
+          if (arm.qualifiedName == null) return@forEach
+          addStatement("    is %L -> %L", arm.forwardStarSpelling(), number)
         }
       }
       .addStatement("}")

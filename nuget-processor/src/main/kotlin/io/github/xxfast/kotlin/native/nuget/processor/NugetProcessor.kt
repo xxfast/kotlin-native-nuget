@@ -2495,6 +2495,7 @@ internal class NugetProcessor(
         exportMarkers = context.exportMarkers,
         symbols = context.symbols,
         winrtNames = context.winrtNames,
+        winrtSuperset = context.winrtSuperset,
         winrtProjections = context.winrtProjections,
       ),
     )
@@ -3574,7 +3575,7 @@ internal class NugetProcessor(
     sealedClasses.forEach { sealed ->
       guardDeclaration(sealed) {
         builder.addSealedClassExports(
-          sealed, callableCatalog, context.exportMarkers, context.symbols,
+          sealed, callableCatalog, context.exportMarkers, context.symbols, forwardClassifier,
         )
       }
     }
@@ -3597,7 +3598,7 @@ internal class NugetProcessor(
     discriminatedInterfaces.forEach { iface ->
       guardDeclaration(iface) {
         builder.addSealedDiscriminatorExport(
-          iface, iface.nativePrefix(context.symbols), iface.getSealedSubclasses().toList(),
+          iface, iface.nativePrefix(context.symbols), forwardClassifier.sealedArms(iface),
         )
       }
     }
