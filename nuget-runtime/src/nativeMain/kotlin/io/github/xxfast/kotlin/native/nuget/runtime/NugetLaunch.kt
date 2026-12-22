@@ -38,8 +38,8 @@ import kotlinx.coroutines.launch
 // object's `GCHandle` among them, until unrelated work reached that same worker: one call per
 // worker at most, but no GC round frees it. So every coroutine launched for C# dispatches through
 // [ForgetfulDispatcher], whose tasks drop the real one before running it: all a dispatcher can
-// keep is the empty shell. A body that switches dispatcher itself (`withContext(Dispatchers.IO)`)
-// hands that one plain tasks, which this does not cover.
+// keep is the empty shell. A body that switches dispatcher itself (`withContext(Dispatchers.IO)`, or
+// `Dispatchers.Default` by name) hands that one plain tasks, which this does not cover.
 private class ForgetfulTask(task: Runnable) : Runnable {
   private val task: AtomicReference<Runnable?> = AtomicReference(task)
 
@@ -57,6 +57,17 @@ private class ForgetfulDispatcher(
   override fun dispatch(context: CoroutineContext, block: Runnable) {
     dispatcher.dispatch(context, ForgetfulTask(block))
   }
+
+  // It is the dispatcher it wraps, for the one caller that asks. `flowOn(Dispatchers.Default)` in a
+  // library's flow collects in place when the collector's context equals the one it would switch
+  // to, and that comparison calls this dispatcher's `equals`. Not equal, it buffers 64 elements ahead
+  // of the reader, which breaks the one-unread-item rule (ADR-207). Asymmetric, since
+  // `Dispatchers.Default == this` stays false: that is the comparison `flowOn` falls back to when it
+  // was given more than a dispatcher (a `CoroutineName`), and such a flow does buffer.
+  override fun equals(other: Any?): Boolean =
+    if (other is ForgetfulDispatcher) dispatcher == other.dispatcher else dispatcher == other
+
+  override fun hashCode(): Int = dispatcher.hashCode()
 }
 
 private val forgetfulDefault: CoroutineDispatcher = ForgetfulDispatcher(Dispatchers.Default)
