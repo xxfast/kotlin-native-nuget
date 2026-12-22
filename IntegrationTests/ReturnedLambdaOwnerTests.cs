@@ -231,6 +231,22 @@ public class ReturnedLambdaOwnerTests
         public void Dispose() { }
     }
 
+    // The delegate's target is the wrapper, so C# can dispose it and still hold the delegate.
+    [Fact]
+    public void DisposedTarget_RefusesToInvoke()
+    {
+        Func<string, string> cheer = CheersquadSample.Cheer();
+        Func<string, CancellationToken, Task<string>> chant = CheersquadSample.Chant();
+        Func<int, CancellationToken, Task> stomp = CheersquadSample.Stomp();
+        ((IDisposable)cheer.Target!).Dispose();
+        ((IDisposable)chant.Target!).Dispose();
+        ((IDisposable)stomp.Target!).Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => cheer("Oreo"));
+        Assert.Throws<ObjectDisposedException>(() => { _ = chant("Oreo", CancellationToken.None); });
+        Assert.Throws<ObjectDisposedException>(() => { _ = stomp(3, CancellationToken.None); });
+    }
+
     [Fact]
     public void CSharpImplementedInterface_KotlinCallsTheReturnedDelegate()
     {
