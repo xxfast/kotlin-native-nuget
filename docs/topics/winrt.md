@@ -262,7 +262,7 @@ public global::Windows.System.Threading.TimerElapsedHandler Counter()
 
 A C# handler passed to Kotlin can be kept by WinRT after the call returns, as `ThreadPoolTimer.createTimer` and `createPeriodicTimer` do. C# can also invoke or hand on a handler Kotlin made. A delegate with a result (`PerceptionStartFaceAuthenticationHandler`) and one with payloads cross like a [lambda](lambdas-and-callbacks.md) with the same payloads; arity 0 to 3.
 
-Identity is not preserved: a C# delegate that goes into Kotlin and comes back out is a new delegate.
+Identity is not preserved: a C# delegate that goes into Kotlin and comes back out is a new delegate, and passing the same one twice gives Kotlin two handlers. So an `addTick(handler)` and `removeTick(handler)` pair binds as two plain methods, and the second can't find what the first stored. Take a Kotlin lambda instead (`addTick(listener: () -> Unit)`), which gives C# an [`IDisposable`](lambdas-and-callbacks.md), or return a token from the first.
 
 Nothing is disposed by hand. A C# delegate lives until Kotlin or WinRT drops it, and a Kotlin delegate lives until C# collects its delegate. A kept C# handler that captures its own C# owner keeps that owner alive until the handler is replaced or the owner is disposed, the same rule as a [stored C# lambda](lambdas-and-callbacks.md#kotlin-c-lambda-properties-and-returns). Invoking a returned delegate after its target was disposed throws `ObjectDisposedException`.
 

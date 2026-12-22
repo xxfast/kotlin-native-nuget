@@ -469,3 +469,11 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   later argument's `GCHandle` unread, and only COM pointers are released on that path. A `GCHandle`
   read can't throw, so handles are read first on every route, ahead of a COM receiver as well
   (`Tier1BoundArgumentReadTest`).
+- **`add`/`remove` pairs over C#'s own types.** A lambda pair whose payload is a WinRT struct took
+  the void listener thunk, which spelled it `global::<Library>.Windows.Graphics.SizeInt32` (CS0234)
+  outside any gate, so the whole `Interop.cs` failed on every branch. It rides the managed listener
+  now, like an enum does. A pair over a WinRT interface, a WinRT delegate or a bound C# interface was
+  claimed by ADR-039's route, which implements a Kotlin interface in C#: the interface pair was
+  dropped with no diagnostic, and the delegate pair was refused on the class while its interface
+  still declared it (CS0535). Those are C#'s types and not the library's listeners, so both members
+  bind as ordinary ones (`Tier1WinRTListenerPairTest`).
