@@ -2,22 +2,24 @@ package io.github.xxfast.kotlin.native.nuget.processor.exports
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinIdentifier
 import io.github.xxfast.kotlin.native.nuget.processor.asCSymbol
-import com.google.devtools.ksp.getVisibility
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSValueParameter
-import com.google.devtools.ksp.symbol.Visibility
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeSlot
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardListenerMembers
 import io.github.xxfast.kotlin.native.nuget.processor.forward.InterfaceBridgeWire
+import io.github.xxfast.kotlin.native.nuget.processor.forward.WINRT_FORM
+import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpMemberName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.interfaceBridgeWire
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinWire
-import io.github.xxfast.kotlin.native.nuget.processor.forward.listenerPropertySlots
+import io.github.xxfast.kotlin.native.nuget.processor.forward.listenerMembers
+import io.github.xxfast.kotlin.native.nuget.processor.forward.sharedListenerMembers
 
 /**
  * ADR-039 amendment (2026-09-26): how [this] listener parameter crosses; see [interfaceBridgeWire].
@@ -64,7 +66,6 @@ internal fun FileSpec.Builder.addInterfaceBridgeExports(
   // pair gate (`legacyRefusedInterfaceBridgePair`) admitted it by.
   classifier: ForwardBridgeTypeClassifier,
 ) {
-  val addMethodName: String = addMethod.simpleName.asString()
   val removeMethodName: String = removeMethod.simpleName.asString()
 
   val ifaceParam = addMethod.parameters.firstOrNull { param ->
@@ -74,21 +75,60 @@ internal fun FileSpec.Builder.addInterfaceBridgeExports(
 
   val ifaceDecl: KSClassDeclaration = ifaceParam.type.resolve().expandAliases()
     .declaration as? KSClassDeclaration ?: return
-  val ifaceQualifiedName: String = ifaceDecl.qualifiedName?.asString() ?: return
 
-  val ifaceMethods: List<KSFunctionDeclaration> = ifaceDecl.getAllFunctions()
-    .filter { it.getVisibility() == Visibility.PUBLIC }
-    .filter { method -> !method.isCompilerOwnedMember(ifaceDecl) }
-    .toList()
+  val listener: ForwardListenerMembers = classifier.listenerMembers(ifaceDecl)
+  // ADR-246: a listener with members on both sides subscribes through two exports. The shared one
+  // keeps the name every other producer gives it.
+  val shared: ForwardListenerMembers? = classifier.sharedListenerMembers(ifaceDecl)
+  val export = "${classPrefix}_${addMethod.simpleName.asString()}"
+  val subscribe: (String, ForwardListenerMembers) -> Unit = { name, carried ->
+    addSubscribeExport(
+      name, addMethod, removeMethod, qualifiedClassName, ifaceDecl, listener, carried, classifier,
+    )
+  }
+  subscribe(if (shared == null) export else "$export$WINRT_FORM", listener)
+  if (shared != null) subscribe(export, shared)
 
-  // The anonymous `object : Listener` below must override every listener property too, or it does
-  // not compile; each crosses as its ADR-084 getter slot, ahead of the function slots.
-  val propertySlots: List<ForwardBridgeSlot> = classifier.listenerPropertySlots(ifaceDecl)
+  val unsubscribeBody: String = buildString {
+    appendLine("val ref = subscriptionHandle.asStableRef<() -> Unit>()")
+    appendLine("ref.get().invoke()")
+    append("NugetHandles.release(ref.asCPointer())")
+  }
 
-  // A listener with no members still subscribes: the bridge is an empty `object : Listener`, and
-  // the export takes only the receiver, which is the import the C# half declares for it. Skipping
-  // it here left that import with no export, which the ADR-055 contract check reported as a
-  // generator failure. A plain parameter of a member-less interface type binds too.
+  addFunction(
+    FunSpec.builder("export_${classPrefix}_${removeMethodName.asCSymbol()}")
+      .addAnnotation(cNameAnnotation("${classPrefix}_$removeMethodName", ownedBy(removeMethod)))
+      .addParameter("handle", cOpaquePointer)
+      .addParameter("subscriptionHandle", cOpaquePointer)
+      .addCode(unsubscribeBody)
+      .build()
+  )
+}
+
+/**
+ * The subscribe export [name] over the [carried] members of [listener]. The anonymous
+ * `object : Listener` must override every one of them or it does not compile, so a member
+ * [carried] leaves out throws ([appendAbsentMember]). Each property crosses as its ADR-084 getter
+ * slot, ahead of the function slots.
+ *
+ * A listener with no members still subscribes: the bridge is an empty `object : Listener`, and the
+ * export takes only the receiver, which is the import the C# half declares for it.
+ */
+private fun FileSpec.Builder.addSubscribeExport(
+  name: String,
+  addMethod: KSFunctionDeclaration,
+  removeMethod: KSFunctionDeclaration,
+  qualifiedClassName: String,
+  listenerType: KSClassDeclaration,
+  listener: ForwardListenerMembers,
+  carried: ForwardListenerMembers,
+  classifier: ForwardBridgeTypeClassifier,
+) {
+  val addMethodName: String = addMethod.simpleName.asString()
+  val removeMethodName: String = removeMethod.simpleName.asString()
+  val ifaceQualifiedName: String = requireNotNull(listenerType.qualifiedName).asString()
+  val propertySlots: List<ForwardBridgeSlot> = carried.slots
+  val carriedNames: Set<String> = propertySlots.map { slot -> slot.name }.toSet()
 
   val subscribeBody: String = buildString {
     appendLine("return try {")
@@ -106,7 +146,7 @@ internal fun FileSpec.Builder.addInterfaceBridgeExports(
     }
 
     // Reinterpret each method's function pointer
-    ifaceMethods.forEach { method ->
+    carried.functions.forEach { method ->
       // The slot stem, cleaned the way the C# half spells it (`tug_hardPtr`).
       val mName: String = method.simpleName.asString().asCSymbol()
       val params = method.parameters.toList()
@@ -131,7 +171,8 @@ internal fun FileSpec.Builder.addInterfaceBridgeExports(
     // Build anonymous bridge object
     appendLine("  val bridge = object : $ifaceQualifiedName {")
     appendSlotOverrides(propertySlots)
-    ifaceMethods.forEach { method ->
+    appendSlotOverrides(listener.slots.filter { it.name !in carriedNames }, absent = true)
+    listener.functions.forEach { method ->
       // The slot stem (`inFn`, `tug_hardPtr`) and, backticked where needed, the override's name.
       val mName: String = method.simpleName.asString().asCSymbol()
       val mCall: String = method.simpleName.asString().kotlinIdentifier()
@@ -143,6 +184,11 @@ internal fun FileSpec.Builder.addInterfaceBridgeExports(
       }
 
       appendLine("    override fun $mCall($paramDecl) {")
+      if (method !in carried.functions) {
+        appendAbsentMember(method.csharpMemberName(), "      ")
+        appendLine("    }")
+        return@forEach
+      }
 
       // Marshal each param before invoking the function pointer
       params.forEachIndexed { i, param ->
@@ -202,15 +248,15 @@ internal fun FileSpec.Builder.addInterfaceBridgeExports(
   }
 
   val subscribeBuilder: FunSpec.Builder =
-    FunSpec.builder("export_${classPrefix}_${addMethodName.asCSymbol()}")
-    .addAnnotation(cNameAnnotation("${classPrefix}_$addMethodName", ownedBy(addMethod)))
+    FunSpec.builder("export_${name.asCSymbol()}")
+    .addAnnotation(cNameAnnotation(name, ownedBy(addMethod)))
     .addParameter("handle", cOpaquePointer)
 
   propertySlots.forEach { slot ->
     subscribeBuilder.addParameter("${slot.slotPrefix}Ptr", cOpaquePointer)
     subscribeBuilder.addParameter("${slot.slotPrefix}Ctx", cOpaquePointer)
   }
-  ifaceMethods.forEach { method ->
+  carried.functions.forEach { method ->
     // The slot stem, cleaned the way the C# half spells it (`tug_hardPtr`).
     val mName: String = method.simpleName.asString().asCSymbol()
     subscribeBuilder.addParameter("${mName}Ptr", cOpaquePointer)
@@ -223,19 +269,4 @@ internal fun FileSpec.Builder.addInterfaceBridgeExports(
     .addCode(subscribeBody)
 
   addFunction(subscribeBuilder.build())
-
-  val unsubscribeBody: String = buildString {
-    appendLine("val ref = subscriptionHandle.asStableRef<() -> Unit>()")
-    appendLine("ref.get().invoke()")
-    append("NugetHandles.release(ref.asCPointer())")
-  }
-
-  addFunction(
-    FunSpec.builder("export_${classPrefix}_${removeMethodName.asCSymbol()}")
-      .addAnnotation(cNameAnnotation("${classPrefix}_$removeMethodName", ownedBy(removeMethod)))
-      .addParameter("handle", cOpaquePointer)
-      .addParameter("subscriptionHandle", cOpaquePointer)
-      .addCode(unsubscribeBody)
-      .build()
-  )
 }

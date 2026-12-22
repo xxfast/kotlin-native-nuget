@@ -93,7 +93,7 @@ internal fun StringBuilder.renderBridgeHelper(helper: CirBridgeHelper) {
   appendLine("        }")
   helper.interfaces.filter { entry -> entry.plan.isGeneric }
     .forEach { entry ->
-      region("        ", bridgeKey(entry)) { renderGenericEntry(helper.libraryName, entry) }
+      bridgeRegion("        ", entry) { form -> renderGenericEntry(helper.libraryName, form) }
     }
   // ADR-186: the `nuget_gc_collect` import lives on `NugetMarshal` (CirMarshalRenderer), which
   // every library renders, not here behind the bridge-plan gate.
@@ -184,8 +184,26 @@ internal fun StringBuilder.renderBridgeHelper(helper: CirBridgeHelper) {
   appendLine()
 
   helper.interfaces.forEach { entry ->
-    region("    ", bridgeKey(entry)) { renderBridgeState(helper.libraryName, entry) }
+    bridgeRegion("    ", entry) { form -> renderBridgeState(helper.libraryName, form) }
   }
+}
+
+/**
+ * [entry]'s [render] in its region. ADR-246: an interface with members on both sides renders
+ * twice, the whole of it where the projection compiles and its shared form as the `else` arm,
+ * calling the factory every other producer exports.
+ */
+private fun StringBuilder.bridgeRegion(
+  indent: String,
+  entry: CirBridgeInterface,
+  render: StringBuilder.(CirBridgeInterface) -> Unit,
+) {
+  val shared: ForwardBridgeInterfacePlan? = entry.plan.shared
+  region(indent, bridgeKey(entry), winrt = shared != null) { render(entry) }
+  if (shared == null) return
+  appendLine("$indent$REGION_ELSE")
+  render(entry.copy(plan = shared))
+  appendLine("$indent$REGION_CLOSE")
 }
 
 // ADR-246: every rendering of one bridged interface, keyed alike, so a Windows-only interface gates
@@ -849,12 +867,12 @@ private fun BridgeType.isCsharpValueType(): Boolean =
   this == BridgeType.Instant || this == BridgeType.Duration || this == BridgeType.Uuid
 
 /** ADR-233: whether a bridged interface's slot writes its result through `WrapOwned`. */
-internal fun bridgeWrapsOwned(plans: List<ForwardBridgeInterfacePlan>): Boolean =
-  plans.flatMap { plan -> plan.slots }.any { slot -> slot.result.boxed != null }
+internal fun bridgeWrapsOwned(slots: List<ForwardBridgeSlot>): Boolean =
+  slots.any { slot -> slot.result.boxed != null }
 
 /** ADR-233: every boxed slot type, so the marshal helper declares the collection helpers. */
-internal fun bridgeBoxedTypes(plans: List<ForwardBridgeInterfacePlan>): List<BridgeType> =
-  plans.flatMap { plan -> plan.slots }
+internal fun bridgeBoxedTypes(slots: List<ForwardBridgeSlot>): List<BridgeType> =
+  slots
     .flatMap { slot -> slot.parameters.map { it.type } + slot.result }
     .mapNotNull { type -> type.boxed }
 

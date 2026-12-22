@@ -67,4 +67,37 @@ public class ListenerPairTests
         doorbell.RemoveBowl(bowl);
         Assert.Equal(1, doorbell.BowlCount);
     }
+
+    private sealed class Beagle(IBuffer? favourite) : ISniffer
+    {
+        public List<object> Heard { get; } = [];
+        public IBuffer? Favourite => favourite;
+        public void Called(string name) => Heard.Add(name);
+        public void Sniffed(IBuffer bowl) => Heard.Add(bowl);
+        public void Measured(SizeInt32 size) => Heard.Add(size);
+        public void Dispose() { }
+    }
+
+    /// <summary>A listener interface C# implements hears WinRT values, and answers with one.</summary>
+    [Fact]
+    public void AListenerInterface_HearsWinRTValues_UntilItIsDisposed()
+    {
+        using var porch = new Porch();
+        using var pantry = new Pantry(8);
+        IBuffer bowl = pantry.Bowl();
+        var beagle = new Beagle(bowl);
+        var picky = new Beagle(null);
+
+        IDisposable subscription = porch.AddSniffer(beagle);
+        using IDisposable other = porch.AddSniffer(picky);
+        Assert.Equal(1, porch.Serve(bowl));
+        subscription.Dispose();
+        Assert.Equal(0, porch.Serve(bowl));
+
+        Assert.Equal(3, beagle.Heard.Count);
+        Assert.Equal("Mylo", beagle.Heard[0]);
+        Assert.Equal(new SizeInt32(8, 1), beagle.Heard[1]);
+        Assert.Same(bowl, beagle.Heard[2]);
+        Assert.Equal(6, picky.Heard.Count);
+    }
 }

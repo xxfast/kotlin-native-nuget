@@ -424,6 +424,7 @@ What a consumer sees:
 
 - `net10.0` on any OS, and `net10.0-windows` below the gate build, compile only the declarations every RID exports.
 - `net10.0-windows10.0.<build>.0` or higher also gets the Windows-only declarations.
+- A C# class built for `net10.0` can implement an interface whose Windows-only members it never sees. If it runs against the Windows library and Kotlin calls one of those, the call throws `UnsupportedOperationException` in Kotlin. The rest of the interface works.
 
 Limits today:
 

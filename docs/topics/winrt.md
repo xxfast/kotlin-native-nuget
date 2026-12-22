@@ -62,7 +62,8 @@ Uri origin = clip.Origin;                  // Windows.Foundation.Uri crosses as 
 
 A runtime class crosses wherever a Kotlin signature can carry it, nullable or not: parameters,
 returns and constructor parameters, properties (class, `object`, top-level, data class, sealed,
-extension), interface members and C#-implemented interface slots, value class members and secondary
+extension), interface members and C#-implemented interface slots, the members of a
+[listener interface](lambdas-and-callbacks.md), value class members and secondary
 constructors, defaulted parameters, extension receivers, lambda payloads and results, and
 companions. It also crosses as a `suspend` argument or result, a `suspend` lambda, a `Flow`,
 `StateFlow` or `SharedFlow` element, a `Flow` parameter, a `List`, `Set` or `Map` (nested, as a map key, in

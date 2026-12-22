@@ -1387,6 +1387,37 @@ private fun StringBuilder.renderInterfaceBridgeMethod(
   method: CirInterfaceBridgeMethod,
   externs: CirExternScope? = null,
 ) {
+  // DllImport for unsubscribe
+  appendLine(
+    "        [DllImport(\"${method.libraryName}\", CallingConvention = CallingConvention.Cdecl, " +
+        "EntryPoint = \"${method.removeEntryPoint}\")]"
+  )
+  appendExtern(
+    externs, "void", method.csRemoveNativeName,
+    listOf("IntPtr handle", "IntPtr subscriptionHandle"),
+  )
+  appendLine()
+
+  val shared: CirInterfaceBridgeMethod? = method.shared
+  if (shared == null) {
+    renderInterfaceSubscribe(method, externs)
+    return
+  }
+  // ADR-246: the `else` arm is the pair every other producer exports.
+  region("        ", "member:${method.className}.${method.csMethodName}", winrt = true) {
+    renderInterfaceSubscribe(method, externs)
+  }
+  appendLine("        $REGION_ELSE")
+  renderInterfaceSubscribe(shared, externs)
+  appendLine("        $REGION_CLOSE")
+  appendLine()
+}
+
+/** The subscribe half of a pair: its import and the public `AddXxx`. */
+private fun StringBuilder.renderInterfaceSubscribe(
+  method: CirInterfaceBridgeMethod,
+  externs: CirExternScope?,
+) {
   // DllImport for subscribe: handle + per-method (fnPtr, ctx) pairs + error
   val nativeAddParams: List<String> = listOf("NugetKotlinHandle handle") +
     method.entries.flatMap { entry ->
@@ -1398,17 +1429,6 @@ private fun StringBuilder.renderInterfaceBridgeMethod(
         "EntryPoint = \"${method.subscribeEntryPoint}\")]"
   )
   appendExtern(externs, "IntPtr", method.csAddNativeName, nativeAddParams)
-  appendLine()
-
-  // DllImport for unsubscribe
-  appendLine(
-    "        [DllImport(\"${method.libraryName}\", CallingConvention = CallingConvention.Cdecl, " +
-        "EntryPoint = \"${method.removeEntryPoint}\")]"
-  )
-  appendExtern(
-    externs, "void", method.csRemoveNativeName,
-    listOf("IntPtr handle", "IntPtr subscriptionHandle"),
-  )
   appendLine()
 
   // Public IDisposable method

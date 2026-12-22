@@ -223,7 +223,24 @@ internal data class ForwardBridgeInterfacePlan(
   /** `PetBridgeState`, or `AviaryKeeperBridgeState` for a nested interface (ADR-133). */
   val stateClassName: String,
   val slots: List<ForwardBridgeSlot>,
+  /**
+   * ADR-246: the members [slots] leaves out, on a [shared] plan only. Kotlin implements each with
+   * a throw: a C# class built without the Windows projection has no such member to call.
+   */
+  val absent: List<ForwardBridgeSlot> = emptyList(),
+  /**
+   * ADR-246: the same bridge over the members that name no `kotlin-winrt` type, for an interface
+   * that has both kinds. It is the one every other producer exports, under the name they give it,
+   * and the C# of a consumer without the projection calls it. Null when no member names one.
+   */
+  val shared: ForwardBridgeInterfacePlan? = null,
 )
+
+/**
+ * ADR-246: what the export over every member of an interface adds to the name the export over its
+ * shared members keeps.
+ */
+internal const val WINRT_FORM: String = "_winrt"
 
 /**
  * The `is` pattern variable `NugetBridge.HandleFor` binds this interface's implementation to
@@ -352,12 +369,15 @@ internal object ForwardInterfaceBridgePlanner {
     val simpleName: String = iface.simpleName.asString()
 
     val slots: MutableList<ForwardBridgeSlot> = mutableListOf()
+    // ADR-246: the slots of [slots] whose member names a `kotlin-winrt` type.
+    val windowsOnly: MutableList<ForwardBridgeSlot> = mutableListOf()
     val refusals: MutableList<ForwardBridgeRefusal> = mutableListOf()
-    fun collect(outcome: ForwardBridgeSlotOutcome, add: (ForwardBridgeSlot) -> Unit) {
+    fun collect(outcome: ForwardBridgeSlotOutcome, winrt: Boolean) {
       when (outcome) {
         is ForwardBridgeSlotOutcome.Slot -> {
-          add(outcome.slot)
-          outcome.setter?.let(add)
+          val planned: List<ForwardBridgeSlot> = listOfNotNull(outcome.slot, outcome.setter)
+          slots += planned
+          if (winrt) windowsOnly += planned
         }
         is ForwardBridgeSlotOutcome.Refused -> refusals += outcome.refusal
       }
@@ -365,21 +385,16 @@ internal object ForwardInterfaceBridgePlanner {
     iface.getAllPlainProperties()
       .filter { property -> property.getVisibility() == Visibility.PUBLIC }
       .filter { property -> !property.isCompilerOwnedMember(iface) }
-      .forEach { property -> collect(slotOrRefusal(property, classifier, iface)) { slots += it } }
-    // ADR-090 amendment (2026-09-26): two same-name function slots declared `speakPtr` twice in
-    // the factory signature (a Kotlin `Conflicting declarations` compile error), whether both
-    // overloads are declared here or one is inherited from a super-interface.
-    val occurrences: MutableMap<String, Int> = mutableMapOf()
+      .forEach { property ->
+        collect(slotOrRefusal(property, classifier, iface), classifier.namesWinRT(property))
+      }
     iface.getAllFunctions()
       .filter { function -> function.getVisibility() == Visibility.PUBLIC }
       .filter { function -> !function.isCompilerOwnedMember(iface) }
       // ADR-238: a member extension property's accessors, a slot each.
       .plus(iface.forwardMemberExtensionAccessors().asSequence())
       .forEach { function ->
-        collect(slotOrRefusal(function, classifier, iface)) { slot ->
-          val occurrence: Int = occurrences.merge(slot.name, 1, Int::plus)!!
-          slots.add(if (occurrence == 1) slot else slot.copy(overloadSuffix = "_$occurrence"))
-        }
+        collect(slotOrRefusal(function, classifier, iface), classifier.namesWinRT(function))
       }
     if (refusals.isNotEmpty()) return ForwardBridgePlanOutcome.Refused(refusals)
     // A member-less (marker) interface plans with no slots: its factory carries only the release
@@ -387,26 +402,49 @@ internal object ForwardInterfaceBridgePlanner {
     // as out of scope left `HandleOf` throwing for a C# implementation at a plain parameter, while
     // the ADR-039 add/remove pair accepts the same implementation.
 
-    return ForwardBridgePlanOutcome.Planned(
-      ForwardBridgeInterfacePlan(
-        declaration = iface,
-        qualifiedName = qualifiedName,
-        simpleName = simpleName,
-        // ADR-133: `Aviary.IKeeper`, and the bridge export carries the chain like every other.
-        csName = iface.nestedInterfaceCsName(),
-        exportName = "${iface.nativePrefix(symbols)}_bridge_create",
-        // ADR-133: the enclosing chain, flattened. Every state class is rendered into the ROOT
-        // namespace's one `CirBridgeHelper`, so two owners' same-simple-name nested interfaces
-        // (`Aviary.Keeper` and `Registry.Keeper`) both emitted `KeeperBridgeState`: CS0101, plus
-        // two `keeperImpl` pattern variables in one `HandleFor` block (CS0128). A top-level
-        // interface has no chain and keeps its shipped `PetBridgeState` byte for byte.
-        // ADR-163: package-qualified too. Every state class is rendered into the ROOT namespace,
-        // so two same-simple-name interfaces in two packages were CS0101 there the moment their
-        // entry points stopped colliding and the build got far enough to emit both.
-        stateClassName = bridgeStateName(iface, symbols),
-        slots = slots.withUniqueSlotPrefixes(BRIDGE_FACTORY_FIXED_NAMES),
-      ),
+    val plan = ForwardBridgeInterfacePlan(
+      declaration = iface,
+      qualifiedName = qualifiedName,
+      simpleName = simpleName,
+      // ADR-133: `Aviary.IKeeper`, and the bridge export carries the chain like every other.
+      csName = iface.nestedInterfaceCsName(),
+      exportName = "${iface.nativePrefix(symbols)}_bridge_create",
+      // ADR-133: the enclosing chain, flattened. Every state class is rendered into the ROOT
+      // namespace's one `CirBridgeHelper`, so two owners' same-simple-name nested interfaces
+      // (`Aviary.Keeper` and `Registry.Keeper`) both emitted `KeeperBridgeState`: CS0101, plus
+      // two `keeperImpl` pattern variables in one `HandleFor` block (CS0128). A top-level
+      // interface has no chain and keeps its shipped `PetBridgeState` byte for byte.
+      // ADR-163: package-qualified too. Every state class is rendered into the ROOT namespace,
+      // so two same-simple-name interfaces in two packages were CS0101 there the moment their
+      // entry points stopped colliding and the build got far enough to emit both.
+      stateClassName = bridgeStateName(iface, symbols),
+      slots = slots.numbered(),
     )
+    // ADR-246: an interface that is itself Windows-only (`Reels : Playlist<MediaSource>`) has no
+    // other form.
+    if (windowsOnly.isEmpty() || classifier.namesWinRT(iface)) {
+      return ForwardBridgePlanOutcome.Planned(plan)
+    }
+    val shared: ForwardBridgeInterfacePlan =
+      plan.copy(slots = (slots - windowsOnly).numbered(), absent = windowsOnly)
+    return ForwardBridgePlanOutcome.Planned(
+      plan.copy(exportName = "${plan.exportName}$WINRT_FORM", shared = shared),
+    )
+  }
+
+  /**
+   * The factory's slots under distinct prefixes. ADR-090 amendment (2026-09-26): two same-name
+   * function slots declared `speakPtr` twice in the factory signature (a Kotlin `Conflicting
+   * declarations` compile error), whether both overloads are declared here or one is inherited
+   * from a super-interface.
+   */
+  private fun List<ForwardBridgeSlot>.numbered(): List<ForwardBridgeSlot> {
+    val occurrences: MutableMap<String, Int> = mutableMapOf()
+    return map { slot ->
+      if (slot.isProperty) return@map slot
+      val occurrence: Int = occurrences.merge(slot.name, 1, Int::plus)!!
+      if (occurrence == 1) slot else slot.copy(overloadSuffix = "_$occurrence")
+    }.withUniqueSlotPrefixes(BRIDGE_FACTORY_FIXED_NAMES)
   }
 
   /**
