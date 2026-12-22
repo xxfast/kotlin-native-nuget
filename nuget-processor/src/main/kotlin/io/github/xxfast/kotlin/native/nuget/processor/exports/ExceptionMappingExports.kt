@@ -1,10 +1,14 @@
 package io.github.xxfast.kotlin.native.nuget.processor.exports
 
+import com.squareup.kotlinpoet.AnnotationSpec
+import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.CodeBlock
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.KModifier
+import com.squareup.kotlinpoet.PropertySpec
 import com.squareup.kotlinpoet.STRING
 import com.squareup.kotlinpoet.THROWABLE
+import com.squareup.kotlinpoet.UNIT
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionMatch
 import io.github.xxfast.kotlin.native.nuget.processor.cir.KotlinExceptionRow
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
@@ -18,24 +22,23 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContrac
  * qualified: no import that exists in only one cell.
  */
 /**
- * ADR-202: the statement a generated export runs first when it hands C# a handle that a
- * runtime-owned route (`nuget_suspend_func{0..3}_invoke`, `nuget_stateflow_collect`) can later be
- * invoked on. Those routes live in the runtime klib, which cannot name this module's
- * [nugetMappedTypeFunction], so the module installs it into its own statically linked runtime
- * copy. Idempotent, synchronous on the calling thread, and always before C# holds the handle.
+ * ADR-202: hands [nugetMappedTypeFunction] to the runtime, whose own routes (a suspend lambda
+ * invoked from C#, `nuget_stateflow_collect`, a collection read, a returned lambda) cannot name it.
  *
- * The mint sites, every export that hands C# a suspend lambda or a hot flow:
- * - a suspend-lambda property getter (`ForwardPropertyKotlinEmitter`);
- * - an ordinary callable returning a suspend lambda (`ForwardKotlinPlanEmitter`, ADR-241: the
- *   exported-exception keys made a missing install observable);
- * - a suspend function returning `StateFlow` (`SuspendFunctionExports`; one returning a suspend
- *   lambda is skipped before it reaches an export);
- * - a held `MutableStateFlow` acquire (`FlowExports`) and the `subscriptionCount` reads
- *   (`SharedFlowExports`);
- * - an interface bridge factory whose slots hand C# a suspend lambda or a hot flow
- *   (`InterfaceBridgeFactoryExports`, ADR-241), since the bridge mints every value its slots pass.
+ * It is the initializer of a property in the file every `@CName` export lives in, and
+ * Kotlin/Native runs a file's initializers before the first call into that file. A handle those
+ * routes read is minted by one of these exports, so the classifier is there before C# holds one,
+ * whichever export runs first.
  */
-internal const val INSTALL_MODULE_MAPPED_TYPE: String = "nugetInstallMappedType(::nugetMappedType)"
+internal fun moduleClassifierInstall(): PropertySpec = PropertySpec
+  .builder("nugetMappedTypeInstall", UNIT, KModifier.PRIVATE)
+  .addAnnotation(
+    AnnotationSpec.builder(ClassName("kotlin", "Suppress"))
+      .addMember("%S", "unused")
+      .build()
+  )
+  .initializer("nugetInstallMappedType(::nugetMappedType)")
+  .build()
 
 /**
  * ADR-241: the forward classifier. This library's exported `Throwable` classes ([exported], FQNs
