@@ -257,7 +257,7 @@ Size of the struct set (corrected in slice 8, measured over the `winrt-projectio
 - Delegate: `public fun interface DataProviderHandler : WinRTProjectedDelegate { operator fun invoke(request: DataProviderRequest) }`; `createWinRTDelegateHandle()` is public but `WinRTDelegateHandle` has an `internal constructor`, and `Metadata.fromAbi(RawAddress)` and `DESCRIPTOR` are `internal` (`windows_applicationmodel_datatransfer.kt:2632-2680`). So a COM delegate pointer cannot be turned into a Kotlin delegate through public API today.
 - Exceptions: `open class WinRTRuntimeException(message, val hResult: HResult?, cause, val restrictedErrorInfo)` plus `WinRTIllegalArgumentException`, `WinRTObjectDisposedException` and others (`WinRTRuntimeException.kt:3-53`).
 
-**Raw ABI workaround for the HTTPS bug (inconclusive).** `ks2_raw_add` called vtable slot 13 (`Append`) on the pointer from the list's `nativeObject.getRefPointer()` and died with `Fatal error 0xC0000005` (exit 139, verified). The spike did **not** `QueryInterface` for the `IVector<ChainValidationResult>` IID first, so the pointer was probably not an `IVector` and slot 13 was not `Append`. Route A's raw `Append` on a real `IVector` pointer worked (ADR-244). So a workaround may exist for the library author; it is the author's Kotlin code, not our bridge, and the HTTPS row stays tied to kotlin-winrt #31.
+**Raw ABI workaround for the HTTPS bug (inconclusive).** `ks2_raw_add` called vtable slot 13 (`Append`) on the pointer from the list's `nativeObject.getRefPointer()` and died with `Fatal error 0xC0000005` (exit 139, verified). The spike did **not** `QueryInterface` for the `IVector<ChainValidationResult>` IID first, so the pointer was probably not an `IVector` and slot 13 was not `Append`. Route A's raw `Append` on a real `IVector` pointer worked (ADR-244). So a workaround may exist for the library author; it is the author's Kotlin code, not our bridge. **Settled 2026-12-23:** the list's `nativeObject` is a public `WinRTVectorReference`, and its `append` with the raw `i4` works (`Studio.kt`).
 
 **win-arm64 (verified).** `grep -c mingw_arm64` over `~/.konan/kotlin-native-prebuilt-windows-x86_64-{2.4.10,2.4.20}/konan/konan.properties` gives `0` for both. Kotlin/Native has no Windows arm64 target.
 
@@ -349,7 +349,7 @@ Setup:
 - **Cancellation.** The second `GET` is the hanging listener. Kotlin `job.cancel()` produced `JobCancellationException`, and the server's read failed with "forcibly closed by the remote host": the WinRT operation was cancelled and dropped its connection. `kotlin-winrt`'s `await` registers `invokeOnCancellation { cancelAsyncInfo }` (`WinRTAsyncReferences.kt:462-480, 719` in the runtime sources jar, **verified** by reading).
 - **Upstream bug (verified).** `filter.ignorableServerCertificateErrors.add(ChainValidationResult(v))` fails with `E_INVALIDARG`, "Provided value is not an ignorable ChainValidationResult value. (0x80070057)", for every ignorable value 1, 3, 4 and 7.
   - On the same filter, crossed to C# (`ks_filter_ptr`), `f.IgnorableServerCertificateErrors.Add(ChainValidationResult.Untrusted)` succeeds and `Count` is 1.
-  - The self-signed HTTPS path is blocked in Kotlin. The crossing is not.
+  - The typed `add` is blocked in Kotlin. The crossing is not, and the raw `append` is not either (2026-12-23).
   - Guessed cause (**inferred**): the enum `value class` is boxed (as `IReference<T>` or an `IInspectable`) instead of passed as a raw `i4`.
   - Side note: an uncaught Kotlin exception inside the spike's `@CName` `runBlocking` export killed the host process. That was the spike's export, not generated code.
 
@@ -667,7 +667,7 @@ The user ruled "no deferrals". What still falls short:
 
 1. *(Interfaces and delegates are no longer here: round 5 reads their names from the klib metadata.)*
 2. **`win-arm64`**: no Kotlin/Native `mingw_arm64` target (verified, 2.4.10 and 2.4.20).
-3. **The HTTPS row**: kotlin-winrt#31. A raw-vtable attempt crashed without a `QueryInterface`, so it is inconclusive; a workaround would be the author's code.
+3. **The HTTPS row**: kotlin-winrt#31. Settled 2026-12-23: the raw `append` on the public `WinRTVectorReference` works, and the row runs.
 
 No longer blocked: a Kotlin-implemented WinRT interface handed to C# (`createCCWForObject`, verified).
 
@@ -677,7 +677,7 @@ Decided by the user, 2026-12-08:
 
 1. No WinRT projection of ours; `kotlin-winrt` is the Kotlin side. ADR-244 Rejected.
 2. The crossing only; target DX `class Clip internal constructor(val source: MediaSource)`, no annotation.
-3. Ship over HTTP; the HTTPS row is a named skip citing kotlin-winrt#31; #623 stays open until it passes.
+3. Ship over HTTP; the HTTPS row is a named skip citing kotlin-winrt#31; #623 stays open until it passes. It passes since 2026-12-23.
 4. Upstream issues filed: kotlin-winrt#31 and #32.
 5. No deferrals.
 6. Multi-RID is the main case; Android and iOS never error.
