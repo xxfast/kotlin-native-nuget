@@ -45,6 +45,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTAnyExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addWinRTValueBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addThrowableBoxExports
 import io.github.xxfast.kotlin.native.nuget.processor.exports.addRetainHandleExport
+import io.github.xxfast.kotlin.native.nuget.processor.exports.moduleClassifierInstall
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetMappedTypeFunction
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetRowTypeFunction
 import io.github.xxfast.kotlin.native.nuget.processor.cir.nativePrefix
@@ -3511,6 +3512,7 @@ internal class NugetProcessor(
         .initializer("%T", ClassName(NUGET_RUNTIME_PACKAGE, "NugetRuntimeAbi2"))
         .build()
     )
+    builder.addProperty(moduleClassifierInstall())
 
     // ADR-245 decision 7: a module that sees `kotlin-winrt` keys its WinRT failures by `HRESULT`.
     builder.addFunction(

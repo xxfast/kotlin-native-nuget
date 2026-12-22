@@ -767,9 +767,10 @@ internal val nugetModuleMappedType: AtomicReference<((Throwable) -> String?)?> =
 
 /**
  * ADR-202: installs the generated module's `nugetMappedType`, so the runtime-owned routes
- * (`nuget_suspend_func{0..3}_invoke`, `nuget_stateflow_collect`) classify with the module's
- * optional rows too. Idempotent. The generated code calls it, synchronously, in every export that
- * hands C# a handle one of those routes can later be invoked on, so it has always run first.
+ * (`nuget_func{0..3}_invoke`, `nuget_suspend_func{0..3}_invoke`, `nuget_stateflow_collect`, a
+ * collection read) classify with the module's exported exceptions and optional rows too. The
+ * generated file calls it from a property initializer, which runs before the first export of that
+ * file does, so it is in before C# holds any handle one of those routes reads.
  */
 @NugetRuntimeApi
 public fun nugetInstallMappedType(classifier: (Throwable) -> String?) {

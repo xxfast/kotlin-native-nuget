@@ -49,7 +49,7 @@ Constraints read in source:
    solved the same problem for optional rows: every generated site passes `::nugetMappedType`, and
    the module installs that same function into its own statically linked runtime copy at every mint
    site of a runtime-owned route (`NugetRuntime.kt:715-737`, `ExceptionMappingExports.kt:20-31`,
-   verified by reading) [corrected on acceptance: two mint sites were missed, a callable returning a suspend lambda and an interface-bridge factory whose slot hands C# a suspend lambda; both now install it]. So **whatever `nugetMappedType` returns is what every forward route
+   verified by reading) [corrected on acceptance: two mint sites were missed, a callable returning a suspend lambda and an interface-bridge factory whose slot hands C# a suspend lambda; both installed it then, and the generated file installs it once for every route since the ADR-202 amendment of 2026-12-23]. So **whatever `nugetMappedType` returns is what every forward route
    classifies with**, runtime-side sites included (verified by reading the ~30 emitters:
    `grep -rn "::nugetMappedType" nuget-processor/src/main`).
 3. **Every C# error route goes through one per-library function.** `NugetErrorNative.BuildException`

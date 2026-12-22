@@ -144,13 +144,9 @@ class CollectionReadFailureTest {
   /** A library's own exception, mapped only by its module's rows. */
   private class Spilt : Exception("Mylo spilt the kibble")
 
-  /**
-   * Known limitation, pinned rather than intended: a collection read classifies with the module's
-   * rows only once a mint site installed them, and no collection export installs them. Before that
-   * a library's own exception has no mapped row, so C# sees it untyped.
-   */
+  /** A library installs its classifier before its first export runs, so a read there is typed. */
   @Test
-  fun `known limitation - a list read maps a library exception only once a classifier is in`() {
+  fun `a list read maps a library exception through the installed classifier`() {
     val installed: ((Throwable) -> String?)? = nugetModuleMappedType.value
     val spilt: List<String> = object : AbstractList<String>() {
       override val size: Int get() = 1
