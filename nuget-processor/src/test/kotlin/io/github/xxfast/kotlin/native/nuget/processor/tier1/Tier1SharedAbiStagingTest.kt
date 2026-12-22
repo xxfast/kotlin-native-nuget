@@ -315,6 +315,57 @@ class Tier1SharedAbiStagingTest {
   }
 
   /**
+   * Review of #653: the bare `_create` was the primary's, and the primary is each `actual`'s own
+   * choice, so the constructor both producers share had two names.
+   */
+  @Test
+  fun `constructors every producer has keep their exports whichever one is primary`() {
+    stage(
+      """
+        package tier1.shared
+
+        //linux class Deck(name: String) { constructor(size: Int) : this("mylo") }
+        //windows class Deck internal constructor(source: windows.media.core.MediaSource) {
+        //windows   constructor(name: String) : this(TODO() as windows.media.core.MediaSource)
+        //windows   constructor(size: Int) : this(TODO() as windows.media.core.MediaSource)
+        //windows }
+
+        //linux class Reel(name: String) { constructor(size: Int) : this("oreo") }
+        //windows class Reel(source: windows.media.core.MediaSource) {
+        //windows   constructor(name: String) : this(TODO() as windows.media.core.MediaSource)
+        //windows   constructor(size: Int) : this(TODO() as windows.media.core.MediaSource)
+        //windows }
+
+        sealed class Film {
+          //linux class Short(name: String) : Film()
+          //windows class Short(source: windows.media.core.MediaSource) : Film() {
+          //windows   constructor(name: String) : this(TODO() as windows.media.core.MediaSource)
+          //windows }
+        }
+      """.trimIndent(),
+      consumer = """
+        namespace Consumer
+        {
+          using Interop;
+
+          public static class Cinema
+          {
+            public static object[] Open() =>
+            [
+              new Deck("mylo"), new Deck(3), new Reel("oreo"), new Reel(3), new Film.Short("luna"),
+            ];
+        #if $GATE
+        #pragma warning disable KNNUGETWINRT001
+            public static object[] Open(Windows.Media.Core.MediaSource source) =>
+              [new Reel(source), new Film.Short(source)];
+        #endif
+          }
+        }
+      """.trimIndent(),
+    )
+  }
+
+  /**
    * Review of #653: `Crate` is one C# class on both producers, but its Windows `actual` counted as
    * a WinRT type. That swapped `stow` and `stow_2`, and took `Pack` off the shared bridge.
    */
