@@ -172,3 +172,19 @@ Each entry is a defect in the merged slices, with the test that now holds it.
 - **A leg that doesn't declare `mingwX64`.** It generates no markers, so packing beside a Windows
   producer reported either a C# token difference at the first marker or "rebuild the producer",
   which never helps. Both name the missing target now (`InteropGateTest`).
+- **What a gated member leaves behind.** Gating one member at a time left four things on the
+  `net10.0` branch that only it needed (`Tier1WinRTMemberSupportTest`):
+  - The scope. A class whose only async member is a WinRT one (`actual class Player` with
+    `suspend fun load(): MediaSource`) kept `IAsyncDisposable`, `_scopeHandle` and `DisposeAsync`,
+    which the other producer doesn't render, so the two never packed together. They gate when no
+    member of the owner or anything below it uses the scope on the floor. The arm of a sealed class
+    now renders the same `Dispose()` as a class, so the two forms differ by whole lines. A base whose
+    async members are all Windows-only over a subclass that owns the scope elsewhere still can't be
+    packed: the scope sits on different types, which a gate can't express.
+  - The abstract member. A gated `override` left the concrete class without one (CS0534). The `else`
+    arm restates the base's signature and throws `PlatformNotSupportedException`.
+  - A sibling called like a BCL type. `fun exception()` gated every member with a `catch (Exception)`
+    in it, and `val action` every member taking an `Action<int>`, because a sibling was matched by
+    its bare name.
+  - A static `Flow` property's closing braces, and `KotlinMutableStateFlow.Create` over the bridge
+    machinery that had gone.

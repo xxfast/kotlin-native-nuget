@@ -266,6 +266,56 @@ private val LAMBDA_USE: Regex =
 /** A use of the bytes machinery: a mint, a read, a bytes import, or a `byte[]` at all. */
 private val BYTES_USE: Regex = Regex("""\b(?:CreateBytes|ReadBytes)\(|\bNugetBytesNative\.|\bbyte\[]""")
 
+/** The `Create` a consumer mints a mutable hot flow with, over the bridge machinery. */
+private val HOT_FLOW_CREATE_KEYS: List<String> =
+  listOf("helper:KotlinMutableStateFlow.Create", "helper:KotlinMutableSharedFlow.Create")
+
+/** ADR-159's lazy scope, and what a member that needs it calls. */
+private const val SCOPE_FACTORY: String = "GetOrCreateScope"
+private val SCOPE_CALL: Regex = Regex("""\b$SCOPE_FACTORY\(""")
+
+/** Everything a type declares only because it owns a scope. */
+private val SCOPE_MEMBERS: Set<String> =
+  setOf("_scopeHandle", SCOPE_FACTORY, "DisposeAsync", "DrainAndDisposeAsync")
+
+/** The line of every `Dispose()` over a scope that cancels it. */
+private const val SCOPE_RELEASE: String = "Interlocked.Exchange(ref _scopeHandle, null)?.Dispose();"
+
+/** An interface member that runs on a scope: `Task` or one of the Kotlin flow types. */
+private val ASYNC_MEMBER: Regex = Regex("""^\s*(?:new )?(?:Task\b|Kotlin(?:Mutable)?(?:State|Shared)?Flow<)""")
+
+private val RUNTIME_INTERFACES: Set<String> =
+  setOf("IDisposable", "IAsyncDisposable", "INugetBridgeable")
+
+private val BRIDGEABLE_BASE: Regex = Regex(""",\s*INugetBridgeable<.*?>(?=\s+where\b|\s*$)""")
+private val ASYNC_DISPOSABLE_BASE: Regex = Regex(""",\s*IAsyncDisposable(?!\w)""")
+
+/** C#: no name after one of these words is a member's. */
+private const val NOT_AFTER_TYPE_WORD: String =
+  """(?<!\bcatch \()(?<!\btypeof\()(?<!\bnew )(?<!\bis )(?<!\bas )"""
+
+/** C#: a name before a type argument list, a declared name, `[]` or a closing `>` is a type's. */
+private const val NOT_A_TYPE: String =
+  """(?!<[^()]*>(?!\())(?!\??(?:\[]|>))(?!\??\s+@?[A-Za-z_]\w*\s*(?:[,;)]|=[^=]))"""
+
+/** The type arguments (or parameters) [spelled] ends with: `Crate<int, T>` gives both. */
+private fun typeArguments(spelled: String): List<String> {
+  if ('<' !in spelled) return emptyList()
+  return spelled.substringAfter('<').substringBeforeLast('>').splitTopLevel()
+}
+
+/** This list split at its own commas, none inside a type argument list, a tuple or an array. */
+private fun String.splitTopLevel(): List<String> {
+  val parts: MutableList<StringBuilder> = mutableListOf(StringBuilder())
+  var depth = 0
+  forEach { char ->
+    if (char in "<([") depth++
+    if (char in ">)]") depth--
+    if (char == ',' && depth == 0) parts += StringBuilder() else parts.last().append(char)
+  }
+  return parts.map { part -> part.toString().trim() }.filter { it.isNotEmpty() }
+}
+
 private val TYPE_KEYWORDS: Regex = Regex("""\b(class|struct|interface|enum|record)\b""")
 
 private val IDENTIFIER: Regex = Regex("""@?[A-Za-z_]\w*""")
@@ -304,6 +354,7 @@ private class WinRTMemberPass(
       body(range.first, range.second, INDENT_STEP, owner = null, namespace = namespace)
     }
     gateAcrossTypes()
+    gateScopes()
   }
 
   /**
@@ -323,8 +374,9 @@ private class WinRTMemberPass(
   /** Wraps what [gather] gated and renders the file. */
   fun render(): String {
     bodies.forEach { body ->
-      body.members.filter { it.gated }.forEach { chunk -> wrap(chunk, body.indent, body.owner) }
-      conformance(body)
+      body.members.filter { it.gated }.forEach { chunk -> wrap(chunk, body) }
+      floorHead(body)
+      if (body in windowsScopes) wrapScopeRelease(body)
     }
     tagDependentRegions()
     pragma()
@@ -358,30 +410,154 @@ private class WinRTMemberPass(
   }
 
   /**
-   * A bridged generic interface whose `MintBridge` is Windows-only declares
-   * `INugetBridgeable<I>` on the Windows branch only: the `else` arm's head drops it, so the
-   * `net10.0` interface implements everything it declares (CS0535) and an erased `Wrap<T>` falls
-   * through to the no-bridge refusal.
+   * A type head that lists an interface only its Windows branch implements drops it in an `else`
+   * arm, so the `net10.0` type implements everything it declares (CS0535):
+   * - `INugetBridgeable<I>` where `MintBridge` is Windows-only, so an erased `Wrap<T>` falls
+   *   through to the no-bridge refusal;
+   * - `IAsyncDisposable` where the scope is ([gateScopes]).
    */
-  private fun conformance(body: Body) {
+  private fun floorHead(body: Body) {
     val head: Int = body.head ?: return
     val minted: Boolean = body.members.any { chunk ->
       val line: String = lines[chunk.head].trim()
       chunk.gated && line.startsWith("IntPtr INugetBridgeable<") && ".MintBridge() =>" in line
     }
-    val declared: String = lines[head]
-    val conformance: Regex = Regex(""",\s*INugetBridgeable<.*?>(?=\s+where\b|\s*$)""")
-    if (!minted || !conformance.containsMatchIn(declared)) return
-    val pad: String = " ".repeat(indentOf(declared))
-    val key = "member:${body.owner}.INugetBridgeable"
+    val dropped: Map<String, Regex> = buildMap {
+      if (minted) put("INugetBridgeable", BRIDGEABLE_BASE)
+      if (body in windowsScopes) put("IAsyncDisposable", ASYNC_DISPOSABLE_BASE)
+    }.filterValues { base -> base.containsMatchIn(lines[head]) }
+    if (dropped.isEmpty()) return
+    val pad: String = " ".repeat(indentOf(lines[head]))
+    val key = "member:${body.owner}.${dropped.keys.first()}"
     before.getOrPut(head) { mutableListOf() } += regionOpen(pad, key, winrt = true)
     after.getOrPut(head) { mutableListOf() } += listOf(
       "$pad$REGION_CLOSE",
       "$pad$REGION_ELSE",
-      declared.replace(conformance, ""),
+      dropped.values.fold(lines[head]) { line, base -> line.replace(base, "") },
       "$pad$REGION_CLOSE",
     )
   }
+
+  /** The types whose coroutine scope, or `IAsyncDisposable`, only their gated members need. */
+  private val windowsScopes: MutableSet<Body> = mutableSetOf()
+
+  /**
+   * ADR-159's scope (`_scopeHandle`, `GetOrCreateScope`, `DisposeAsync` and `IAsyncDisposable`)
+   * exists because a member collects or awaits on it. When every such member in the owner's
+   * hierarchy is gated, a producer without them renders no scope at all, so it is gated too, for
+   * the owner and every type below it. The other way around (a base whose async members are all
+   * Windows-only, over a subclass with one of its own on every platform) keeps the base's scope on
+   * every branch: a second producer would own it one level down, which no gate can express.
+   */
+  private fun gateScopes() {
+    val owners: Map<Body, Body> = types.values.mapNotNull { body ->
+      val owner: Body = chain(body).firstOrNull { base -> base.declares(SCOPE_FACTORY) }
+        ?: return@mapNotNull null
+      body to owner
+    }.toMap()
+    val onTheFloor: Set<Body> = owners.filterKeys { body ->
+      body.members.any { chunk -> !chunk.gated && references(chunk, SCOPE_CALL) }
+    }.values.toSet()
+    owners.filterValues { owner -> owner !in onTheFloor }.keys.forEach { body ->
+      body.members.filter { chunk -> chunk.name in SCOPE_MEMBERS }
+        .forEach { chunk -> chunk.gated = true }
+      windowsScopes += body
+    }
+    windowsScopes += types.values.filter { body -> body.isInterface && !asyncOnTheFloor(body) }
+  }
+
+  /** Whether an interface declares or inherits an async member that is not gated. */
+  private fun asyncOnTheFloor(body: Body): Boolean {
+    val declares: Boolean = body.members
+      .any { chunk -> !chunk.gated && ASYNC_MEMBER.containsMatchIn(lines[chunk.head]) }
+    if (declares) return true
+    return body.bases.filterNot { base -> base.substringBefore('<') in RUNTIME_INTERFACES }
+      // An interface of another package is not in this file to ask, so its answer is yes.
+      .any { base -> resolve(body, base)?.let(::asyncOnTheFloor) ?: true }
+  }
+
+  /** `Dispose()` stays on every branch without the line that releases a Windows-only scope. */
+  private fun wrapScopeRelease(body: Body) {
+    body.members.filterNot { chunk -> chunk.gated }
+      .flatMap { chunk -> chunk.start until chunk.end }
+      .filter { index -> SCOPE_RELEASE in code[index] }
+      .forEach { index ->
+        val pad: String = " ".repeat(indentOf(lines[index]))
+        before.getOrPut(index) { mutableListOf() } +=
+          regionOpen(pad, "member:${body.owner}.Dispose.scope", winrt = true)
+        after.getOrPut(index) { mutableListOf() } += "$pad$REGION_CLOSE"
+      }
+  }
+
+  /** Every type body [gather] read, by its C# name and generic arity. */
+  private val types: Map<String, Body> by lazy {
+    bodies.filter { body -> body.head != null && !isExtensionHead(lines[body.head]) }
+      .associateBy { body -> "${body.namespace}.${body.owner}`${body.parameters.size}" }
+  }
+
+  /** [body] and the bases above it that this file declares, nearest first. */
+  private fun chain(body: Body): Sequence<Body> =
+    generateSequence(body) { type -> type.bases.firstOrNull()?.let { base -> resolve(type, base) } }
+
+  /** The type [spelled] names in [body]'s base list, looked up as C# does: innermost scope first. */
+  private fun resolve(body: Body, spelled: String): Body? {
+    val name: String = spelled.substringBefore('<').trim()
+    val arity: Int = typeArguments(spelled).size
+    if (name.startsWith("global::")) return types["${name.removePrefix("global::")}`$arity"]
+    val enclosing: String = "${body.namespace}.${body.owner}".substringBeforeLast('.')
+    return generateSequence(enclosing) { scope ->
+      scope.substringBeforeLast('.', "").ifEmpty { null }
+    }.firstNotNullOfOrNull { scope -> types["$scope.$name`$arity"] }
+  }
+
+  /**
+   * The `else` arm of a gated `override`: the abstract member it implements is on every branch, so
+   * a concrete type without it is CS0534 there. The arm restates the base's own signature and
+   * throws; null where no ungated abstract member is left unimplemented.
+   */
+  private fun floorOverride(chunk: Chunk, body: Body): String? {
+    if (" override " !in lines[chunk.head] || isExtern(chunk)) return null
+    val overridden: List<String> = parameterTypes(chunk)
+    var derived: Body = body
+    var arguments: Map<String, String> = emptyMap()
+    while (true) {
+      val spelled: String = derived.bases.firstOrNull() ?: return null
+      val base: Body = resolve(derived, spelled) ?: return null
+      arguments = base.parameters
+        .zip(typeArguments(spelled).map { argument -> argument.substituted(arguments) }).toMap()
+      val declared: Chunk? = base.members.firstOrNull { member ->
+        !member.gated && member.name == chunk.name && !isExtern(member) &&
+          parameterTypes(member).map { type -> type.substituted(arguments) } == overridden
+      }
+      if (declared != null) return throwingOverride(declared, arguments)
+      derived = base
+    }
+  }
+
+  private fun throwingOverride(declared: Chunk, arguments: Map<String, String>): String? {
+    val head: String = lines[declared.head]
+    if (" abstract " !in head) return null
+    val throws = "=> throw new global::System.PlatformNotSupportedException(" +
+      "\"${declared.name} crosses a Windows Runtime type: call it from a project that targets " +
+      "Windows.\");"
+    val signature: String = head.trimEnd().removeSuffix(";").substringBefore(" where ")
+      .replace(" override ", " ").replace(" abstract ", " override ").substituted(arguments)
+    if ('(' in signature) return "$signature $throws"
+    return signature.replace("get;", "get $throws").replace("set;", "set $throws")
+  }
+
+  /** The C# types of a member's parameters, their names and default values left out. */
+  private fun parameterTypes(chunk: Chunk): List<String> {
+    val head: String = code[chunk.head].substringBefore(" where ").substringAfter(chunk.name, "")
+    if ('(' !in head) return emptyList()
+    return head.substringAfter('(').substringBeforeLast(')').splitTopLevel()
+      .map { parameter -> parameter.substringBefore(" = ").trim().substringBeforeLast(' ') }
+  }
+
+  private fun String.substituted(arguments: Map<String, String>): String =
+    arguments.entries.fold(this) { text, (parameter, argument) ->
+      text.replace(Regex("(?<![\\w.])${Regex.escape(parameter)}(?!\\w)"), Regex.escapeReplacement(argument))
+    }
 
   private class Chunk(val start: Int, val end: Int, val head: Int, val name: String) {
     var gated: Boolean = false
@@ -394,8 +570,21 @@ private class WinRTMemberPass(
     val namespace: String,
     /** The line declaring the owning type, null at namespace level. */
     val head: Int?,
+    declaration: String?,
   ) {
     val type: String? = owner?.substringAfterLast('.')
+
+    private val signature: String = declaration.orEmpty().substringBefore(" where ")
+
+    val isInterface: Boolean = " interface " in signature
+
+    /** The owning type's own type parameters. */
+    val parameters: List<String> = typeArguments(signature.substringBefore(" : "))
+
+    /** The owning type's base list: its base class first, when it has one. */
+    val bases: List<String> = signature.substringAfter(" : ", "").splitTopLevel()
+
+    fun declares(name: String): Boolean = members.any { chunk -> chunk.name == name }
   }
 
   /**
@@ -485,6 +674,8 @@ private class WinRTMemberPass(
     if (bridges.isNotEmpty() && bridges.all { it.key in keys || it.winrt }) {
       keys += regions.map { it.key }
         .filter { key -> key.endsWith(BRIDGE_HELPER_KEY) || key.endsWith(BRIDGE_ARM_SUFFIX) }
+      // `NugetHotFlowNative` sits in the bridge machinery, and a consumer's `Create` mints there.
+      keys += HOT_FLOW_CREATE_KEYS
     }
     // ADR-245 decision 9: a struct mints and reads its bytes through the bytes machinery. When
     // nothing outside a `winrt` region uses it, it is Windows-only too, so the floor of a module
@@ -579,7 +770,7 @@ private class WinRTMemberPass(
       }
     }
     gateDependents(members, owner?.substringAfterLast('.'))
-    bodies += Body(members, indent, owner, namespace, typeHead)
+    bodies += Body(members, indent, owner, namespace, typeHead, typeHead?.let { code[it] })
   }
 
   /**
@@ -610,8 +801,14 @@ private class WinRTMemberPass(
   private fun references(chunk: Chunk, name: String): Boolean =
     name.isNotEmpty() && references(chunk, siblingReference(name))
 
+  /**
+   * [name] read as a member of the type it sits in. A generated body names BCL types unqualified,
+   * and a member may be called the same (`fun exception(): MediaSource` beside every
+   * `catch (Exception)`, `val action` beside an `Action<int>` parameter), so a name in a type
+   * position is no reference.
+   */
   private fun siblingReference(name: String): Regex =
-    Regex("(?<![\\w.])" + Regex.escape(name) + "(?!\\w)")
+    Regex("(?<![\\w.<])$NOT_AFTER_TYPE_WORD" + Regex.escape(name) + "(?!\\w)$NOT_A_TYPE")
 
   /**
    * Whether [chunk] calls [pattern] outside its statement-level regions. A call inside one (an
@@ -639,9 +836,10 @@ private class WinRTMemberPass(
     Array(lines.size) { index -> result[index].sortedBy { region -> region.close - region.open } }
   }
 
-  private fun wrap(chunk: Chunk, indent: Int, owner: String?) {
+  private fun wrap(chunk: Chunk, body: Body) {
+    val indent: Int = body.indent
     val pad: String = " ".repeat(indent)
-    val key = "member:${owner ?: rootNamespace}.${chunk.name}"
+    val key = "member:${body.owner ?: rootNamespace}.${chunk.name}"
     before.getOrPut(chunk.start) { mutableListOf() }.add(0, regionOpen(pad, key, winrt = true))
     val head: String = lines[chunk.head]
     // An `extension(...)` block takes no attribute (CS7014): each member inside it does.
@@ -661,7 +859,10 @@ private class WinRTMemberPass(
       before.getOrPut(line) { mutableListOf() } +=
         "${" ".repeat(at)}${KotlinWinRTContract.EXPERIMENTAL_ATTRIBUTE}"
     }
-    after.getOrPut(chunk.end - 1) { mutableListOf() } += "$pad$REGION_CLOSE"
+    val closing: MutableList<String> = after.getOrPut(chunk.end - 1) { mutableListOf() }
+    closing += "$pad$REGION_CLOSE"
+    val arm: String = floorOverride(chunk, body) ?: return
+    closing += listOf("$pad$REGION_ELSE", arm, "$pad$REGION_CLOSE")
   }
 
   private fun isExtensionHead(line: String): Boolean = line.trimStart().startsWith("extension(")
