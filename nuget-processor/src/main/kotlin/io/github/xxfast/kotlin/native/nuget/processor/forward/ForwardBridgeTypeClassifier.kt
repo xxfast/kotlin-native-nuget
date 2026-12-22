@@ -817,6 +817,9 @@ internal class ForwardBridgeTypeClassifier(
     is BridgeType.RawCollection, is BridgeType.TypeParameter -> false
   }
 
+  /** ADR-246: whether a producer without `kotlin-winrt` ships the same C# as this one. */
+  val winrtSuperset: Boolean get() = context.winrtSuperset
+
   /**
    * Whether [function]'s signature names a `kotlin-winrt` type, at any depth: only a Windows
    * producer compiles such a declaration.

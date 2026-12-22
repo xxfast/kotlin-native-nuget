@@ -3,6 +3,7 @@ package io.github.xxfast.kotlin.native.nuget.processor.cir
 import io.github.xxfast.kotlin.native.nuget.processor.exceptionCsharpBase
 import io.github.xxfast.kotlin.native.nuget.processor.forward.getAllPlainProperties
 import io.github.xxfast.kotlin.native.nuget.processor.forward.sealedExceptionBackingName
+import io.github.xxfast.kotlin.native.nuget.processor.forward.constructorSuffixes
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardMemberExtensionAccessors
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isMemberExtension
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
@@ -1151,11 +1152,13 @@ internal fun translateClass(
     val suffix: String = plan.invocation.symbol.substringAfterLast('.').removePrefix("<init>")
     ForwardCirPlanProjection.constructor(plan, suffix)
   }
-  // An unsuffixed plan is the primary; everything else renders as an overload. A primary skipped
+  // The primary, found by its number; everything else renders as an overload. A primary skipped
   // by the planner leaves `constructor` null with no IntPtr fallthrough, exactly as before.
-  val cirConstructor: CirConstructor? = cirConstructors.firstOrNull { it.nativeSuffix.isEmpty() }
+  val primarySuffix: String? = classifier.constructorSuffixes(cls)[cls.primaryConstructor]
+  val cirConstructor: CirConstructor? =
+    cirConstructors.firstOrNull { it.nativeSuffix == primarySuffix }
   val secondaryConstructors: List<CirConstructor> =
-    cirConstructors.filter { it.nativeSuffix.isNotEmpty() }
+    cirConstructors.filter { it.nativeSuffix != primarySuffix }
 
   // ROADMAP Phase 3: the class is kept (a Kotlin factory returning it still hands C# a usable
   // instance) but nothing can construct it from C#, and for a legacy-route deferral -- a sealed
