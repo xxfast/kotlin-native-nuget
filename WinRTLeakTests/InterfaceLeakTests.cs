@@ -176,9 +176,10 @@ public class InterfaceLeakTests
         }
     }
 
-    // C# to Kotlin, counted before Kotlin's collector runs: each crossing leaves exactly the
-    // reference Kotlin's `wrap` owns (Kotlin may keep the value, so only its collector can drop
-    // it), and nothing more; one Kotlin collection returns the count to the baseline.
+    // C# to Kotlin, counted before Kotlin's collector runs: every crossing finds the one wrapper
+    // Kotlin already has (`NugetProxies`), so they leave the single reference it owns (Kotlin may
+    // keep the value, so only its collector can drop it), and nothing more; one Kotlin collection
+    // returns the count to the baseline.
     [Fact]
     public void CSharpImplementation_CrossingIn_HoldsOnlyTheWrapperReferenceUntilKotlinCollects()
     {
@@ -197,7 +198,7 @@ public class InterfaceLeakTests
 
             Com.Settle();
             Assert.Equal(baseline, Com.Count(probe));
-            Assert.Equal(Crossings, held);
+            Assert.Equal(1, held);
         }
         finally
         {
