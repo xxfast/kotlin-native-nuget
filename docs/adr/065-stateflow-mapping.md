@@ -238,9 +238,10 @@ fun export_counterviewmodel_get_count_value(handle: COpaquePointer): COpaquePoin
 
 The `_value` export is the **only new export shape**. It boxes `stateFlow.value as Any` into a
 `StableRef` and returns the pointer — structurally identical to a *single* `onNext` emission in the
-collect body. It carries **no `errorOut`** in v1: `StateFlow.value` is a pure, non-suspending read
-of a conflated atomic reference and does not throw by the `StateFlow` contract (see Consequences for
-the deliberate divergence from ADR-030's wrap-all).
+collect body. It carried **no `errorOut`** in v1: `StateFlow.value` is a pure, non-suspending read
+of a conflated atomic reference and does not throw by the `StateFlow` contract. The getter or method
+that answers the flow can, so since 2026-12-23 the export carries one like every other property read
+([ADR-030](030-property-exception-propagation.md)).
 
 For a StateFlow **function return** `fun counter(): StateFlow<Int>`, the `_value` export takes the
 method's parameters and calls `obj.counter(args).value` (mirrors ADR-026's flow-method form), and
@@ -439,9 +440,10 @@ This is the exact hazard the task flagged.
 - `.Value` follows ADR-005 object semantics for object element types: a fresh wrapper per read,
   identity not preserved. For an object-typed `.Value`, the returned wrapper owns its handle and is
   `IDisposable` (`using var cat = vm.CurrentCat.Value;`).
-- The `_value` export omits `errorOut`, a deliberate narrowing of ADR-030's wrap-all-property-getters
-  policy, justified because `StateFlow.value` cannot throw. If a future element-boxing path can throw
-  (it cannot today), this is the first thing to revisit.
+- The `_value` export omitted `errorOut` in v1, a narrowing of ADR-030's wrap-all-property-getters
+  policy on the grounds that `StateFlow.value` cannot throw. Reversed 2026-12-23: the export also
+  runs the member that answers the flow, and a throw there ended the process
+  ([ADR-030](030-property-exception-propagation.md)).
 
 ### v1 scope
 

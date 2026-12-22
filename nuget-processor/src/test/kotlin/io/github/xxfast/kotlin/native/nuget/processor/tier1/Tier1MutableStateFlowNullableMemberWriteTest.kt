@@ -48,7 +48,10 @@ class Tier1MutableStateFlowNullableMemberWriteTest {
     )
 
     assertContains(csharp, "public KotlinMutableStateFlow<string>? Entry")
-    assertContains(csharp, "if (!Native_GetEntryHasValue(_handle))")
+    assertContains(
+      csharp,
+      "if (!NugetErrorNative.Check(Native_GetEntryHasValue(_handle, out IntPtr error), error))",
+    )
     assertContains(csharp, "return new KotlinMutableStateFlow<string>(")
     assertContains(
       csharp,

@@ -461,7 +461,7 @@ Assert.Same(tray, pantry.Echo(tray));
 
 The class has to expose the interface on its COM vtable. A parameterless `[WinRTExposedType]` does not; the `partial` class above does.
 
-If Kotlin is handed a C# object that does not implement the interface, the call throws an `InvalidCastException` in C# (`E_NOINTERFACE`, with the Kotlin exception attached) instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released. The exception is a `StateFlow` value read or a held `MutableStateFlow` or `MutableSharedFlow` acquire that takes an interface argument or receiver: a failed query there still aborts the host.
+If Kotlin is handed a C# object that does not implement the interface, the call throws an `InvalidCastException` in C# (`E_NOINTERFACE`, with the Kotlin exception attached) instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released.
 
 Kotlin may keep a C# implementation it was given, so each crossing holds one COM reference, owned by the Kotlin wrapper, until Kotlin's garbage collector runs.
 

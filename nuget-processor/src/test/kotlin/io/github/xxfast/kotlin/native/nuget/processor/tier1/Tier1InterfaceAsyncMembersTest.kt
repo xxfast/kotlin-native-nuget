@@ -69,7 +69,7 @@ class Tier1InterfaceAsyncMembersTest {
       "FeedNative.Native_FetchAsync(_handle, GetOrCreateScope(), id,",
       "KotlinFlow<int> IFeed.Ticks()",
       "KotlinStateFlow<int> IFeed.Level",
-      "FeedNative.Native_GetLevelValue(_handle)",
+      "FeedNative.Native_GetLevelValue(_handle, out IntPtr error)",
     ).forEach { expected ->
       assertTrue(
         result.generatedCSharp.contains(expected),
@@ -327,7 +327,7 @@ class Tier1InterfaceAsyncMembersTest {
       "KotlinFlow<int> Shelf.IFeed.Ticks()",
       "Shelf.FeedNative.Native_TicksCollect(_handle, GetOrCreateScope(),",
       "KotlinStateFlow<int> Shelf.IFeed.Level",
-      "Shelf.FeedNative.Native_GetLevelValue(_handle)",
+      "Shelf.FeedNative.Native_GetLevelValue(_handle, out IntPtr error)",
       "KotlinFlow<int> Shelf.IFeed.Doubled()",
     ).forEach { assertTrue(crate.contains(it), "expected `$it` on Crate<T>; got:\n$crate") }
   }

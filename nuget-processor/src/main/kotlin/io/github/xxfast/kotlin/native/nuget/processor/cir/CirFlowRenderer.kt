@@ -674,7 +674,7 @@ internal fun StringBuilder.renderFlowMethod(method: CirMethod, className: String
       ?.takeIf { index -> index >= 0 }
       ?: rendered.length
     val close: Int = rendered.lastIndexOf(");", getterEnd)
-    val mint: String = reinvokedReplayArgument(
+    val mint: String = reinvokedReadArgument(
       method, method.flowMintNativeName, "                ", method.flowOwnerGuard(className),
     ).trimStart()
     append(rendered.substring(0, close) + ") { MintHandle = $mint };" + rendered.substring(close + 2))
@@ -712,7 +712,7 @@ internal fun StringBuilder.renderFlowMethod(method: CirMethod, className: String
   // The delegates read the owner's `_handle` on each use, long after the check above.
   val ownerGuard: String = method.flowOwnerGuard(className)
   val replay: String? = method.sharedFlow?.let { shared ->
-    reinvokedReplayArgument(method, shared.replayCache, "                ", ownerGuard)
+    reinvokedReadArgument(method, shared.replayCache, "                ", ownerGuard)
   }
   val trailing: List<String> = listOfNotNull(replay, read?.let { "                $it" })
   appendScopedNativeCall(
@@ -740,19 +740,11 @@ private fun StringBuilder.renderHeldSharedFlowMethod(method: CirMethod, classNam
   )
   openFlowBody(method)
   appendOwnerCheck(method, className)
-  val acquire: String = "${method.nativeName}(${method.body})"
   val taken: MutableSet<String> = method.parameters.localScopeNames()
   val flow: String = freshName("flow", taken).also { taken += it }
   val owned: String = freshName("owned", taken).also { taken += it }
   val collectScope: String = freshName("collectScope", taken).also { taken += it }
-  val scoped: List<String>? =
-    method.parameters.collectionScopedCall("            ", "$flow = $acquire", returns = false)
-  if (scoped == null) {
-    appendLine("            IntPtr $flow = $acquire;")
-  } else {
-    appendLine("            IntPtr $flow = IntPtr.Zero;")
-    scoped.forEach { appendLine(it) }
-  }
+  appendFlowAcquire(method, flow)
   if (nullable) {
     appendLine("            if ($flow == IntPtr.Zero)")
     appendLine("                return null;")
@@ -771,6 +763,31 @@ private fun StringBuilder.renderHeldSharedFlowMethod(method: CirMethod, classNam
   appendLine(arguments.joinToString(",\n") + ");")
   closeFlowBody(method)
   appendLine()
+}
+
+/**
+ * A held return's one acquire call, into the local [flow]. A throw from the Kotlin function comes
+ * back through the error slot (ADR-030), read once the call's own handles are released.
+ * ADR-114: a collection argument's wire handle lives only for this call, which is the one call that
+ * reads it; the flow the call returns owns nothing of it.
+ */
+private fun StringBuilder.appendFlowAcquire(method: CirMethod, flow: String) {
+  val error: String = freshName("error", method.parameters.localScopeNames())
+  val leading: String = if (method.body.isEmpty()) "" else "${method.body}, "
+  val scoped: List<String>? = method.parameters.collectionScopedCall(
+    "            ", "$flow = ${method.nativeName}(${leading}out $error)", returns = false,
+  )
+  if (scoped == null) {
+    appendLine(
+      "            IntPtr $flow = NugetErrorNative.Check(" +
+        "${method.nativeName}(${leading}out IntPtr $error), $error);",
+    )
+    return
+  }
+  appendLine("            IntPtr $flow = IntPtr.Zero;")
+  appendLine("            IntPtr $error = IntPtr.Zero;")
+  scoped.forEach { line -> appendLine(line) }
+  appendLine("            NugetErrorNative.Check($flow, $error);")
 }
 
 /**
@@ -814,11 +831,7 @@ internal fun StringBuilder.renderStateFlowMethod(method: CirMethod, className: S
   }
 
   val paramStr: String = method.flowParameterList()
-  // ADR-114: the native call passes the wire handle, not the public collection.
-  val paramNames: String = method.parameters.joinToString(", ") { it.nativeArgument }
   val nativeName: String = method.nativeName
-  val valueNativeName: String = method.stateFlowValueNativeName
-  val valueCallArgs: String = method.flowOwnerArguments(paramNames)
   val nullableSuffix: String = if (method.isStateFlowNullableMember) "?" else ""
 
   appendLine(
@@ -836,9 +849,10 @@ internal fun StringBuilder.renderStateFlowMethod(method: CirMethod, className: S
   // ADR-123: `read:` is named, so it skips the optional `ownedHandle` slot only the ADR-068
   // awaited-suspend variant fills. A non-collection element passes nothing at all.
   val read: String? = method.flowElementRead
-  appendValueLambda(
-    method, valueNativeName, valueCallArgs, if (read == null) ");" else ",", ownerGuard,
+  val value: String = reinvokedReadArgument(
+    method, method.stateFlowValueNativeName, "                ", ownerGuard,
   )
+  appendLine(value + if (read == null) ");" else ",")
   if (read != null) appendLine("                $read);")
   closeFlowBody(method)
   appendLine()
@@ -852,20 +866,28 @@ private fun StringBuilder.appendHasValueProbe(method: CirMethod) {
   // ADR-114: the native call passes the wire handle, not the public collection.
   val paramNames: String = method.parameters.joinToString(", ") { it.nativeArgument }
   val callArgs: String = method.flowOwnerArguments(paramNames)
-  val probe: String = "${method.stateFlowHasValueNativeName}($callArgs)"
+  val leading: String = if (callArgs.isEmpty()) "" else "$callArgs, "
+  // The probe's own locals share the method scope with the user's parameters.
+  val taken: MutableSet<String> = method.parameters.localScopeNames()
+  val hasValue: String = freshName("hasValue", taken)
+  val error: String = freshName("error", taken)
+  val native: String = method.stateFlowHasValueNativeName
   // ADR-114: the presence probe is a synchronous call like any other, so it gets its own
   // call-scoped handle rather than sharing one with the collect delegate below.
-  val scoped: List<String>? = method.parameters
-    .collectionScopedCall("            ", "hasValue = $probe", returns = false)
+  val scoped: List<String>? = method.parameters.collectionScopedCall(
+    "            ", "$hasValue = $native(${leading}out $error)", returns = false,
+  )
   if (scoped == null) {
-    appendLine("            if (!$probe)")
-    appendLine("                return null;")
+    appendLine(
+      "            if (!NugetErrorNative.Check($native(${leading}out IntPtr $error), $error))",
+    )
   } else {
-    appendLine("            bool hasValue;")
+    appendLine("            bool $hasValue = false;")
+    appendLine("            IntPtr $error = IntPtr.Zero;")
     scoped.forEach { appendLine(it) }
-    appendLine("            if (!hasValue)")
-    appendLine("                return null;")
+    appendLine("            if (!NugetErrorNative.Check($hasValue, $error))")
   }
+  appendLine("                return null;")
 }
 
 /**
@@ -884,23 +906,13 @@ private fun StringBuilder.renderHeldStateFlowMethod(method: CirMethod, className
   appendLine(method.flowHead("KotlinMutableStateFlow<$element>", paramStr))
   openFlowBody(method)
   appendOwnerCheck(method, className)
-  // ADR-114: a collection argument's wire handle lives only for the acquire call, which is the
-  // one call that reads it; the flow the call returns owns nothing of it.
-  val acquire: String = "${method.nativeName}(${method.body})"
   // The body's own locals share the method scope with the user's parameters, so they move off a
   // parameter spelled like either; only this renderer declares or reads them.
   val taken: MutableSet<String> = method.parameters.localScopeNames()
   val flow: String = freshName("flow", taken).also { taken += it }
   val owned: String = freshName("owned", taken).also { taken += it }
   val collectScope: String = freshName("collectScope", taken)
-  val scoped: List<String>? =
-    method.parameters.collectionScopedCall("            ", "$flow = $acquire", returns = false)
-  if (scoped == null) {
-    appendLine("            IntPtr $flow = $acquire;")
-  } else {
-    appendLine("            IntPtr $flow = IntPtr.Zero;")
-    scoped.forEach { appendLine(it) }
-  }
+  appendFlowAcquire(method, flow)
   // ADR-187: the lambdas capture the owned flow handle and the parent's scope handle OBJECTS, not
   // raw pointers, so neither can be finalized while the flow is reachable, and each call keeps the
   // one it passes alive. A parent disposed first leaves a closed scope, which the collect call
@@ -942,27 +954,6 @@ private fun StringBuilder.renderHeldStateFlowMethod(method: CirMethod, className
   appendLine("                $owned$read);")
   closeFlowBody(method)
   appendLine()
-}
-
-/**
- * ADR-065's `.Value` read lambda, with ADR-114's per-read wire handle. The lambda is re-invoked on
- * every `.Value` access, so a collection parameter is re-marshalled per read; the handle is still
- * call-scoped, which is what keeps the ownership model uniform across all four exports.
- */
-private fun StringBuilder.appendValueLambda(
-  method: CirMethod,
-  valueNativeName: String,
-  valueCallArgs: String,
-  terminator: String,
-  ownerGuard: String,
-) {
-  val call: String = "$valueNativeName($valueCallArgs)"
-  if (!method.parameters.hasCollectionHandles()) {
-    appendLine("                () => { $ownerGuard return $call; }$terminator")
-    return
-  }
-  appendLine("                () =>")
-  appendScopedNativeCall(method, "                ", call, terminator, ownerGuard)
 }
 
 /**
