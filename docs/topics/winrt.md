@@ -463,7 +463,7 @@ Limits:
 ## Limits
 
 - `admit(...)` or `include(...)` of a `kotlin-winrt` package never wraps a WinRT type: the declaration is declined with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`, and it still crosses as its CsWinRT type. Drop the entry that names it.
-- A class of yours that subclasses a runtime class, or implements `IWinRTObject`, skips with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`. Expose the projected class or a plain Kotlin class instead.
+- A class of yours that subclasses a runtime class, or implements `IWinRTObject`, skips with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`. Expose it as the projected class (`val fancy: Button`), and C# gets your object as that class, or expose a plain Kotlin class instead.
 - A value class over a runtime class crosses inside a `List` but not at `suspend`, `Flow`, `Result` or `Any` yet; the member skips.
 - A bound C# interface on the GCHandle wire has no equality across crossings: a C# object that crosses into Kotlin twice is two unequal Kotlin proxies, so `Set.contains` and `Map.get` on a crossed key miss. Compare by a domain key, as `Granary.isHoused` does by name. The COM wire, where a `kotlin-winrt` object matches, is not affected. See [the bridgeable subset](bridgeable-subset.md#bound-interface-identity).
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty

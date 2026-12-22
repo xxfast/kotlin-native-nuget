@@ -24,6 +24,7 @@ import kotlin.test.assertTrue
  * research memo, round 2). Their accessors copy the real 0.1.0 signatures
  * (`io.github.compose-fluent:winrt-runtime-mingwx64:0.1.0` sources): `IWinRTObject.nativeObject`,
  * `ComObjectReference.getRefPointer(): RawComPtr`,
+ * `ComWrappersSupport.detachCCWForObject(Any?, Guid?): RawAddress`,
  * `acquireBorrowedInspectableReference(RawAddress)`,
  * `WinRTPlatformApi.releaseRaw(RawAddress)` and `<Type>.Metadata.wrap(IInspectableReference)`.
  * The generated Kotlin compiles against these stubs and the generated C# against [CSWINRT_STUBS];
@@ -294,17 +295,18 @@ class Tier1WinRTRuntimeClassTest {
     )
   }
 
-  /** ADR-245 decision 4: Kotlin hands a runtime class out as one owned (`AddRef`'d) pointer. */
+  /**
+   * ADR-245 decision 4: Kotlin hands a runtime class out as one owned (`AddRef`'d) pointer to the
+   * object itself. For a Kotlin subclass of a composable class (`class Fancy : Button()`), whose
+   * `nativeObject` is only the inner object, `detachCCWForObject` alone answers that.
+   */
   @Test
-  fun `Kotlin hands out an owned pointer`() {
+  fun `Kotlin hands out an owned pointer to the object itself`() {
     val kotlin: String = clip.generated
+    assertTrue("$DETACH(" in kotlin, "expected `$DETACH` for a runtime class result:\n$kotlin")
     assertTrue(
-      ".nativeObject.getRefPointer()" in kotlin,
-      "expected `nativeObject.getRefPointer()` for a runtime class result:\n$kotlin",
-    )
-    assertTrue(
-      ".nativeObject.pointer" !in kotlin,
-      "a borrowed `pointer` must never cross; C# releases what it adopts:\n$kotlin",
+      ".nativeObject" !in kotlin,
+      "a composed object's `nativeObject` is its inner object, not the object:\n$kotlin",
     )
   }
 
@@ -965,6 +967,10 @@ class Tier1WinRTRuntimeClassTest {
       fun MediaSource.label(): String = "reel"
       """.trimIndent()
 
+    /** Kotlin: the owned pointer of a runtime class object ([KotlinWinRTContract.DETACH]). */
+    internal const val DETACH: String =
+      "io.github.composefluent.winrt.runtime.ComWrappersSupport.detachCCWForObject"
+
     internal const val RUNTIME: String =
       """
       package io.github.composefluent.winrt.runtime
@@ -1024,6 +1030,8 @@ class Tier1WinRTRuntimeClassTest {
           pointer: RawAddress,
           expectedType: kotlin.reflect.KClass<T>,
         ): T? = null
+
+        fun detachCCWForObject(value: Any?, interfaceId: Guid? = null): RawAddress = RawAddress(0L)
 
         fun createCCWForObject(
           value: Any,
