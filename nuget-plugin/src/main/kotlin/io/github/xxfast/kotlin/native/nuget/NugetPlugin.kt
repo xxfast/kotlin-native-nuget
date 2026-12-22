@@ -628,7 +628,9 @@ private fun winrtNamesTask(
     task.description = "Reads the WinRT name of every kotlin-winrt type for the forward bridge"
     task.winrt.set(winrt)
     task.klibs.from(klibs)
-    task.readerClasspath.from(reader)
+    // Behind the same flag as the task's `onlyIf`, which runs too late: storing a configuration cache
+    // entry resolves this collection whether the task runs or not.
+    task.readerClasspath.from(winrt.map { enabled -> if (enabled) listOf(reader) else emptyList() })
     task.namesFile.set(project.layout.buildDirectory.file("nuget-winrt/names.tsv"))
   }
 }
