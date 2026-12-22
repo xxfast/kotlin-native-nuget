@@ -49,6 +49,19 @@ public class HResultTests
         Assert.Throws<ObjectDisposedException>(() => Faults.ReleasedSize());
     }
 
+    /// <summary>
+    /// A value class over a plain type: its members had no error slot, so the throw from taking the
+    /// pointer ended the process.
+    /// </summary>
+    [Fact]
+    public void AValueClassMemberHandingOutAReleasedReference_ThrowsObjectDisposedException()
+    {
+        var shard = new Shard("mug");
+
+        Assert.Equal(RoEClosed, Assert.Throws<ObjectDisposedException>(() => shard.Stream()).HResult);
+        Assert.Equal(RoEClosed, Assert.Throws<ObjectDisposedException>(() => shard.Spare).HResult);
+    }
+
     [Fact]
     public void EBounds_MapsAsCsWinRTMapsIt()
     {
