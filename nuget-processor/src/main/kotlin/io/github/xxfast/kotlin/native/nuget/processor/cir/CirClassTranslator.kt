@@ -77,6 +77,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.exports.forwardArmLambdaMe
 import io.github.xxfast.kotlin.native.nuget.processor.exports.forwardArmStoredCallbackPairs
 import io.github.xxfast.kotlin.native.nuget.processor.exports.forwardArmInterfaceBridgePairs
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
+import io.github.xxfast.kotlin.native.nuget.processor.exports.publicCompanion
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isForwardFlowType
 import io.github.xxfast.kotlin.native.nuget.processor.exports.awaitsSettableMutableStateFlow
 import io.github.xxfast.kotlin.native.nuget.processor.exports.returnsHeldMutableStateFlow
@@ -1608,9 +1609,7 @@ internal fun translateClass(
     logger = logger,
   )
 
-  val companion: KSClassDeclaration? = cls.declarations
-    .filterIsInstance<KSClassDeclaration>()
-    .firstOrNull { it.isCompanionObject }
+  val companion: KSClassDeclaration? = cls.publicCompanion()
 
   val companionMembers: List<CirMember> = if (companion != null) {
     val companionConsts: List<CirMember> = companion.getAllPlainProperties()
