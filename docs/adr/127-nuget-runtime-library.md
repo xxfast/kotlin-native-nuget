@@ -319,3 +319,17 @@ Unmarked means its shape is stable public API: `NugetManagedException(managedTyp
 managedMessage: String) : RuntimeException`, with message `"$managedType: $managedMessage"`.
 Renaming or reshaping it is a runtime major bump (`NugetRuntimeAbi2`), the same commitment this ADR
 makes for the other public names. ADR-161's omission note and residual 6 are closed by this.
+
+## Amendment (2026-12-23): `NugetRuntimeAbi2`, and a test that asks for the rename
+
+#631 gave seven exports a trailing error slot (`nuget_list_count`, `nuget_list_get`,
+`nuget_set_count`, `nuget_set_element_at`, `nuget_map_count`, `nuget_map_key_at`,
+`nuget_map_value_at`) and kept the anchor. That is the break the anchor exists for: an `Interop.cs`
+from 0.10.0 calls them one argument short, so Kotlin reads whatever the next argument register holds
+as `errorOut` and writes a null through it. No release carries the skew, so the anchor moves to
+`NugetRuntimeAbi2` before one does.
+
+Nothing failed when it happened, because the rename was a rule in this ADR and not a check.
+`RuntimeAbiSignatureTest` pins every `nuget_*` signature under the current anchor's name
+(`nuget-processor/src/test/resources/runtime-abi/NugetRuntimeAbi2.txt`). A new export adds a line. A
+changed or removed one fails the test, which asks for the rename.

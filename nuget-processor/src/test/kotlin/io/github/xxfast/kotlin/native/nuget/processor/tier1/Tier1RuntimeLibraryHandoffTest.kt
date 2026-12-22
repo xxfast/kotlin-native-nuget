@@ -161,7 +161,7 @@ class Tier1RuntimeLibraryHandoffTest {
   @Test
   fun `the members it still calls are imported from the runtime package`() {
     val generated: String = generated()
-    listOf("NugetHandles", "buildError", "nugetStdlibMappedType", "NugetRuntimeAbi1").forEach { member ->
+    listOf("NugetHandles", "buildError", "nugetStdlibMappedType", "NugetRuntimeAbi2").forEach { member ->
       assertTrue(
         generated.importsFromRuntime(member),
         "expected `$member` imported from the runtime package; generated=\n$generated",
@@ -184,7 +184,7 @@ class Tier1RuntimeLibraryHandoffTest {
   fun `the generated file anchors the runtime ABI major`() {
     val generated: String = generated()
     assertTrue(
-      "private val nugetRuntimeAbi: NugetRuntimeAbi1 = NugetRuntimeAbi1" in generated,
+      "private val nugetRuntimeAbi: NugetRuntimeAbi2 = NugetRuntimeAbi2" in generated,
       "expected the ADR-127 ABI anchor line; generated=\n$generated",
     )
   }

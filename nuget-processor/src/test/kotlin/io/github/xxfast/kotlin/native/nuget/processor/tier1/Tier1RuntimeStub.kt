@@ -22,7 +22,7 @@ internal object Tier1RuntimeStub {
     annotation class NugetRuntimeApi
 
     @NugetRuntimeApi
-    object NugetRuntimeAbi1
+    object NugetRuntimeAbi2
   """.trimIndent()
 
   private val runtimeSurfaceStub: String = """
