@@ -477,3 +477,7 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   dropped with no diagnostic, and the delegate pair was refused on the class while its interface
   still declared it (CS0535). Those are C#'s types and not the library's listeners, so both members
   bind as ordinary ones (`Tier1WinRTListenerPairTest`).
+- **The `HRESULT` table's names.** `MapHResult` renders in every module, WinRT or not, and spelled
+  its exceptions bare, so a library class called `TimeoutException` or `COMException` in the root
+  package captured the name and `Interop.cs` stopped compiling. 0.10.0 packed that library. Every arm
+  is `global::System.` now (`Tier1HResultNamesakeTest`).
