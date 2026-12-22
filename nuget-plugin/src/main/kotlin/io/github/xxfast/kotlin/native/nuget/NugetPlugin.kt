@@ -6,7 +6,8 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.artifacts.Configuration
-import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.ResolvableDependencies
+import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.attributes.Category
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
@@ -104,7 +105,7 @@ internal fun winrtModules(project: Project): Provider<Map<String, String>> {
         project.configurations.named(name).flatMap { it.incoming.resolutionResult.rootComponent }
       }
       .fold(none) { modules, root ->
-        modules.zip(root) { found, component -> found + winrtModulesOf(component) }
+        modules.zip(root) { found, component -> found + WinRTGraph.of(component).modules }
       }
   }
 }
@@ -117,27 +118,41 @@ private fun mingwCompileConfigurations(project: Project): List<String> {
     .map { it.compilations.getByName("main").compileDependencyConfigurationName }
 }
 
-private fun winrtModulesOf(root: ResolvedComponentResult): Map<String, String> {
-  val found: MutableMap<String, String> = mutableMapOf()
-  val seen: MutableSet<ResolvedComponentResult> = mutableSetOf()
-  val queue: ArrayDeque<ResolvedComponentResult> = ArrayDeque(listOf(root))
-  while (queue.isNotEmpty()) {
-    val component: ResolvedComponentResult = queue.removeFirst()
-    if (!seen.add(component)) continue
-    component.dependencies.forEach { dependency ->
-      // The coordinate asked for counts even when an included build substitutes a project of
-      // another name for it; the selected module's version, when it has one, wins.
-      val requested: ModuleComponentSelector? = dependency.requested as? ModuleComponentSelector
-      if (requested?.group == KOTLIN_WINRT_GROUP) {
-        found.putIfAbsent(requested.module, requested.version)
+/**
+ * What a resolution graph holds of `kotlin-winrt`: its [modules] by name with their versions, and
+ * the [components] that stand for them, whose klibs the name table reads.
+ */
+private class WinRTGraph(
+  val modules: Map<String, String>,
+  val components: Set<ComponentIdentifier>,
+) {
+  companion object {
+    fun of(root: ResolvedComponentResult): WinRTGraph {
+      val modules: MutableMap<String, String> = mutableMapOf()
+      val components: MutableSet<ComponentIdentifier> = mutableSetOf()
+      val seen: MutableSet<ResolvedComponentResult> = mutableSetOf()
+      val queue: ArrayDeque<ResolvedComponentResult> = ArrayDeque(listOf(root))
+      while (queue.isNotEmpty()) {
+        val component: ResolvedComponentResult = queue.removeFirst()
+        if (!seen.add(component)) continue
+        component.dependencies.forEach { dependency ->
+          // The coordinate asked for counts even when an included build substitutes a project of
+          // another name for it; the selected module's version, when it has one, wins.
+          val requested: ModuleComponentSelector? =
+            dependency.requested as? ModuleComponentSelector
+          val asked: Boolean = requested?.group == KOTLIN_WINRT_GROUP
+          if (requested != null && asked) modules.putIfAbsent(requested.module, requested.version)
+          if (dependency !is ResolvedDependencyResult) return@forEach
+          val selected: ModuleVersionIdentifier? = dependency.selected.moduleVersion
+          val given: Boolean = selected?.group == KOTLIN_WINRT_GROUP
+          if (selected != null && given) modules[selected.name] = selected.version
+          if (asked || given) components.add(dependency.selected.id)
+          queue.addLast(dependency.selected)
+        }
       }
-      if (dependency !is ResolvedDependencyResult) return@forEach
-      val selected: ModuleVersionIdentifier? = dependency.selected.moduleVersion
-      if (selected?.group == KOTLIN_WINRT_GROUP) found[selected.name] = selected.version
-      queue.addLast(dependency.selected)
+      return WinRTGraph(modules, components)
     }
   }
-  return found
 }
 
 /** ADR-246 decision 1: whether this module packs the gated superset. */
@@ -612,14 +627,17 @@ private fun winrtNamesTask(
       )
     }
   }
+  // Chosen from the graph, as [winrtModules] reads it, so a projection an included build
+  // substitutes under another name is read as the one it stands for.
   val klibs: Provider<List<FileCollection>> = project
     .provider { mingwCompileConfigurations(project) }
     .map { configurations ->
-      configurations.map { configuration ->
-        project.configurations.getByName(configuration).incoming.artifactView { view ->
-          view.componentFilter { id ->
-            id is ModuleComponentIdentifier && id.group == KOTLIN_WINRT_GROUP
-          }
+      configurations.map { name ->
+        val incoming: ResolvableDependencies = project.configurations.getByName(name).incoming
+        val components: Provider<Set<ComponentIdentifier>> =
+          incoming.resolutionResult.rootComponent.map { root -> WinRTGraph.of(root).components }
+        incoming.artifactView { view ->
+          view.componentFilter { id -> id in components.get() }
         }.files
       }
     }
