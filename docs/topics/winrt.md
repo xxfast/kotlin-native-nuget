@@ -536,6 +536,4 @@ Limits:
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty
   interface on the `net10.0` floor.
 - A member over a Windows SDK type that a C# projection lacks skips; see [Types your C# cannot name](#types-your-c-cannot-name) for the two reasons and their limits.
-- A projection substituted by an included build under another name yields unnamed types, so every
-  member using one skips with `SKIPPED_WINRT_UNNAMED_TYPE`.
 - `win-x64` is the only Windows target. Kotlin/Native has no Windows arm64 target.
