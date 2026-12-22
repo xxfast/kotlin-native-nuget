@@ -150,8 +150,19 @@ The API is outside the 1.0.0 stability guarantee.
 The WinRT members of a package live in the same `net10.0` file as everything else, behind a gate
 that only a `net10.0-windows10.0.<build>.0` consumer satisfies. `net10.0` on any OS, and
 `net10.0-windows` below the gate build, get the members every target exports and none of the WinRT
-ones, and none of the byte-array helpers that a WinRT struct alone needs. A WinRT member on a class the other targets also have (`expect`/`actual`) is gated alone;
-the rest of the class stays. See [`winrt { }`](nuget-dsl.md#winrt-superset).
+ones, and none of the byte-array helpers that a WinRT struct alone needs. See
+[`winrt { }`](nuget-dsl.md#winrt-superset).
+
+A WinRT member on a class the other targets also have (`expect`/`actual`) is gated alone; the rest of
+the class stays.
+
+- **`await using`.** A class is `IAsyncDisposable` where it has an async member. If all of those
+  return WinRT types, it is plain `IDisposable` for a consumer without the projection.
+- **An override of an abstract member** that narrows its return to a WinRT type is still there
+  without the projection, under the base's signature, and throws `PlatformNotSupportedException`.
+- **A subclass that is the first to have an async member on the other targets**, below a base whose
+  async members are all WinRT ones, can't be packed with them. Give the base an async member every
+  target has.
 
 ## Types outside the Windows SDK {id="types-outside-the-windows-sdk"}
 
