@@ -114,6 +114,42 @@ class Tier1WinRTListenerPairTest {
     ).forEach { member -> assertTrue(member in cs, "expected `$member`:\n$cs") }
   }
 
+  /**
+   * Review of #642: with the WinRT interface no longer a listener, the other interface was the only
+   * one left, and the pair became a subscription that never passed the buffer.
+   */
+  @Test
+  fun `a listener beside a WinRT interface keeps both parameters`() {
+    val result: Tier1Result = winrt(
+      """
+        package tier1.beside
+
+        import windows.storage.streams.IBuffer
+
+        interface TasteListener {
+          fun onTaste(sips: Int)
+        }
+
+        class Kitchen {
+          fun addTaste(listener: TasteListener, bowl: IBuffer) {}
+          fun removeTaste(listener: TasteListener, bowl: IBuffer) {}
+          fun addSip(bowl: IBuffer, listener: (Int) -> Unit) {}
+          fun removeSip(bowl: IBuffer, listener: (Int) -> Unit) {}
+        }
+      """.trimIndent(),
+    )
+
+    result.assertBuilds()
+    val cs: String = plain(result.generatedCSharp)
+    val bowl = "global::Windows.Storage.Streams.IBuffer bowl"
+    listOf(
+      "public void AddTaste(ITasteListener listener, $bowl)",
+      "public void RemoveTaste(ITasteListener listener, $bowl)",
+      "public void AddSip($bowl, Action<int> listener)",
+      "public void RemoveSip($bowl, Action<int> listener)",
+    ).forEach { member -> assertTrue(member in cs, "expected `$member`:\n$cs") }
+  }
+
   /** The same hole on the `GCHandle` wire, which predates WinRT. */
   @Test
   fun `an add and remove pair over a bound CSharp interface binds as two ordinary members`() {
