@@ -12,7 +12,8 @@ import kotlin.test.assertEquals
  * restores the pinned C# Windows SDK references ([WINRT_REFERENCE_PACKAGES]), reads them with the
  * bundled `NugetMetadataReader --type-names`, and diffs the result against the resource. Set
  * `NUGET_REGENERATE_WINRT_PUBLIC_TYPES=1` to write the resource instead, after a pin changes.
- * Skips, saying why, when `dotnet` cannot run or the references cannot be restored (offline).
+ * Skips, saying why, when `dotnet` cannot run or the references cannot be restored (offline). On
+ * CI that is a failure: a skip there would leave the resource unchecked on every PR.
  */
 class NugetWinRTPublicTypesTest {
 
@@ -21,7 +22,7 @@ class NugetWinRTPublicTypesTest {
     @TempDir dir: File,
   ) {
     val dotnet: String = "dotnet"
-    assumeTrue(run(listOf(dotnet, "--version"), dir).first == 0) {
+    assumeOffCi(run(listOf(dotnet, "--version"), dir).first == 0) {
       "dotnet cannot run here, so the pinned references cannot be read"
     }
     // A cache of its own beside the build, so a second run reads it offline.
@@ -55,7 +56,7 @@ class NugetWinRTPublicTypesTest {
       ),
       dir,
     )
-    assumeTrue(restored.first == 0) {
+    assumeOffCi(restored.first == 0) {
       "the pinned Windows SDK references could not be restored (offline?):\n${restored.second}"
     }
 
@@ -87,6 +88,10 @@ class NugetWinRTPublicTypesTest {
       "expected $resource to be what the pinned references make public; regenerate it with " +
         "NUGET_REGENERATE_WINRT_PUBLIC_TYPES=1",
     )
+  }
+
+  private fun assumeOffCi(met: Boolean, reason: () -> String) {
+    if (System.getenv("CI") == "true") check(met, reason) else assumeTrue(met, reason)
   }
 
   // stdout alone is the reader's output; a failure also carries stderr.

@@ -96,20 +96,29 @@ public class DelegateLeakTests
     public void OneShotHandler_LivesUntilItFired_ThenIsCollected()
     {
         using var feeder = new Feeder(null);
-        var tally = new Tally();
+        bool seenBeforeItFired = false;
 
-        WeakReference handler = ScheduleOnce(feeder, tally);
-        Collect();
-        Collect();
-        // Not fired yet (300 ms): only WinRT's reference on Kotlin's adapter holds the C# delegate.
-        if (Volatile.Read(ref tally.Rings) == 0)
+        // A slow host can fire the 300 ms timer before the look, which then proves nothing.
+        for (int attempt = 0; attempt < 5 && !seenBeforeItFired; attempt++)
         {
-            Assert.True(handler.IsAlive, "the handler was collected before the timer fired");
-        }
+            var tally = new Tally();
+            WeakReference handler = ScheduleOnce(feeder, tally);
+            Collect();
+            Collect();
+            // Only WinRT's reference on Kotlin's adapter holds the C# delegate here.
+            bool alive = handler.IsAlive;
+            if (Volatile.Read(ref tally.Rings) == 0)
+            {
+                Assert.True(alive, "the handler was collected before the timer fired");
+                seenBeforeItFired = true;
+            }
 
-        Assert.True(Within(Budget, () => Volatile.Read(ref tally.Rings) == 1), "the timer never fired");
-        Assert.True(Collected(handler), "the fired handler stayed reachable");
-        Assert.Equal(1, Volatile.Read(ref tally.Rings));
+            Assert.True(
+                Within(Budget, () => Volatile.Read(ref tally.Rings) == 1), "the timer never fired");
+            Assert.True(Collected(handler), "the fired handler stayed reachable");
+            Assert.Equal(1, Volatile.Read(ref tally.Rings));
+        }
+        Assert.True(seenBeforeItFired, "every timer fired before its handler could be looked at");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

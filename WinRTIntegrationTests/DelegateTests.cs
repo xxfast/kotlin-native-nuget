@@ -256,6 +256,19 @@ public class DelegateTests
         Assert.True(open(group));
         Assert.False(shut(group));
     }
+
+    /// <summary>It answers after its feeder is disposed too: the handler owns its own handle.</summary>
+    [Fact]
+    public void AKotlinHandlerWithAResult_AnswersAfterItsFeederIsDisposed()
+    {
+        var feeder = new Feeder(null);
+        PerceptionStartFaceAuthenticationHandler open = feeder.Gate(true);
+        var group = new PerceptionFaceAuthenticationGroup(new List<string> { "oreo" }, open, _ => { });
+
+        feeder.Dispose();
+
+        Assert.True(open(group));
+    }
 #pragma warning restore CS0618
 
     /// <summary>

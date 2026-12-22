@@ -1,7 +1,7 @@
 # ADR-246: Packaging, a multi-RID package carries `kotlin-winrt` members as a gated superset of one `net10.0` content file
 
 ## Status
-Proposed (2026-12-08), GitHub issue #623. Revised the same day after a conditional GO, and again after an independent review of PR #625 (a staging task before the compile, helper markers, the gate build's source). Corrected on 2026-12-09 to the as-built slice 3: the marker grammar and keys, the else arm, the stage task's comparison rules, the DSL, and what the pre-pack compile runs. Slice 4 then emitted the `winrt` tag and member-level regions (rule (a) and Granularity below, as built). Decision 6 (the nuspec dependency group, the `projection(...)` DSL, a `-windows` package TFM) was built in slice 10 (the as-built note under decision 6).
+Accepted (2026-12-23), GitHub issue #623. Proposed on 2026-12-08. Revised the same day after a conditional GO, and again after an independent review of PR #625 (a staging task before the compile, helper markers, the gate build's source). Corrected on 2026-12-09 to the as-built slice 3: the marker grammar and keys, the else arm, the stage task's comparison rules, the DSL, and what the pre-pack compile runs. Slice 4 then emitted the `winrt` tag and member-level regions (rule (a) and Granularity below, as built). Decision 6 (the nuspec dependency group, the `projection(...)` DSL, a `-windows` package TFM) was built in slice 10 (the as-built note under decision 6).
 
 - Amends [ADR-184](184-configurable-target-framework.md) (platform TFMs as an opt-in), [ADR-138](138-pack-time-interop-compile-check.md) (the compile reads a staged, validated file set, once per gate branch) and [ADR-189](189-cross-target-package-contract.md) (the cross-RID contract tolerates a gated Windows superset).
 - Companion of [ADR-245](245-winrt-objects-at-forward-positions.md), which owns the crossing.
@@ -154,6 +154,7 @@ Branches 2 and 3 each run in their own directory (`obj/` never shared), add `Ena
 
 - A multi-RID `kotlin-winrt` package packs with Windows-only declarations gated; Android and iOS stay silently skipped; non-WinRT packages ship the same files as today.
 - A new task, `nugetStageInterop`, owns producer validation and the shipped-file choice for every module; `nugetCompileInterop` compiles what ships instead of the first producer's raw output. For a non-WinRT module that is the same `Interop.cs` (`producers.take(1)`) and the same common files.
+- An interface whose members all name `kotlin-winrt` types stays on the `net10.0` floor with no members, under one producer as under several (decided 2026-12-23). A type gates whole only when no other producer has it, and gating this one under a single producer would take away a name the same package keeps once a second target joins.
 - `ForwardAbi.json` keeps schema 1. Every producer of a superset module carries markers; a markerless producer is refused with the rebuild message.
 - A `net10.0` consumer on Windows sees only common members; the docs name the minimum `-windows` TFM.
 - The pre-pack compile runs three times for a gated package; branch 3 needs network, and degrades to a warning offline unless strict.
