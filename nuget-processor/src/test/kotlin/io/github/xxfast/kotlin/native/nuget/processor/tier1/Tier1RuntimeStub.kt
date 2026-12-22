@@ -44,6 +44,16 @@ internal object Tier1RuntimeStub {
     }
 
     @NugetRuntimeApi
+    object NugetProxies {
+      fun <T : Any> resolve(
+        identity: Long,
+        type: kotlin.reflect.KClass<T>,
+        ownsReference: (T) -> Boolean,
+        make: () -> T,
+      ): T = make()
+    }
+
+    @NugetRuntimeApi
     data class NugetError(
       val type: String,
       val mappedType: String?,
