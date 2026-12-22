@@ -86,6 +86,46 @@ class Tier1BoundArgumentReadTest {
     }
   }
 
+  /**
+   * Review of #641: an extension property's setter has a receiver and a value, and read the value
+   * first whatever its wire, so a COM value that failed its query left the receiver's handle behind.
+   */
+  @Test
+  fun `a setter reads its GCHandle before its COM pointer, whichever one is the receiver`() {
+    val result: Tier1Result = mixed(
+      """
+        package tier1.setters
+
+        import bound.menagerie.IFeedable
+        import windows.storage.streams.IBuffer
+
+        @JvmInline value class Dish(val bowl: IBuffer)
+
+        var IFeedable.bowl: IBuffer
+          get() = TODO()
+          set(value) {}
+        var IFeedable.dish: Dish
+          get() = TODO()
+          set(value) {}
+        var IBuffer.owner: IFeedable
+          get() = TODO()
+          set(value) {}
+      """.trimIndent(),
+    )
+
+    assertTrue(result.kspErrors.isEmpty(), "kspErrors=${result.kspErrors}")
+    assertTrue(result.compiledClean, "expected the Kotlin to compile: ${result.compileErrors}")
+    val setters: List<String> = result.generated.split("@CName(")
+      .filter { export -> "nugetIFeedableValue(" in export && "IBuffer.wrap(" in export }
+    assertTrue(setters.size == 3, "expected three setters with both wires, got ${setters.size}")
+    setters.forEach { export ->
+      assertTrue(
+        export.indexOf("nugetIFeedableValue(") < export.indexOf("IBuffer.wrap("),
+        "expected the GCHandle to be read first:\n$export",
+      )
+    }
+  }
+
   /** [fixture] in a module that sees both a bound C# interface and the WinRT projections. */
   private fun mixed(fixture: String): Tier1Result {
     val manifest: File = Files.createTempFile("nuget-bound-types-", ".json").toFile()
