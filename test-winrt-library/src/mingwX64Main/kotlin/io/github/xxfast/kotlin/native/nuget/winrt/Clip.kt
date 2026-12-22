@@ -2,6 +2,7 @@ package io.github.xxfast.kotlin.native.nuget.winrt
 
 import windows.foundation.Uri
 import windows.media.core.MediaSource
+import windows.media.core.MediaSourceState
 import windows.storage.streams.InMemoryRandomAccessStream
 
 /**
@@ -47,6 +48,14 @@ class Clip(val source: MediaSource) {
 
   /** Kotlin sees its own: true only for the very object this clip holds. */
   fun isOwnSource(candidate: MediaSource): Boolean = candidate === source
+
+  /** Reads [source] in Kotlin: `Closed` once C# disposed the object both sides share. */
+  fun sourceState(): MediaSourceState = source.state
+
+  /** Calls into [source] from Kotlin: a closed source refuses it. */
+  fun rewind() {
+    source.reset()
+  }
 
   /** A mapped-class parameter, read in Kotlin. */
   fun hostOf(uri: Uri): String = uri.host

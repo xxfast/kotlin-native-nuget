@@ -182,7 +182,7 @@ public class ClipPositionTests
 
         clip.Dispose();
 
-        Assert.Null(Record.Exception(() => source.State));
+        Assert.NotEqual(MediaSourceState.Closed, source.State);
         Assert.Same(oreo, source);
     }
 

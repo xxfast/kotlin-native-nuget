@@ -438,12 +438,12 @@ New: `WINRT_UNNAMED_TYPE` (no `TYPE_NAME` in the table), `WINRT_UNSUPPORTED_SHAP
 
 ### 14. Ownership contract (docs)
 
-Each side owns its own references. `Clip.Dispose()` releases the Kotlin `Clip` (ADR-187); a `MediaPlayer` holding the source keeps it alive. The bridge never calls `IClosable.Close` (a `MediaSource` row asserts the source is still usable after `Clip.Dispose()`); C# `MediaSource.Dispose()` closes the shared object for Kotlin too (**verified on `HttpBaseProtocolFilter` only**, `RO_E_CLOSED`).
+Each side owns its own references. `Clip.Dispose()` releases the Kotlin `Clip` (ADR-187); a `MediaPlayer` holding the source keeps it alive. The bridge never calls `IClosable.Close` (a `MediaSource` row asserts the source is still usable after `Clip.Dispose()`); C# `MediaSource.Dispose()` closes the shared object for Kotlin too (**verified** on `HttpBaseProtocolFilter`, which then throws `RO_E_CLOSED`, and on `MediaSource`, which reads `State` as `Closed` and throws `MF_E_SHUTDOWN` from `Reset`).
 
 ### 15. Tests and leak rows (per slice in the memo)
 
 - Fixture `test-winrt-library`: as built in slice 4, `mingwX64` (debug link only) and `linuxX64`, no `macosArm64` yet; one member per slice 4 position; an `expect`/`actual` class (`Playbill`) with a Windows-only `Uri` member. `scripts/verify-winrt.sh` packs it and runs the consumers, and `scripts/verify.sh` runs that script on a Windows host.
-- `WinRTIntegrationTests` (`net10.0-windows10.0.19041.0`; as built in slice 4 there is no 3.0 twin yet, the Tier 1 C# compile covers both CsWinRT generations against stubs) and a 3.0 twin, slice 10 (`net10.0-windows10.0.26100.1`, `WindowsSdkPackageVersion` `10.0.26100.88-preview`, `Microsoft.Windows.CsWinRT` `3.0.0-preview.261104.1`; without them `NETSDK1229` and `CS0246`, **verified**). Headline rows over a loopback HLS server with `Cache-Control: no-store`: manifest header; `seg0.ts` header after `MediaPlayer.Source` (**verified** deterministic, 6 of 6); identity both ways, STA then MTA; cancel with `SocketError.ConnectionReset` (**verified**); HTTPS self-signed a named skip citing kotlin-winrt#31.
+- `WinRTIntegrationTests` (`net10.0-windows10.0.19041.0`; as built in slice 4 there is no 3.0 twin yet, the Tier 1 C# compile covers both CsWinRT generations against stubs) and a 3.0 twin, slice 10 (`net10.0-windows10.0.26100.1`, `WindowsSdkPackageVersion` `10.0.26100.88-preview`, `Microsoft.Windows.CsWinRT` `3.0.0-preview.261104.1`; without them `NETSDK1229` and `CS0246`, **verified**). Headline rows over a loopback HLS server with `Cache-Control: no-store`: manifest header; `seg0.ts` header after `MediaPlayer.Source` (**verified** deterministic, 6 of 6); identity both ways, STA then MTA; cancel with `SocketError.ConnectionReset` (**verified**); HTTPS self-signed (a named skip citing kotlin-winrt#31 until the 2026-12-23 amendment).
 - `WinRTLeakTests`, own process (`AGENTS.md:98`): (1) Kotlin-to-C# create path, absolute count over N reads; (2) C#-to-Kotlin owned transfer, the `host9` sequence; (3) the throwing sibling argument; (4) rooted RCW baseline; (5) `nuget_live_handles` after opens, disposes and cancels; (6) STA: a Kotlin-built object created on an MTA thread and read on an STA thread, balanced by `AssertBalanced` while the `Clip` is still alive; (7) the CCW of a Kotlin-implemented interface: the count delta of one per hand-out and `WeakReference` collection of the Kotlin object, not an absolute count (decision 8); (8) a WinRT delegate parameter: the C# delegate is collected after WinRT drops the handler (decision 10); (9) the `Any` probe: N `Any` reads of a WinRT object return to the probe count, and a miss leaves `nuget_live_handles` unchanged after the `KotlinObject` is disposed.
 - CI: debug link on the per-PR Windows leg at `-Xmx8g` for that leg (repo default `-Xmx3072M`, `gradle.properties:14-16`); NativeAOT rows against the debug DLL on the free runner; the release link (20 GB heap, 9m38s, **measured**; 8 GB thrashed) and its rows run by hand before each release, recorded in the release checklist.
 
@@ -455,7 +455,7 @@ Each side owns its own references. `Clip.Dispose()` releases the Kotlin `Clip` (
 - Per reached enum and struct, two generated Kotlin exports (box and unbox) and gated `Factories`/`Boxers` entries; per module, the `Any` probe export and the `Any`-in adoption export; a gated `ComUnboxers` table.
 - Two slice 2 changes reach every package with a bound interface, not only WinRT ones: the boxer `owned` order and the throwing-sibling `finally` on the GCHandle wire. Both are bug fixes (a host abort and a `GCHandle` leak).
 - Interfaces and delegates are **not** blocked: their names come from the klib metadata name table (decision 1). The plugin does not bundle `kotlinx-metadata-klib`: as built, `nugetExtractWinRTNames` resolves it from the consumer's repositories into an isolated worker classloader, so a consumer needs `mavenCentral()` or a mirror of it. Structs are the exception: they have no `TYPE_NAME`, so they are named from the signature.
-- **Blocked upstream:** `win-arm64` on Kotlin/Native (no `mingw_arm64` target, **verified**); the HTTPS row on kotlin-winrt#31 (a raw-vtable attempt crashed without a `QueryInterface`, so it is inconclusive). #623 stays open until the HTTPS row runs.
+- **Blocked upstream:** `win-arm64` on Kotlin/Native (no `mingw_arm64` target, **verified**); the plain `add` of an ignorable certificate error on kotlin-winrt#31, which the library author can go around (2026-12-23 amendment).
 - Not blocked, previously thought blocked: a Kotlin-implemented WinRT interface handed to C# (`createCCWForObject`, **verified**, its close contract too).
 
 ## Amendment (2026-12-23): what a second read of the slices found
@@ -510,3 +510,12 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   for every other class and still throws for a closed one. **Verified** by reading `winrt-runtime`
   0.1.0 and by compiling against it. **Inferred** at run time: the only composable classes are XAML
   and `Windows.UI.Composition` ones, and no fixture can build one.
+- **The self-signed HTTPS row was never blocked.** kotlin-winrt#31 breaks the typed `add` on
+  `IVector<ChainValidationResult>`: it boxes the enum where the slot takes the `i4`. The list is
+  backed by a public `WinRTVectorReference` whose `append` takes a raw word, so Kotlin can ignore
+  `Untrusted` with public API only (**verified** on Windows, both CsWinRT versions). The row runs now,
+  and so do a master playlist, a nested one, an AES-128 key and a segment, and a DASH manifest, init
+  and media segment, all over TLS and all with Kotlin's header (`StudioHttpTests`).
+- **"Never closes the source" was asserted by reading `State`,** which a closed `MediaSource`
+  answers too. The rows compare it with `Closed` now, and `SourceOwnershipTests` pins both halves of
+  decision 14 on a source C# plays after `Clip.Dispose()` and both collectors.

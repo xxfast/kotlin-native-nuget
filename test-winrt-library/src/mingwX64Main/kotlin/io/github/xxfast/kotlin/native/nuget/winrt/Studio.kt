@@ -1,5 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.winrt
 
+import io.github.composefluent.winrt.runtime.IWinRTObject
+import io.github.composefluent.winrt.runtime.RawAddress
+import io.github.composefluent.winrt.runtime.WinRTVectorReference
 import io.github.composefluent.winrt.runtime.await
 import windows.foundation.Uri
 import windows.media.core.MediaSource
@@ -19,9 +22,8 @@ suspend fun open(url: String, header: String, value: String): Clip =
   Clip(adaptiveSource(url, header, value, trustSelfSigned = false))
 
 /**
- * The same over a self-signed HTTPS listener. Kotlin cannot ignore `Untrusted` today:
- * `ignorableServerCertificateErrors.add` fails with `E_INVALIDARG` in `kotlin-winrt` 0.1.0
- * (compose-fluent/kotlin-winrt#31), so its C# row is a named skip until upstream fixes it.
+ * The same over a self-signed HTTPS listener: Kotlin's filter ignores `Untrusted`, through
+ * [ignoreUntrusted].
  */
 suspend fun openSelfSigned(url: String, header: String, value: String): Clip =
   Clip(adaptiveSource(url, header, value, trustSelfSigned = true))
@@ -47,10 +49,27 @@ fun sessionClient(header: String, value: String): HttpClient = client(header, va
 
 private fun client(header: String, value: String, trustSelfSigned: Boolean): HttpClient {
   val filter = HttpBaseProtocolFilter()
-  if (trustSelfSigned) filter.ignorableServerCertificateErrors.add(ChainValidationResult.Untrusted)
+  if (trustSelfSigned) filter.ignoreUntrusted()
   val client = HttpClient(filter)
   client.defaultRequestHeaders!!.append(header, value)
   return client
+}
+
+/**
+ * Makes this filter ignore `ChainValidationResult.Untrusted` through the raw `IVector`. The plain
+ * `ignorableServerCertificateErrors.add(...)` fails with `E_INVALIDARG` in `kotlin-winrt` 0.1.0: it
+ * passes a pointer to a boxed enum where `IVector<ChainValidationResult>.Append` takes the `i4`
+ * itself (compose-fluent/kotlin-winrt#31). The list that property returns is backed by a public
+ * [WinRTVectorReference], whose [WinRTVectorReference.append] passes one pointer-sized word, and on
+ * Win64 an `i4` argument is the low half of that word. Go back to the plain `add` once the
+ * `kotlin-winrt` this builds against has #31 fixed.
+ */
+private fun HttpBaseProtocolFilter.ignoreUntrusted() {
+  val errors: IWinRTObject? = ignorableServerCertificateErrors as? IWinRTObject
+  val vector: WinRTVectorReference = errors?.nativeObject as? WinRTVectorReference
+    ?: error("ignorableServerCertificateErrors is no longer backed by a WinRTVectorReference")
+
+  vector.append(RawAddress(ChainValidationResult.Untrusted.abiValue.toLong()))
 }
 
 private suspend fun adaptiveSource(
@@ -61,8 +80,12 @@ private suspend fun adaptiveSource(
 ): MediaSource {
   val client: HttpClient = client(header, value, trustSelfSigned)
   val result = AdaptiveMediaSource.createFromUriAsync(Uri(url), client).await()
-  check(result.status == AdaptiveMediaSourceCreationStatus.Success) {
-    "the adaptive source did not open: ${result.status}"
+  if (result.status != AdaptiveMediaSourceCreationStatus.Success) {
+    throw IllegalStateException(
+      "the adaptive source did not open: ${result.status}",
+      result.extendedError,
+    )
   }
+
   return MediaSource.createFromAdaptiveMediaSource(result.mediaSource!!)
 }
