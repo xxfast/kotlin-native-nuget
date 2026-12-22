@@ -754,6 +754,19 @@ internal fun csharpWinRTWrapAnyArm(mapped: List<String>, adopt: String): List<St
 }
 
 /**
+ * ADR-245: whether C# can constrain a type parameter by a type on this wire. An interface can be
+ * named, and so can a class C# leaves unsealed: `System.Uri`, and a composable WinRT class, which
+ * `kotlin-winrt` declares `open`. Every other runtime class is `sealed` in C# (CS0701).
+ */
+internal fun BoundWire.constrains(open: Boolean): Boolean = when (this) {
+  BoundWire.GcHandle -> true
+  is BoundWire.Com -> when (kind) {
+    ComKind.INTERFACE, ComKind.MAPPED_CLASS -> true
+    ComKind.RUNTIME_CLASS -> open
+  }
+}
+
+/**
  * ADR-245 decision 5: whether `WrapAnyReference` matches a value on this wire by its own C# type,
  * ahead of the CsWinRT object test. A mapped class's .NET type (`System.Uri`) is no projected
  * object, so only its type finds it; a runtime class is one, so the object test does.

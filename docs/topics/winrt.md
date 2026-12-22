@@ -102,6 +102,11 @@ A `Set` element or `Map` key that C# crosses twice matches by COM identity, so `
 `Map.get` find it. A `null` element in a non-null list or set throws `ArgumentNullException` at the
 parameter, before anything is queued.
 
+A type parameter can be bounded by a WinRT interface or by a class C# leaves unsealed:
+`fun <T : IBuffer> drink(bowl: T): T` is `T Drink<T>(T bowl) where T : IBuffer`. C# can't constrain by
+a sealed class such as `MediaSource`, an enum or a struct, so that bound is dropped and reported as
+`INFO_DROPPED_BOUND`.
+
 A callback may carry two or more runtime-class payloads; each is released on every path, including
 a payload read that throws before the lambda runs.
 
