@@ -1,5 +1,8 @@
 package io.github.xxfast.kotlin.native.nuget.processor.tier1
 
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -111,6 +114,36 @@ class Tier1PackageNamedParameterTest {
   @Test
   fun `a parameter named like a package the generator spells compiles`(): Unit =
     listOf("kotlin", "kotlinx", "io").forEach { name -> assertCompiles(name) }
+
+  /** ADR-245: the name this was found under, beside the types the export wraps by full name. */
+  @Test
+  fun `a parameter named windows compiles beside a WinRT type`() {
+    val result: Tier1Result = Tier1Harness.run(
+      sources = mapOf(
+        "Ledge.kt" to """
+          package tabby.ledge
+
+          import kotlinx.coroutines.flow.Flow
+          import kotlinx.coroutines.flow.flowOf
+          import windows.foundation.Uri
+
+          class Ledge(val windows: Int, val home: Uri) {
+            fun face(windows: Int, home: Uri): Uri = home
+            suspend fun find(windows: Uri, home: Uri?): Uri = windows
+            fun views(windows: Int, homes: List<Uri>): Flow<Uri> = flowOf(homes.first())
+          }
+
+          fun open(windows: Uri, home: Uri): Uri = windows
+        """.trimIndent(),
+      ),
+      processorOptions = mapOf("nuget.winrtNames" to nameTable(TABLE)),
+      libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
+    )
+
+    assertEquals(emptyList(), result.kspErrors)
+    assertEquals(emptyList(), result.compileErrors)
+    assertContains(result.generated, Regex("""\bwindows_\b"""))
+  }
 
   @Test
   fun `only the private slot moves`() {

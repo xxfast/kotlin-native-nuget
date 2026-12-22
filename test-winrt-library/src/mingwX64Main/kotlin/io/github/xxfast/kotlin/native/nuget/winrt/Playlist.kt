@@ -17,6 +17,9 @@ import windows.media.core.MediaSource
 // ADR-245 slice 5: a runtime class (`MediaSource`) and a mapped class (`Uri`) at the async,
 // collection, `Result` and `Any` positions. Oreo's and Mylo's reels never play; they only cross.
 
+/** Oreo's toy, which C# sees only through [Playlist.anyToy]. */
+private class Toy
+
 /** How long [Playlist.late] keeps going after a cancellation reached it. */
 private const val LATE_MILLIS: Long = 300
 
@@ -219,6 +222,9 @@ class Playlist {
 
   /** A mapped class behind `Any`: `System.Uri` in C#. */
   fun anyLink(url: String): Any = Uri(url)
+
+  /** A Kotlin object behind `Any` that is no WinRT one, so C# keeps its Kotlin handle. */
+  fun anyToy(): Any = Toy()
 
   /** What Kotlin sees behind an `Any`: the projected class, not a managed box. */
   fun kindOf(value: Any?): String = when (value) {

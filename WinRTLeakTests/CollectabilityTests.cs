@@ -33,6 +33,9 @@ public class CollectabilityTests
     private static void TakeAndDrop()
     {
         MediaSource created = Vet.Create();
+        // The control: a watch that never saw the source would pass. Read before any collection: C#
+        // holds the Windows object and not Kotlin's wrapper, which may go while `created` lives.
+        Assert.True(Vet.IsAlive(), "Vet never watched its source");
         Assert.IsType<MediaSource>(created);
     }
 
@@ -58,6 +61,10 @@ public class CollectabilityTests
         Func<MediaSource> supplier = Vet.Supplier();
         Assert.IsType<MediaSource>(supplier());
         Assert.IsType<MediaSource>(supplier());
+        // The control: the delegate holds Kotlin's lambda, and the lambda holds the wrapper.
+        Com.Settle();
+        Assert.True(Vet.IsAlive(), "the supplied source was collected while C# held its supplier");
+        GC.KeepAlive(supplier);
     }
 
     [Fact]
@@ -87,6 +94,8 @@ public class CollectabilityTests
         try
         {
             HoldMylo();
+            Com.Settle();
+            Assert.True(Vet.IsAlive(), "Kotlin's wrapper was collected while Kotlin held it");
             Vet.Release();
             Assert.True(CollectedWithin(TimeSpan.FromSeconds(5)), "Kotlin's wrapper of Mylo's source stayed reachable");
         }

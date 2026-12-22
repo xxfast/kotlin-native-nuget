@@ -498,7 +498,7 @@ These interface shapes skip:
 
 ## First WinRT calls from several threads
 
-`kotlin-winrt` 0.1.0 fills its type registry from lazy initialization with no lock. If two threads make their first WinRT calls at the same time, the registry can be corrupted for the rest of the process: every later WinRT access then fails with "There was an error during file or class initialization" (`FileFailedToInitializeException`). Make the first WinRT calls from one thread. This is an upstream defect; it is not reported yet.
+`kotlin-winrt` 0.1.0 fills its type registry from lazy initialization with no lock. If two threads make their first WinRT calls at the same time, the registry can be corrupted for the rest of the process: every later WinRT access then fails with "There was an error during file or class initialization" (`FileFailedToInitializeException`). Make the first WinRT calls from one thread. This is an upstream defect with a fix open in [kotlin-winrt#35](https://github.com/compose-fluent/kotlin-winrt/pull/35).
 
 ## What skips today
 
