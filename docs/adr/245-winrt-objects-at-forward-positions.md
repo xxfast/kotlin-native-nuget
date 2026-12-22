@@ -494,3 +494,9 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   handed Kotlin a zero handle, which ends the process; it throws `ObjectDisposedException` now. A C#
   `suspend` delegate of two or more arguments stranded the later ones when the first read threw;
   they are released (`Tier1ManagedSuspendLambdaTest`, `ReturnedLambdaOwnerTests`).
+- **Two exports handed a COM pointer over with no error slot.** Taking a pointer throws for a
+  reference Kotlin released, and a throw that escapes `@CName` ends the process. A member of a value
+  class over a plain type (`value class ClipId(val id: String)` with `fun open(): MediaSource`) kept
+  ADR-014's slotless route, and so did `__winrt_adopt_any`, which also leaked the pointer when
+  registering a projection threw. A value class member with a bound result, a C# interface included,
+  rides ADR-225's ordinary route now (`Tier1WinRTErrorSlotTest`, `HResultTests`).

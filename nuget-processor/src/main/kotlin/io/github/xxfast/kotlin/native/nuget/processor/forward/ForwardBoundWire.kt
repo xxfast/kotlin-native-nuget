@@ -692,19 +692,19 @@ internal fun kotlinWinRTTryUnbox(handle: String): String =
 /**
  * Kotlin: ADR-245 decision 5 (in), the owned COM [pointer] adopted untyped into a Kotlin `Any`
  * handle, null when the runtime yields no object. Every reached projection ([types]) is
- * registered first, so the object arrives as its projected class rather than a generic wrapper.
+ * registered first, so the object arrives as its projected class rather than a generic wrapper; a
+ * registration that throws releases the pointer, which nothing has taken yet.
  */
 internal fun kotlinWinRTAdoptAny(
   pointer: String,
   types: Collection<BridgeType.BoundInterface>,
-): List<String> {
+): String {
   val handles: String =
     types.joinToString { type -> "${type.qualifiedName}.${KotlinWinRTContract.TYPE_HANDLE}" }
-  return listOf(
-    "listOf<Any>($handles)",
-    "return ${KotlinWinRTContract.ADOPT_UNTYPED}($RAW_ADDRESS($pointer.toLong()))" +
-      "?.let { adopted -> NugetHandles.retain(adopted) }",
-  )
+  val raw = "$RAW_ADDRESS($pointer.toLong())"
+  return "(try { listOf<Any>($handles) } catch (nugetFailure: Throwable) { " +
+    "${KotlinWinRTContract.RELEASE_RAW}($raw); throw nugetFailure }).let { " +
+    "${KotlinWinRTContract.ADOPT_UNTYPED}($raw)?.let(NugetHandles::retain) }"
 }
 
 /**
@@ -730,13 +730,14 @@ internal fun csharpWinRTReadAnyArm(tryUnbox: String, dispose: String): List<Stri
 /**
  * C#: ADR-245 decision 5 (in), `WrapAnyReference`'s WinRT arm: every reached mapped class by type
  * ([mapped], as CsWinRT never makes it a projected object), then any CsWinRT object, handed to
- * [adopt] as one owned pointer. A null back means Kotlin adopted nothing.
+ * [adopt] as one owned pointer. A null back means Kotlin adopted nothing; a throw comes back in the
+ * error slot.
  */
 internal fun csharpWinRTWrapAnyArm(mapped: List<String>, adopt: String): List<String> {
-  val give = "                IntPtr adopted = $adopt(NugetWinRT.Give(value));"
   val arm: List<String> = listOf(
     "            {",
-    give,
+    "                IntPtr adopted = $adopt(NugetWinRT.Give(value), out IntPtr winrtError);",
+    "                if (winrtError != IntPtr.Zero) throw NugetErrorNative.BuildException(winrtError);",
     "                return adopted != IntPtr.Zero ? adopted : throw new " +
       "InvalidOperationException(\"Kotlin adopted no object for a WinRT value.\");",
     "            }",

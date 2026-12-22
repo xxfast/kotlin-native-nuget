@@ -78,3 +78,21 @@ object Faults {
   private const val E_BOUNDS: Int = 0x8000000B.toInt()
   private const val ERROR_INVALID_STATE: Int = 0x8007139F.toInt()
 }
+
+/**
+ * A value class over a plain type whose members hand out a WinRT object. Kotlin dropped the
+ * reference before it returned, so taking the pointer throws, after the member's own body is done.
+ */
+value class Shard(val name: String) {
+  /** `RO_E_CLOSED`, from a method. */
+  fun stream(): InMemoryRandomAccessStream = released()
+
+  /** `RO_E_CLOSED`, from a getter. */
+  val spare: InMemoryRandomAccessStream? get() = released()
+
+  private fun released(): InMemoryRandomAccessStream {
+    val stream = InMemoryRandomAccessStream()
+    stream.nativeObject.close()
+    return stream
+  }
+}

@@ -423,10 +423,10 @@ class Tier1BoundInterfacePositionTest {
   }
 
   /**
-   * A value class's members: a bound result rides the shipped no-error-slot value-class route, on
-   * the same GCHandle take a class member's result uses, nullable and not, getter and method. A
-   * bound ARGUMENT needs the ordinary route's hoisted prelude, so such a member moves there; the
-   * shipped route spells arguments inline and named a `feedableHandle` it never declared.
+   * A value class's members: a bound result and a bound argument both ride the ordinary route, not
+   * the shipped value-class one. The result needs its error slot (handing one out can throw), the
+   * argument its hoisted prelude: the shipped route spells arguments inline and named a
+   * `feedableHandle` it never declared.
    */
   @Test
   fun `a value class member binds a bound interface result and argument`() {
@@ -457,14 +457,16 @@ class Tier1BoundInterfacePositionTest {
     )
     val cs: String = result.generatedCSharp
     val take = "NugetMarshal.TakeGcHandle<global::Test.Menagerie.IFeedable>"
-    assertTrue(
-      "public global::Test.Menagerie.IFeedable Keeper() => $take(Native_Keeper(" in cs,
-      "expected the non-null method result's take:\n$cs",
-    )
-    assertTrue(
-      "public global::Test.Menagerie.IFeedable KeeperOrNull => $take(Native_GetKeeperOrNull(" in cs,
-      "expected the non-null getter's take:\n$cs",
-    )
+    listOf("Keeper()", "KeeperOrNull", "Goat", "Stray()").forEach { name ->
+      val head: String = Regex("""public global::Test\.Menagerie\.IFeedable\?? """ + Regex.escape(name))
+        .find(cs)?.value ?: error("expected `$name` in the C#:\n$cs")
+      val text: String = member(cs, head)
+      assertTrue("throw NugetErrorNative.BuildException(error);" in text, "expected a slot:\n$text")
+    }
+    listOf("Keeper()", "KeeperOrNull").forEach { name ->
+      val text: String = member(cs, "public global::Test.Menagerie.IFeedable $name")
+      assertTrue("resultGcHandle.Free();" in text, "expected the non-null result's take:\n$text")
+    }
     val goat: String = member(cs, "public global::Test.Menagerie.IFeedable? Goat")
     assertTrue(
       "return nativeResult == IntPtr.Zero ? null : $take(nativeResult);" in goat,

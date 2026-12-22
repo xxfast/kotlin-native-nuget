@@ -1329,6 +1329,13 @@ internal class ForwardCallablePlanner(
     // relative to walking every member, and `getAllSuperTypes()` is documented as expensive.
     val inherited: ForwardSupertypeMembers = ForwardSupertypeMembers.of(cls)
 
+    // ADR-225: the generic value class route's receiver, the struct itself re-wrapped in Kotlin, for
+    // a member with its own type parameters or one that needs an error slot.
+    val memberReceiver = ForwardReceiver.Value(
+      BridgeType.ValueClass(owner, underlyingType, underlyingPropertyName = underlyingPropName),
+      name = "value",
+    )
+
     return buildList {
       addAll(
         valueClassConstructorEntries(
@@ -1341,13 +1348,9 @@ internal class ForwardCallablePlanner(
         )
       )
       addAll(
-        valueClassPropertyEntries(cls, owner, prefix, underlyingPropName, receiver, inherited),
-      )
-      // ADR-225: a member with its own type parameters takes the generic value class route, whose
-      // receiver is the struct itself, re-wrapped in Kotlin.
-      val memberReceiver = ForwardReceiver.Value(
-        BridgeType.ValueClass(owner, underlyingType, underlyingPropertyName = underlyingPropName),
-        name = "value",
+        valueClassPropertyEntries(
+          cls, owner, prefix, underlyingPropName, receiver, memberReceiver, inherited,
+        ),
       )
       addAll(valueClassMethodEntries(cls, owner, prefix, receiver, memberReceiver, inherited))
       addAll(valueClassBoxingEntries(cls, owner, prefix))
@@ -1708,6 +1711,7 @@ internal class ForwardCallablePlanner(
     prefix: String,
     underlyingPropName: String,
     receiver: ForwardReceiver,
+    memberReceiver: ForwardReceiver.Value,
     inherited: ForwardSupertypeMembers,
   ): List<ForwardCallableCatalogEntry> = cls.getAllPlainProperties()
     .filter { it.getVisibility() == Visibility.PUBLIC }
@@ -1733,13 +1737,30 @@ internal class ForwardCallablePlanner(
           "$owner.$name", ForwardPlanSkipReason.FLOW_PROTOCOL, node = prop,
         )
       }
+      val result: BridgeType = classifier.classify(prop.type.resolve())
+      if (result.boundInterfaceComponents().isNotEmpty()) {
+        return@map planOrSkip(
+          symbol = "$owner.$name",
+          publicName = prop.csharpMemberName(),
+          exportName = "${prefix}_get_$name",
+          receiver = memberReceiver,
+          parameters = emptyList(),
+          result = result,
+          origin = ForwardCallableOrigin.VALUE_CLASS_MEMBER,
+          target = owner,
+          valueClassProperty = true,
+          member = name,
+          node = prop,
+          doc = prop.forwardKdoc(expects),
+        ).withValueClassConstruction(owner)
+      }
       planOrSkip(
         symbol = "$owner.$name",
         publicName = prop.csharpMemberName(),
         exportName = "${prefix}_get_$name",
         receiver = receiver,
         parameters = emptyList(),
-        result = classifier.classify(prop.type.resolve()),
+        result = result,
         origin = ForwardCallableOrigin.VALUE_CLASS,
         target = owner,
         includeError = false,
@@ -1820,10 +1841,15 @@ internal class ForwardCallablePlanner(
         val takesPrelude: Boolean = method.parameters.any { parameter ->
           classifier.classifyParameter(parameter.type.resolve()).needsCallScopedHandle()
         }
+        // ADR-245 amendment: taking a bound result's pointer or `GCHandle` can throw (a reference Kotlin
+        // closed), which has to reach C# through that same slot.
+        val handsOutBound: Boolean = method.returnType?.resolve()?.let(classifier::classifyResult)
+          ?.boundInterfaceComponents().orEmpty().isNotEmpty()
         if (structuralReason != null) {
           ForwardCallableCatalogEntry.Skipped(symbol, structuralReason, node = method)
         } else if (
-          method.typeParameters.isNotEmpty() || method.isMemberExtension() || takesPrelude
+          method.typeParameters.isNotEmpty() || method.isMemberExtension() || takesPrelude ||
+          handsOutBound
         ) {
           // ADR-225: a member's own `T` rides ADR-197's boxed wire on the ordinary route, which
           // the shipped no-error-slot value-class emitter has no result arm for.
