@@ -463,7 +463,15 @@ The class has to expose the interface on its COM vtable. A parameterless `[WinRT
 
 If Kotlin is handed a C# object that does not implement the interface, the call throws an `InvalidCastException` in C# (`E_NOINTERFACE`, with the Kotlin exception attached) instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released.
 
-Kotlin may keep a C# implementation it was given, so each crossing holds one COM reference, owned by the Kotlin wrapper, until Kotlin's garbage collector runs.
+Kotlin may keep a C# implementation it was given, so the Kotlin wrapper holds one COM reference until Kotlin's garbage collector runs. While Kotlin holds the wrapper, the same object crossing again at the same interface is the same Kotlin value, so `Set.contains`, `Map.get` and an `add`/`remove` pair find it:
+
+```C#
+IBuffer bowl = new Windows.Storage.Streams.Buffer(8);
+doorbell.AddBowl(bowl);
+doorbell.RemoveBowl(bowl);        // finds the bowl it stored
+```
+
+Identity is per declared type. An object that crosses as `IBuffer` and again as `Buffer` is two Kotlin values, and so is one your Kotlin code also got from a WinRT API itself.
 
 At an `Any` position a Kotlin implementation arrives in C# as a Kotlin object, not as the interface, while a projected object arrives as its projected class.
 
@@ -524,7 +532,7 @@ Limits:
 - `admit(...)` or `include(...)` of a `kotlin-winrt` package never wraps a WinRT type: the declaration is declined with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`, and it still crosses as its CsWinRT type. Drop the entry that names it.
 - A class of yours that subclasses a runtime class, or implements `IWinRTObject`, skips with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`. Expose it as the projected class (`val fancy: Button`), and C# gets your object as that class, or expose a plain Kotlin class instead.
 - A value class over a runtime class crosses inside a `List` but not at `suspend`, `Flow`, `Result` or `Any` yet; the member skips.
-- A bound C# interface on the GCHandle wire has no equality across crossings: a C# object that crosses into Kotlin twice is two unequal Kotlin proxies, so `Set.contains` and `Map.get` on a crossed key miss. Compare by a domain key, as `Granary.isHoused` does by name. The COM wire, where a `kotlin-winrt` object matches, is not affected. See [the bridgeable subset](bridgeable-subset.md#bound-interface-identity).
+- A bound C# interface on the GCHandle wire has no equality across crossings: a C# object that crosses into Kotlin twice is two unequal Kotlin proxies, so `Set.contains` and `Map.get` on a crossed key miss. Compare by a domain key, as `Granary.isHoused` does by name. A `kotlin-winrt` object is not affected. See [the bridgeable subset](bridgeable-subset.md#bound-interface-identity).
 - Under a single Windows producer, an interface whose members are all WinRT stays as an empty
   interface on the `net10.0` floor.
 - A member over a Windows SDK type that a C# projection lacks skips; see [Types your C# cannot name](#types-your-c-cannot-name) for the two reasons and their limits.

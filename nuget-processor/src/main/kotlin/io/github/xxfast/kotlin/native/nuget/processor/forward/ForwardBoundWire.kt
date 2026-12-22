@@ -9,10 +9,13 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContrac
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.DETACH
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.FIND_OBJECT
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.IID
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.IID_UNKNOWN
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RAW_ADDRESS
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RELEASE_RAW
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RESOLVE_PROXY
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.TO_COM_PTR
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.UNKNOWN_REFERENCE
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.WINRT_OBJECT
 
 /*
  * The one place a bound C# interface's wire is spelled (ADR-088, ADR-136, ADR-245). Every C#
@@ -366,15 +369,21 @@ internal fun BridgeType.BoundInterface.valueExpression(handle: String): String =
   is BoundWire.Com -> when (wire.kind) {
     ComKind.RUNTIME_CLASS, ComKind.MAPPED_CLASS ->
       "$qualifiedName.wrap($ACQUIRE_BORROWED($RAW_ADDRESS($handle.toLong()))!!)"
-    // Kotlin's own object comes back as itself (a CCW's original, or a projected object already
-    // wrapped); anything else is the projection over its own queried reference. Both borrow, so
-    // the transferred reference is still owed.
-    ComKind.INTERFACE ->
-      "($FIND_OBJECT($RAW_ADDRESS($handle.toLong()), $qualifiedName::class) ?: " +
-        "$qualifiedName.wrap($ACQUIRE_INTERFACE(" +
+    // The proxy Kotlin still holds for the object comes first. Then Kotlin's own object comes back
+    // as itself (a CCW's original, or a projected object already wrapped); anything else is the
+    // projection over its own queried reference. All borrow, so the transferred reference is still
+    // owed.
+    ComKind.INTERFACE -> {
+      val borrowed: String =
         "$UNKNOWN_REFERENCE($TO_COM_PTR($RAW_ADDRESS($handle.toLong())), " +
-        "preventReleaseOnDispose = true), " +
-        "$qualifiedName.$IID)))"
+          "preventReleaseOnDispose = true)"
+      "$RESOLVE_PROXY(" +
+        "$ACQUIRE_INTERFACE($borrowed, $IID_UNKNOWN).use { nugetIdentity -> " +
+        "nugetIdentity.pointer.value }, $qualifiedName::class, " +
+        "{ nugetProxy -> (nugetProxy as? $WINRT_OBJECT)?.nativeObject?.isDisposed == false }) { " +
+        "$FIND_OBJECT($RAW_ADDRESS($handle.toLong()), $qualifiedName::class) ?: " +
+        "$qualifiedName.wrap($ACQUIRE_INTERFACE($borrowed, $qualifiedName.$IID)) }"
+    }
   }
 }
 
