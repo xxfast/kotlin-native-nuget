@@ -227,6 +227,8 @@ pack-only host is a supported shape.</p>
   original producer and transferred as its `build/nuget-runtimes` tree.
 - `prebuiltRuntimes` pointing at, or inside, `build/nuget-runtimes` fails fast, because
   `packNuget` rewrites that tree on every run. Download the other host's artifact elsewhere.
+- `prebuiltRuntimes` may name a directory that isn't there yet: `check` runs without it, and
+  `packNuget` fails until it exists.
 - `nugetStageInterop` (which `check` and `packNuget` both run) compares each RID's native contract and generated C# source with one baseline before
   writing the package. A mismatch fails with the differing ABI symbols or C# token context; align
   the exported declarations or publish the incompatible targets in separate packages.
@@ -416,7 +418,7 @@ nuget {
 }
 ```
 
-With neither, `nugetStageInterop` fails and names both options. A DSL value below the resolved projection's build logs a warning, because consumers on that build would compile members built against a newer SDK.
+With neither, `nugetStageInterop` fails and names both options, once a public member names a WinRT type. A module that only has `kotlin-winrt` on its classpath needs neither. A DSL value below the resolved projection's build logs a warning, because consumers on that build would compile members built against a newer SDK.
 
 What a consumer sees:
 
@@ -425,6 +427,7 @@ What a consumer sees:
 
 Limits today:
 
+- Every host that builds the package has to declare `mingwX64`, and disable its link task where the binary arrives through `prebuiltRuntimes`. A host without the target generates no markers, so its output can't be compared and `nugetStageInterop` says so.
 - A declaration that names a `kotlin-winrt` type gates on its own, even inside a class every target exports, and even when `mingwX64` is the only target. A Windows-only member with no WinRT type inside a class every target exports still fails the pack.
 - The API is experimental and outside the stability guarantee.
 

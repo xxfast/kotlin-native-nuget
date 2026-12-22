@@ -8,7 +8,6 @@ import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
@@ -40,16 +39,18 @@ public abstract class NugetStageInteropTask : DefaultTask() {
   @get:InputFiles
   public abstract val generatedCsDirs: ConfigurableFileCollection
 
+  // `InputFiles`, so a directory that isn't there is no input rather than a failure: `check` runs
+  // this task on machines that never download the other host's tree. `packNuget` still requires it.
   @get:Optional
-  @get:InputDirectory
+  @get:InputFiles
   public abstract val prebuiltRuntimesDir: DirectoryProperty
 
   // ADR-246 decision 1: the module's mingwX64 classpath resolves kotlin-winrt.
   @get:Input
   public abstract val winrtSuperset: Property<Boolean>
 
-  // ADR-246 decision 4: `<B>` of the gate is this DSL value, else [projectionSdkBuild]; neither is
-  // a configuration error under [winrtSuperset].
+  // ADR-246 decision 4: `<B>` of the gate is this DSL value, else [projectionSdkBuild]; with
+  // neither, the task fails once something is gated.
   @get:Optional
   @get:Input
   public abstract val minWindowsSdkBuild: Property<Int>
@@ -90,8 +91,8 @@ public abstract class NugetStageInteropTask : DefaultTask() {
     dir.deleteRecursively()
     dir.mkdirs()
     val locals: Map<String, String> = localContractDirs.get()
-    val producers: List<ForwardPackageProducer> =
-      forwardPackageProducers(locals, locals, prebuiltRuntimesDir.orNull?.asFile)
+    val prebuilt: File? = prebuiltRuntimesDir.orNull?.asFile?.takeIf { dir -> dir.isDirectory }
+    val producers: List<ForwardPackageProducer> = forwardPackageProducers(locals, locals, prebuilt)
     val generated: List<File> = generatedCsFiles(generatedCsDirs.files)
     val common: List<File> = generated.filter { producers.isEmpty() || it.name != INTEROP_FILE }
     common.forEach { file -> file.copyTo(File(dir, file.name), overwrite = true) }

@@ -28,6 +28,26 @@ Uri origin = clip.Origin;                  // Windows.Foundation.Uri crosses as 
 
 - Depend on the projection from the `mingwX64` source set only. The plugin detects `kotlin-winrt`
   on the `mingwX64` compile classpath and turns the Windows support on for that module.
+
+  ```kotlin
+  kotlin {
+    mingwX64 { binaries { sharedLib() } }
+
+    sourceSets {
+      mingwX64Main.dependencies {
+        implementation("io.github.compose-fluent:winrt-projections-windows-sdk:10.0.19041.0")
+      }
+    }
+  }
+  ```
+
+- Give the link memory. Linking the whole Windows SDK projection into a RELEASE library, which is
+  what `packNuget` picks when both exist, took about 10 minutes and a 20 GB Gradle heap here, and
+  8 GB never finished. Set `org.gradle.jvmargs=-Xmx20g`, or declare
+  `sharedLib(listOf(NativeBuildType.DEBUG))`, which links in about 3 minutes at 8 GB.
+- Declare `mingwX64` on every host that builds the package, even one that only packs a prebuilt
+  Windows binary. The markers that let the hosts' output differ are generated only where that target
+  is declared.
 - Keep `mavenCentral()` (or another repository that serves `kotlinx-metadata-klib` 0.0.6) in the
   build's repositories. The plugin resolves the metadata reader from there when it reads the
   projection's type names ([`nugetExtractWinRTNames`](gradle-tasks.md#nugetextractwinrtnames)).

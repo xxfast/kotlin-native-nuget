@@ -103,7 +103,7 @@ Keys are one word; whitespace inside a key is dropped. The shared helpers span t
 
 1. **The DSL**, `nuget { winrt { minWindowsSdkBuild = 19041 } }`, under `@ExperimentalNugetWinRTApi` (a `RequiresOptIn(level = ERROR)` annotation; `winrt { }` needs `@OptIn` or `@file:OptIn`). If a projection version is also resolved and the DSL value is lower, a warning names both (the consumer would compile members against an SDK it may not have).
 2. **The resolved projection**: the version `10.0.<B>.0` of `winrt-projections-windows-sdk` or its `-mingwx64` module on the `mingwX64` classpath.
-3. **Neither**: a configuration error at `nugetStageInterop` naming both ways out.
+3. **Neither**: a configuration error at `nugetStageInterop` naming both ways out, once something is gated (amended 2026-12-23: a module that only has `winrt-runtime` on its classpath, usually through another library, was refused too).
 
 `<B>` must be at least 10240 (the first Windows 10 build); a lower value fails staging. A `<B>` the .NET SDK does not know as a Windows TFM fails branch 2 of the pre-pack compile. **Inferred**: that the error is `NETSDK1140` or similar; the compile failing is what matters.
 
@@ -157,3 +157,18 @@ Branches 2 and 3 each run in their own directory (`obj/` never shared), add `Ena
 - `ForwardAbi.json` keeps schema 1. Every producer of a superset module carries markers; a markerless producer is refused with the rebuild message.
 - A `net10.0` consumer on Windows sees only common members; the docs name the minimum `-windows` TFM.
 - The pre-pack compile runs three times for a gated package; branch 3 needs network, and degrades to a warning offline unless strict.
+
+## Amendment (2026-12-23): what a second read of the slices found
+
+Each entry is a defect in the merged slices, with the test that now holds it.
+
+- **Two build failures for modules with no `kotlin-winrt`.** `nugetStageInterop` took
+  `prebuiltRuntimes` as an `@InputDirectory`, and `check` runs that task, so the documented snippet
+  failed `check` on every machine that hadn't downloaded the other host's tree. And
+  `nugetExtractWinRTNames` declared the metadata reader unconditionally: its `onlyIf` skipped the
+  task, but storing a configuration cache entry resolves the collection first, so any `mingwX64`
+  module needed a repository that serves `kotlinx-metadata-klib` (`NugetStageInteropTaskTest`,
+  `NugetWinRTNameTableTest`).
+- **A leg that doesn't declare `mingwX64`.** It generates no markers, so packing beside a Windows
+  producer reported either a C# token difference at the first marker or "rebuild the producer",
+  which never helps. Both name the missing target now (`InteropGateTest`).
