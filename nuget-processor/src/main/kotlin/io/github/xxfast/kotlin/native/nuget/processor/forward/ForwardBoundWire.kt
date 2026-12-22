@@ -413,6 +413,14 @@ internal fun BridgeType.BoundInterface.kotlinTakeExpression(handle: String): Str
   }
 
 /**
+ * Whether an export reads this bound input after the others. A COM read can throw, and what is owed
+ * for the pointers behind it is released there; a `GCHandle` is freed only by its own read, which
+ * cannot throw, so it goes first.
+ */
+internal fun BridgeType.readsLast(): Boolean =
+  (unwrapNullable() as? BridgeType.BoundInterface)?.wire is BoundWire.Com
+
+/**
  * Kotlin: [body] with every received bound pointer in [received] (the slot name to its type,
  * nullable included) released in one `finally` after it, success or not. [body] unchanged when no
  * wire owes a release, so a GCHandle-only export keeps its text byte for byte.
