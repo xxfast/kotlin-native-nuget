@@ -1457,6 +1457,7 @@ internal fun translate(
       // Every exception root's handle constructor reads a snapshot, arms or not.
       envelopeEntry = context.symbols.throwableEnvelopeExport()
         .takeIf { exceptionTypes.isNotEmpty() },
+      hresults = context.winrtSuperset || context.winrtNames != null,
     ),
   )
   if (tracker.needsFlow || hotFlows) {

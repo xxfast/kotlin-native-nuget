@@ -1037,6 +1037,9 @@ internal data class CirErrorHelper(
   // a Kotlin handle over one into its ADR-107 envelope (null when [exported] is empty).
   val exported: List<CirExportedException> = emptyList(),
   val envelopeEntry: String? = null,
+  // ADR-245 decision 7: some target of this module sees `kotlin-winrt`, so a failure can arrive
+  // keyed by its `HRESULT`. Every producer of the package renders the table then, WinRT or not.
+  val hresults: Boolean = false,
 ) : CirDeclaration
 
 /**
