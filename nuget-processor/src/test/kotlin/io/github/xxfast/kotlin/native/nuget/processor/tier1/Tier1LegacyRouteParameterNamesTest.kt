@@ -169,7 +169,8 @@ class Tier1LegacyRouteParameterNamesTest {
   fun `the mutable state flow route renames a parameter that shadows the error slot`() {
     assertContains(
       generated,
-      "private static extern IntPtr Native_State(NugetKotlinHandle handle, int error_);",
+      "private static extern IntPtr Native_State(NugetKotlinHandle handle, int error_, " +
+          "out IntPtr error);",
     )
     assertContains(
       generated,
@@ -177,7 +178,11 @@ class Tier1LegacyRouteParameterNamesTest {
           "out IntPtr error);",
     )
     assertContains(generated, "public KotlinMutableStateFlow<int> State(int error_)")
-    assertContains(generated, "IntPtr flow = Native_State(_handle, error_);")
+    assertContains(
+      generated,
+      "IntPtr flow = NugetErrorNative.Check(Native_State(_handle, error_, out IntPtr error), " +
+          "error);",
+    )
     assertContains(generated, "var owned = new NugetKotlinHandle(flow);")
     assertContains(generated, "() => NugetStateFlowNative.Value(owned),")
     assertContains(generated, "Native_StateSetValue(owned, v, out IntPtr error);")

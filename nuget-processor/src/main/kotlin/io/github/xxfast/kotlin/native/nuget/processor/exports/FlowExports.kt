@@ -284,10 +284,12 @@ internal fun FileSpec.Builder.addFlowPropertyExports(
       FunSpec.builder("export_${prefix}_get_${propName}_flow")
         .addAnnotation(cNameAnnotation("${prefix}_get_${propName}_flow", ownedBy(prop)))
         .addParameter("handle", cOpaquePointer)
+        .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
         .returns(cOpaquePointer.copy(nullable = true))
-        .addCode(
-          "return (handle.asStableRef<$qualifiedName>().get().$propCall as Any?)" +
-            "?.let { NugetHandles.retain(it) }\n",
+        .addGuardedReturn(
+          "(handle.asStableRef<$qualifiedName>().get().$propCall as Any?)" +
+            "?.let { NugetHandles.retain(it) }",
+          "null",
         )
         .build(),
     )
@@ -312,14 +314,17 @@ internal fun FileSpec.Builder.addFlowPropertyExports(
         .addAnnotation(cNameAnnotation("${prefix}_set_${propName}", ownedBy(prop)))
         .addParameter("handle", cOpaquePointer)
         .addParameter("value", cOpaquePointer.copy(nullable = true))
-        .addCode("handle.asStableRef<$qualifiedName>().get().$propCall = $read\n")
+        .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
+        .addCode(
+          guardedFlowAssignment(read, "handle.asStableRef<$qualifiedName>().get().$propCall"),
+        )
         .build(),
     )
     // ADR-233 amendment: a flow made in C# wraps no Kotlin flow, so a cold `var` takes it through
     // ADR-210's `flowForKotlin` seam instead, one `GetAsyncEnumerator` per Kotlin `collect`.
     val source: BridgeType.FlowSource? = prop.flowSetterSource(classifier)
     if (source != null) {
-      val taken: MutableSet<String> = mutableSetOf("handle")
+      val taken: MutableSet<String> = mutableSetOf("handle", "errorOut")
       val slots: ForwardAsyncSlots = mintAsyncSlots(listOf("value" to ForwardAsyncKind.FLOW)) { base ->
         freshName(base, taken).also { taken += it }
       }.single()!!
@@ -330,7 +335,10 @@ internal fun FileSpec.Builder.addFlowPropertyExports(
       val flow: String = flowSourceExpression("value", source, slots)
       addFunction(
         function
-          .addCode("handle.asStableRef<$qualifiedName>().get().$propCall = %L\n", flow)
+          .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
+          .addCode(
+            guardedFlowAssignment(flow, "handle.asStableRef<$qualifiedName>().get().$propCall"),
+          )
           .build(),
       )
     }
@@ -343,23 +351,20 @@ internal fun FileSpec.Builder.addFlowPropertyExports(
 
   if (isStateFlowProperty) {
     // ADR-065: synchronous `_value` export -- boxes `stateFlow.value as Any` into a StableRef,
-    // structurally identical to a single onNext emission. No errorOut: StateFlow.value cannot
-    // throw (a deliberate narrowing of ADR-030's wrap-all-property-getters policy).
-    // ADR-067: a nullable element or nullable member widens the return to `COpaquePointer?` and
-    // guards the box with `if (v != null) … else null`.
+    // structurally identical to a single onNext emission. `StateFlow.value` cannot throw, but the
+    // getter that answers the flow can, so it carries ADR-030's error slot like every other read.
+    // ADR-067: a nullable element or nullable member guards the box with `if (v != null) … else
+    // null`.
     addFunction(
       FunSpec.builder("export_${prefix}_get_${propName}_value")
         .addAnnotation(cNameAnnotation("${prefix}_get_${propName}_value", ownedBy(prop)))
         .addParameter("handle", cOpaquePointer)
-        .returns(
-          if (elementNullable || memberNullable) cOpaquePointer.copy(nullable = true)
-          else cOpaquePointer
-        )
-        .addCode(
-          buildStateFlowValuePropertyBody(
-            qualifiedName, propCall, elementNullable, memberNullable, flowElementCollection,
-            flowElementEnvelope, classifier.legacyFlowElementWire(propTypeResolved),
-          ),
+        .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
+        .returns(cOpaquePointer.copy(nullable = true))
+        .addCode("val obj = handle.asStableRef<$qualifiedName>().get()\n")
+        .addStateFlowValueReturn(
+          "obj.$propCall", elementNullable, memberNullable, flowElementCollection,
+          flowElementEnvelope, classifier.legacyFlowElementWire(propTypeResolved),
         )
         .build()
     )
@@ -400,8 +405,10 @@ internal fun FileSpec.Builder.addFlowPropertyExports(
       FunSpec.builder("export_${prefix}_get_${propName}_has_value")
         .addAnnotation(cNameAnnotation("${prefix}_get_${propName}_has_value", ownedBy(prop)))
         .addParameter("handle", cOpaquePointer)
+        .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
         .returns(Boolean::class)
-        .addCode(buildFlowHasValuePropertyBody(qualifiedName, propCall))
+        .addCode("val obj = handle.asStableRef<$qualifiedName>().get()\n")
+        .addGuardedReturn("obj.$propCall != null", "false")
         .build()
     )
   }
@@ -564,6 +571,11 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     }
   }
 
+  // ADR-030: every synchronous export below runs the member, which can throw before it has a flow.
+  // The slot moves off a user parameter spelled `errorOut`, as the fixed slots do.
+  val errorOut: String = freshName("errorOut", method.legacyParameterNames().toMutableSet())
+  val receiverRead = "val ${names.obj} = handle.asStableRef<$qualifiedName>().get()\n"
+
   // ADR-209: a writable `MutableSharedFlow<T>` return is HELD for ADR-071's reason: one acquire,
   // then the acquired flow's own `_collect` and the flow-keyed shared seams.
   if (method.returnsHeldMutableSharedFlow()) {
@@ -573,11 +585,13 @@ internal fun FileSpec.Builder.addFlowMethodExports(
       .addParameter("handle", cOpaquePointer)
     acquireBuilder.addFlowParameters()
     acquireBuilder
-      .returns(cOpaquePointer.copy(nullable = memberNullable))
-      .addCode(
-        buildSharedFlowAcquireMethodBody(
-          qualifiedName, call, paramPrelude, names.obj, memberNullable,
-        ),
+      .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
+      .returns(cOpaquePointer.copy(nullable = true))
+      .addCode(receiverRead)
+      .addGuardedReturn(
+        if (memberNullable) "$call?.let { flow -> NugetHandles.retain(flow) }"
+        else "NugetHandles.retain($call)",
+        "null", errorOut = errorOut, prelude = paramPrelude,
       )
     addFunction(
       acquireBuilder.build().staticReceived(slots).flowTrampolined(trampoline, qualifiedName),
@@ -601,15 +615,15 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     acquireBuilder.addFlowParameters()
 
     acquireBuilder
-      .returns(cOpaquePointer)
-      .addCode(
-        buildStateFlowAcquireMethodBody(qualifiedName, call, paramPrelude, names.obj)
+      .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
+      .returns(cOpaquePointer.copy(nullable = true))
+      .addCode(receiverRead)
+      .addGuardedReturn(
+        "NugetHandles.retain($call as Any)", "null", errorOut = errorOut, prelude = paramPrelude,
       )
 
     addFunction(
-
       acquireBuilder.build().staticReceived(slots).flowTrampolined(trampoline, qualifiedName),
-
     )
     addHeldStateFlowSetValueExport(stem, method, flowElementType)
     addHeldStateFlowCompareAndSetExport(stem, method, flowElementType)
@@ -644,7 +658,6 @@ internal fun FileSpec.Builder.addFlowMethodExports(
   // ADR-233 amendment: the re-invoked return's own handle, keyed like the collect, which its C#
   // wrapper mints when it is handed back to Kotlin (a C#-implemented slot or a `var` flow setter).
   if (method.mintsFlowHandle(classifier)) {
-    val errorOut: String = freshName("errorOut", method.legacyParameterNames().toMutableSet())
     val mintBuilder: FunSpec.Builder = FunSpec
       .builder("export_${stem}_flow")
       .addAnnotation(cNameAnnotation("${stem}_flow", ownedBy(method)))
@@ -653,7 +666,7 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     mintBuilder
       .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addCode("val ${names.obj} = handle.asStableRef<$qualifiedName>().get()\n")
+      .addCode(receiverRead)
       .addGuardedReturn(
         "($call as Any?)?.let { NugetHandles.retain(it) }", "null", errorOut = errorOut,
         prelude = paramPrelude,
@@ -668,8 +681,6 @@ internal fun FileSpec.Builder.addFlowMethodExports(
   // ADR-209: a re-invoked SharedFlow return's `ReplayCache`, keyed like the collect: the owner and
   // the method's own arguments, the method re-run per read.
   if (sharedFlowSurface(returnType) != SharedFlowSurface.NONE) {
-    // The error slot moves off a user parameter spelled `errorOut`, as the fixed slots do.
-    val errorOut: String = freshName("errorOut", method.legacyParameterNames().toMutableSet())
     val replayBuilder: FunSpec.Builder = FunSpec
       .builder("export_${stem}_replay_cache")
       .addAnnotation(cNameAnnotation("${stem}_replay_cache", ownedBy(method)))
@@ -683,7 +694,7 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     replayBuilder
       .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addCode("val ${names.obj} = handle.asStableRef<$qualifiedName>().get()\n")
+      .addCode(receiverRead)
       .addGuardedReturn(
         classifier.replayCacheExpression(flow, requireNotNull(returnType)), "null",
         errorOut = errorOut, prelude = paramPrelude,
@@ -694,10 +705,10 @@ internal fun FileSpec.Builder.addFlowMethodExports(
   }
 
   if (isStateFlowMethod) {
-    // ADR-065: sibling synchronous `_value` export -- handle + the method's own parameters,
-    // no scope/callbacks/errorOut (StateFlow.value cannot throw).
-    // ADR-067: a nullable element or nullable member widens the return to `COpaquePointer?` and
-    // guards the box with `if (v != null) … else null`.
+    // ADR-065: sibling synchronous `_value` export -- handle + the method's own parameters, no
+    // scope or callbacks. `StateFlow.value` cannot throw; the method that answers the flow can.
+    // ADR-067: a nullable element or nullable member guards the box with `if (v != null) … else
+    // null`.
     val valueBuilder: FunSpec.Builder = FunSpec
       .builder("export_${stem}_value")
       .addAnnotation(cNameAnnotation("${stem}_value", ownedBy(method)))
@@ -706,22 +717,16 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     valueBuilder.addFlowParameters()
 
     valueBuilder
-      .returns(
-        if (elementNullable || memberNullable) cOpaquePointer.copy(nullable = true)
-        else cOpaquePointer
-      )
-      .addCode(
-        buildStateFlowValueMethodBody(
-          qualifiedName, call, paramPrelude, elementNullable, memberNullable,
-          flowElementCollection, names.obj, flowElementEnvelope,
-          classifier.legacyFlowElementWire(returnType),
-        )
+      .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
+      .returns(cOpaquePointer.copy(nullable = true))
+      .addCode(receiverRead)
+      .addStateFlowValueReturn(
+        call, elementNullable, memberNullable, flowElementCollection, flowElementEnvelope,
+        classifier.legacyFlowElementWire(returnType), errorOut, paramPrelude,
       )
 
     addFunction(
-
       valueBuilder.build().staticReceived(slots).flowTrampolined(trampoline, qualifiedName),
-
     )
 
     // ADR-071 (2026-09-11): the settable half of a function return no longer lands here. A
@@ -742,15 +747,13 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     hasValueBuilder.addFlowParameters()
 
     hasValueBuilder
+      .addParameter(errorOut, cOpaquePointer.copy(nullable = true))
       .returns(Boolean::class)
-      .addCode(
-        buildFlowHasValueMethodBody(qualifiedName, call, paramPrelude, names.obj)
-      )
+      .addCode(receiverRead)
+      .addGuardedReturn("$call != null", "false", errorOut = errorOut, prelude = paramPrelude)
 
     addFunction(
-
       hasValueBuilder.build().staticReceived(slots).flowTrampolined(trampoline, qualifiedName),
-
     )
   }
 }
@@ -859,58 +862,37 @@ private fun buildFlowMethodCollectBody(
   appendGuardedLaunch(paramPrelude, launch, collected, names)
 }
 
-// ADR-065: the `_value` export body -- boxes `stateFlow.value as Any` into a StableRef, byte-for-
-// byte the same shape as a single onNext emission above. No errorOut: StateFlow.value cannot throw.
-// ADR-067: a nullable element or nullable member instead reads the value into a local and only
-// boxes it when non-null, returning `null` (a widened `COpaquePointer?`) otherwise.
-private fun buildStateFlowValuePropertyBody(
-  qualifiedName: String,
-  propName: String,
-  elementNullable: Boolean = false,
-  memberNullable: Boolean = false,
+/**
+ * ADR-065: the `_value` export's return -- [flow]'s `.value` boxed into a StableRef, the same shape
+ * as a single onNext emission above, behind the error slot [flow] itself can fill.
+ * ADR-067: a nullable element or nullable member instead reads the value into a local and only
+ * boxes it when non-null, returning `null` otherwise.
+ */
+private fun FunSpec.Builder.addStateFlowValueReturn(
+  // The property read or the member call that answers the flow.
+  flow: String,
+  elementNullable: Boolean,
+  memberNullable: Boolean,
   elementCollection: BridgeType.Collection?,
-  envelope: Boolean = false,
+  envelope: Boolean,
   // ADR-240: a wire element's `.value` leaves on its result wire.
-  wire: ForwardLegacyFlowElementShape.Wire? = null,
-): String = buildString {
-  appendLine("val obj = handle.asStableRef<$qualifiedName>().get()")
+  wire: ForwardLegacyFlowElementShape.Wire?,
+  errorOut: String = "errorOut",
+  prelude: String = "",
+): FunSpec.Builder {
   if (!elementNullable && !memberNullable) {
-    val read: String = flowValueExpression("obj.$propName.value", elementCollection)
+    val read: String = flowValueExpression("$flow.value", elementCollection)
     val box: String =
       wire?.let { "${it.legacyWireBox(read)} as Any" } ?: stateFlowBox(read, envelope)
-    append("return NugetHandles.retain($box)")
-  } else {
-    appendLine("val v = obj.${memberAccessor(propName, memberNullable)}.value")
-    val box: String =
-      wire?.legacyWireBox("v") ?: stateFlowNullableBox(envelope, elementCollection)
-    append("return if (v != null) NugetHandles.retain($box) else null")
+    return addGuardedReturn(
+      "NugetHandles.retain($box)", "null", errorOut = errorOut, prelude = prelude,
+    )
   }
-}
-
-private fun buildStateFlowValueMethodBody(
-  qualifiedName: String,
-  call: String,
-  paramPrelude: String,
-  elementNullable: Boolean = false,
-  memberNullable: Boolean = false,
-  elementCollection: BridgeType.Collection?,
-  obj: String,
-  envelope: Boolean = false,
-  wire: ForwardLegacyFlowElementShape.Wire? = null,
-): String = buildString {
-  appendLine("val $obj = handle.asStableRef<$qualifiedName>().get()")
-  append(paramPrelude)
-  if (!elementNullable && !memberNullable) {
-    val read: String = flowValueExpression("$call.value", elementCollection)
-    val box: String =
-      wire?.let { "${it.legacyWireBox(read)} as Any" } ?: stateFlowBox(read, envelope)
-    append("return NugetHandles.retain($box)")
-  } else {
-    appendLine("val v = ${memberAccessor(call, memberNullable)}.value")
-    val box: String =
-      wire?.legacyWireBox("v") ?: stateFlowNullableBox(envelope, elementCollection)
-    append("return if (v != null) NugetHandles.retain($box) else null")
-  }
+  val box: String = wire?.legacyWireBox("v") ?: stateFlowNullableBox(envelope, elementCollection)
+  return addGuardedReturn(
+    "if (v != null) NugetHandles.retain($box) else null", "null", errorOut = errorOut,
+    prelude = prelude + "val v = ${memberAccessor(flow, memberNullable)}.value\n",
+  )
 }
 
 // ADR-201 amendment: what a `_value` read boxes: the ADR-107 envelope for a Throwable element,
@@ -921,28 +903,6 @@ private fun stateFlowBox(read: String, envelope: Boolean): String =
 // A collection element, nullable or under a nullable member, leaves projected as a non-null one.
 private fun stateFlowNullableBox(envelope: Boolean, collection: BridgeType.Collection?): String =
   if (envelope) "buildError(v, ::nugetMappedType)" else flowValueExpression("v", collection)
-
-// ADR-067: nullable-member presence probe -- backs the C# `_has_value` two-call pattern. A pure,
-// idempotent read of a `val`/getter-backed Flow or StateFlow reference; safe to call before
-// subscribing.
-private fun buildFlowHasValuePropertyBody(
-  qualifiedName: String,
-  propName: String,
-): String = buildString {
-  appendLine("val obj = handle.asStableRef<$qualifiedName>().get()")
-  append("return obj.$propName != null")
-}
-
-private fun buildFlowHasValueMethodBody(
-  qualifiedName: String,
-  call: String,
-  paramPrelude: String,
-  obj: String,
-): String = buildString {
-  appendLine("val $obj = handle.asStableRef<$qualifiedName>().get()")
-  append(paramPrelude)
-  append("return $call != null")
-}
 
 /**
  * ADR-071: the settable `.Value` write seam's Kotlin parameters (in order, after the receiver
@@ -1186,23 +1146,6 @@ private fun buildStateFlowSetValuePropertyBody(
   appendLine("    )")
   appendLine("  }")
   append("}")
-}
-
-/**
- * ADR-071 (2026-09-11): the held route's acquire body. The function is invoked exactly once per
- * C# call and its flow is handed back as that flow's own handle, minted through the generated
- * `NugetHandles` table (never a bare `StableRef.create`, which would leave ADR-120's live-handle
- * accounting blind to it). The C# wrapper owns that handle and frees it in `Dispose()`.
- */
-private fun buildStateFlowAcquireMethodBody(
-  qualifiedName: String,
-  call: String,
-  paramPrelude: String,
-  obj: String,
-): String = buildString {
-  appendLine("val $obj = handle.asStableRef<$qualifiedName>().get()")
-  append(paramPrelude)
-  append("return NugetHandles.retain($call as Any)")
 }
 
 /**
@@ -1501,26 +1444,6 @@ internal fun FileSpec.Builder.addStaticFlowSetterExports(
     .orEmpty()
   val target: String = call.qualifier(receiverRead) + prop.simpleName.asString().kotlinIdentifier()
 
-  // The flow is read before the owner is: a C#-made one's holder takes its key first, so an
-  // initialiser that throws on the assignment still leaves the key to the holder's release.
-  fun guarded(flow: String): CodeBlock = CodeBlock.of(
-    buildString {
-      appendLine("try {")
-      appendLine("  val nugetFlow = %L")
-      appendLine("  $target = nugetFlow")
-      appendLine("} catch (e: Throwable) {")
-      appendLine("  if (errorOut != null) {")
-      appendLine("    errorOut.reinterpret<%T>().pointed.value = %T.retain(")
-      appendLine("      buildError(e, ::nugetMappedType)")
-      appendLine("    )")
-      appendLine("  }")
-      appendLine("}")
-    },
-    flow,
-    cOpaquePointerVar,
-    nugetHandles,
-  )
-
   val setter: FunSpec.Builder = FunSpec.builder("export_$export")
     .addAnnotation(cNameAnnotation(export, ownedBy(prop)))
   if (receiver != null) setter.addParameter("receiver", INT)
@@ -1528,7 +1451,7 @@ internal fun FileSpec.Builder.addStaticFlowSetterExports(
     setter
       .addParameter("value", cOpaquePointer.copy(nullable = true))
       .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
-      .addCode(guarded(read))
+      .addCode(guardedFlowAssignment(read, target))
       .build(),
   )
 
@@ -1546,10 +1469,33 @@ internal fun FileSpec.Builder.addStaticFlowSetterExports(
   addFunction(
     sourced
       .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
-      .addCode(guarded(flowSourceExpression("value", source, slots)))
+      .addCode(guardedFlowAssignment(flowSourceExpression("value", source, slots), target))
       .build(),
   )
 }
+
+/**
+ * ADR-233: `[target] = [flow]` behind ADR-030's error slot, for a flow `var` of any owner. The flow
+ * is read before the owner is: a C#-made one's holder takes its key first, so a setter or an
+ * initialiser that throws still leaves the key to the holder's release.
+ */
+private fun guardedFlowAssignment(flow: String, target: String): CodeBlock = CodeBlock.of(
+  buildString {
+    appendLine("try {")
+    appendLine("  val nugetFlow = %L")
+    appendLine("  $target = nugetFlow")
+    appendLine("} catch (e: Throwable) {")
+    appendLine("  if (errorOut != null) {")
+    appendLine("    errorOut.reinterpret<%T>().pointed.value = %T.retain(")
+    appendLine("      buildError(e, ::nugetMappedType)")
+    appendLine("    )")
+    appendLine("  }")
+    appendLine("}")
+  },
+  flow,
+  cOpaquePointerVar,
+  nugetHandles,
+)
 
 /**
  * ADR-233 amendment: whether a re-invoked flow method return has a `_flow` export its C# wrapper

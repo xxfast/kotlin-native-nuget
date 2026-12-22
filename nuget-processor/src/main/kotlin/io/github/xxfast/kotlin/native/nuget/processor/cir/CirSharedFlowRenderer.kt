@@ -202,15 +202,16 @@ internal fun sharedFlowArguments(
 }
 
 /**
- * ADR-209: the re-invoked method return's `ReplayCache` delegate. It re-runs the Kotlin function
- * with the method's own arguments on every read, as `KotlinStateFlow.Value` does (ADR-065), so a
- * collection argument's wire handle is built and disposed per read (ADR-114).
+ * A re-invoked method return's synchronous read, over [native]: `Value` (ADR-065), `ReplayCache`
+ * (ADR-209) or `MintHandle` (ADR-233). It re-runs the Kotlin function with the method's own
+ * arguments on every read, so a collection argument's wire handle is built and disposed per read
+ * (ADR-114), and a throw from the function comes back through its error slot (ADR-030).
  */
-internal fun reinvokedReplayArgument(
+internal fun reinvokedReadArgument(
   method: CirMethod,
-  replayCache: String,
+  native: String,
   indent: String,
-  // The owner's [disposedOwnerGuard]: the delegate reads `_handle` on every `ReplayCache`.
+  // The owner's [disposedOwnerGuard]: the delegate reads `_handle` on every call.
   ownerGuard: String,
 ): String {
   val names: MutableSet<String> = method.parameters.localScopeNames()
@@ -220,18 +221,18 @@ internal fun reinvokedReplayArgument(
   if (!method.parameters.hasCollectionHandles()) {
     val leading: String = if (args.isEmpty()) "" else "$args, "
     return "$indent() => { $ownerGuard return NugetErrorNative.Check(" +
-        "$replayCache(${leading}out IntPtr $error), $error); }"
+        "$native(${leading}out IntPtr $error), $error); }"
   }
-  val result: String = freshName("replay", names)
-  val call = "$result = $replayCache(${if (args.isEmpty()) "" else "$args, "}out $error)"
+  val result: String = freshName("read", names)
+  val call = "$result = $native(${if (args.isEmpty()) "" else "$args, "}out $error)"
   val scoped: List<String> =
     requireNotNull(method.parameters.collectionScopedCall("$indent    ", call, returns = false))
   return buildString {
     appendLine("$indent() =>")
     appendLine("$indent{")
     appendLine("$indent    $ownerGuard")
-    appendLine("$indent    IntPtr $result;")
-    appendLine("$indent    IntPtr $error;")
+    appendLine("$indent    IntPtr $result = IntPtr.Zero;")
+    appendLine("$indent    IntPtr $error = IntPtr.Zero;")
     scoped.forEach { line -> appendLine(line) }
     append("$indent    return NugetErrorNative.Check($result, $error);\n$indent}")
   }

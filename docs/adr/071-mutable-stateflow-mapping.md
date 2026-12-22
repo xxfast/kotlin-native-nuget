@@ -340,9 +340,9 @@ verbatim (verified, `:182-205`):
 The `errorOut` is **not** defensive boilerplate: `MutableStateFlow.value`'s setter calls
 `Any.equals` on the previous value (verified, `StateFlow.kt:332`), so a throwing `equals` propagates
 out of the setter. This is consistent with [ADR-030](030-property-exception-propagation.md)'s
-wrap-all-setters policy and with `addSetter`'s existing `errorOut` parameter, and it is a deliberate
-*asymmetry* with ADR-065's `_value` getter, which correctly omits `errorOut` because a pure read
-cannot throw.
+wrap-all-setters policy and with `addSetter`'s existing `errorOut` parameter. ADR-065's `_value`
+getter omitted it when this was written; since 2026-12-23 it carries one too, because the member
+that answers the flow can throw.
 
 Method-return form (`fun moodDial(): MutableStateFlow<String>`) mirrors ADR-065's method variant:
 export `catmoodtracker_moodDial_set_value(handle, <method params…>, value, errorOut)`, body

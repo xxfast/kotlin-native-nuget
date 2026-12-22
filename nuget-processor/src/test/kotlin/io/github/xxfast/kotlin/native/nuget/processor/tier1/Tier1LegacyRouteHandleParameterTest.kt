@@ -204,13 +204,13 @@ class Tier1LegacyRouteHandleParameterTest {
       // _collect: inside the collect delegate.
       "Native_WatchCollect(_handle, GetOrCreateScope(), observation._handle,",
       // _value: the re-read lambda.
-      "Native_WatchValue(_handle, observation._handle)",
+      "Native_WatchValue(_handle, observation._handle, out IntPtr error)",
       // The sibling arm, under its own overload number.
-      "Native_Watch_3Value(_handle, lamp._handle)",
+      "Native_Watch_3Value(_handle, lamp._handle, out IntPtr error)",
       // _async.
       "Native_LogAsync(_handle, GetOrCreateScope(), observation._handle,",
       // The mixed member: the collection keeps its call-scoped handle, the object is borrowed.
-      "Native_TallyValue(_handle, kindsHandle, observation._handle)",
+      "Native_TallyValue(_handle, kindsHandle, observation._handle, out error)",
     ).filterNot(result.generatedCSharp::contains)
 
     assertTrue(

@@ -124,11 +124,19 @@ class Tier1NullableFlowMemberTest {
     assertFalse("_get_portions_has_value" in kotlin, kotlin)
     val getter: String = csharp.substringAfter("KotlinFlow<string>? SpecialDiet")
       .substringBefore("Native_GetSpecialDietCollect(")
-    assertContains(getter, "if (!Native_GetSpecialDietHasValue(_handle))")
+    assertContains(
+      getter,
+      "if (!NugetErrorNative.Check(" +
+        "Native_GetSpecialDietHasValue(_handle, out IntPtr error), error))",
+    )
     assertContains(getter, "return null;")
     val method: String = csharp.substringAfter("KotlinFlow<global::Interop.Mood>? MoodsAfter(")
       .substringBefore("Native_MoodsAfterCollect(")
-    assertContains(method, "if (!Native_MoodsAfterHasValue(_handle, meals))")
+    assertContains(
+      method,
+      "if (!NugetErrorNative.Check(" +
+        "Native_MoodsAfterHasValue(_handle, meals, out IntPtr error), error))",
+    )
 
     // The interface carrier and the sealed arm inherit the same two builders.
     listOf(

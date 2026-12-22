@@ -170,8 +170,9 @@ arm. A flow `var` on a sealed `object` arm binds its setter too, through the arm
 made in C# (`KotlinFlow<T>.From`), which crosses through [ADR-210](210-flow-and-suspend-lambda-parameters.md)'s
 seam. A static setter also carries ADR-030's error slot (`out IntPtr error`), because assigning an
 object's or a file's property can run its initialiser, and a Kotlin throw there surfaces as the
-usual bridged exception. The instance `_set_<p>` has no error slot, since its receiver is already
-initialised.
+usual bridged exception. The instance `_set_<p>` had none until 2026-12-23, when it gained the same
+slot: a Kotlin setter body can throw whatever its receiver
+([ADR-030](030-property-exception-propagation.md)).
 
 **C# placement.** A `set` accessor on the existing static property for the top level, an `object`,
 a companion and an enum companion:
