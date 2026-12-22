@@ -51,6 +51,22 @@ internal fun BridgeType.boxesIntoKotlin(): Boolean = when (this) {
 }
 
 /**
+ * ADR-233: whether C# hands Kotlin this slot's result as an owned box, an ADR-232 `suspend`
+ * member's awaited `T` and a `Flow` member's boxed element included. Both halves read this, so the
+ * export and its import appear together.
+ */
+internal fun ForwardBridgeSlot.boxesIntoKotlin(): Boolean {
+  if (result.boxed != null) return true
+  val boxedElement: Boolean =
+    element?.let { it.typeParameter || it.boxed != null || it.star } == true
+  return when (async) {
+    ForwardBridgeAsync.SYNC -> false
+    ForwardBridgeAsync.SUSPEND -> boxedElement || (result.typeParameter && element == null)
+    ForwardBridgeAsync.FLOW -> boxedElement
+  }
+}
+
+/**
  * ADR-215 "lambda parameter on the plan": the symbol of the first plan that hands a `T` from C# back to Kotlin
  * ([boxesIntoKotlin]), or null when none does. It is the export's ADR-117 owner. Both halves
  * read this, so the export and its import appear and disappear together; ADR-215's legacy suspend
