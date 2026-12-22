@@ -234,8 +234,9 @@ class Tier1SuspendSealedBaseReturnTest {
       "expected exactly one SKIPPED_UNSUPPORTED_RETURN naming oddLater rather than a silent " +
           "vanish or a doubled warning; kspWarnings=${result.kspWarnings}",
     )
+    // `Mixed` is not generic, so the sentence does not call it so.
     assertTrue(
-      named.single().contains("Mixed"),
+      named.single().contains("but not Mixed. "),
       "expected the diagnostic to spell the offending return type; got: ${named.single()}",
     )
   }

@@ -479,8 +479,13 @@ internal fun warnDroppedForwardCallables(
   excludeEntries: List<String> = emptyList(),
   // ADR-154 §6: opt-in escalation of the two actionable dependency-scope refusals.
   strictDependencyTypes: Boolean = false,
+  // The members [warnRefusedLegacyRouteMembers] named, each with the owner it named: a
+  // Flow-returning one with a refused parameter is dropped here too, and is named once.
+  named: Set<Pair<KSNode?, ForwardDiagnosticOwner?>> = emptySet(),
 ) {
-  val diagnostics: List<ForwardDiagnostic> = catalog.droppedCallables.map { dropped ->
+  val unnamed: List<ForwardCallableCatalogEntry.Skipped> = catalog.droppedCallables
+    .filter { dropped -> dropped.node to dropped.owner !in named }
+  val diagnostics: List<ForwardDiagnostic> = unnamed.map { dropped ->
     ForwardDiagnostic(
       kind = dropped.reason.toDiagnosticKind(dropped.position, dropped.structural)
         .escalatedForStrictDependencyTypes(dropped.reason, strictDependencyTypes),
@@ -880,7 +885,7 @@ internal fun warnRefusedLegacyRouteMembers(
   // ADR-237: the members the plan route carries. A per-call lambda over `Any` binds there, so the
   // hand-written routes' refusal of the same shape names nothing that is actually dropped.
   planned: Set<KSNode> = emptySet(),
-) {
+): Set<Pair<KSNode?, ForwardDiagnosticOwner?>> {
   // ROADMAP Phase 4 line 23: the plan route's diagnostic for a dependency type the closure
   // refused (reason, `admit(...)` / `exclude(...)` hint, ADR-154 strict escalation), so a suspend
   // or Flow member names the remedy a synchronous one does.
@@ -943,8 +948,8 @@ internal fun warnRefusedLegacyRouteMembers(
     // same refusal one position over: `Flow<Pair<String, Int>>` has no more wire shape than
     // `Pair<String, Int>` does.
     reason = "a suspend member can return, and a Flow or StateFlow element can be, a " +
-        "List/Set/Map, but not the generic type $refused",
-    hint = "return a List/Set/Map, nullable or not, or a non-generic type",
+        "List/Set/Map, but not ${refused.asRefusedType()}",
+    hint = "return a List/Set/Map, nullable or not, or ${refused.asRefusedTypeRemedy()}",
     owner = owner,
     member = member.simpleName.asString(),
   )
@@ -965,9 +970,10 @@ internal fun warnRefusedLegacyRouteMembers(
     kind = ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_PROPERTY,
     symbol = property,
     declaration = declaration,
-    reason = "a Flow or StateFlow element can be a List/Set/Map, but not the generic type " +
-        refused.first,
-    hint = "make the element a List/Set/Map, nullable or not, or a non-generic type",
+    reason = "a Flow or StateFlow element can be a List/Set/Map, but not " +
+        refused.first.asRefusedType(),
+    hint = "make the element a List/Set/Map, nullable or not, or " +
+        refused.first.asRefusedTypeRemedy(),
     owner = owner,
     member = property.simpleName.asString(),
   )
@@ -1644,6 +1650,7 @@ internal fun warnRefusedLegacyRouteMembers(
     }
   }
   ForwardDiagnosticSink.emit(diagnostics, logger)
+  return diagnostics.mapTo(mutableSetOf()) { named -> named.symbol to named.owner }
 }
 
 /**
@@ -1657,6 +1664,16 @@ private fun KSClassDeclaration.declaresSuspendMember(): Boolean = getAllFunction
       isForwardArmMember(method) &&
       method.modifiers.contains(Modifier.SUSPEND)
 }
+
+/** A type an async route refused, as a sentence names it: only one with arguments is generic. */
+private fun String.asRefusedType(): String =
+  if (isGenericSpelling()) "the generic type $this" else this
+
+private fun String.asRefusedTypeRemedy(): String =
+  if (isGenericSpelling()) "a non-generic type" else "a class, an interface or a primitive/String"
+
+// A function type is spelled with an arrow and keeps the generic wording.
+private fun String.isGenericSpelling(): Boolean = '<' in this || "->" in this
 
 private fun KSAnnotated.hasCNameAnnotation(): Boolean =
   annotations.any { annotation ->
@@ -3038,16 +3055,7 @@ internal class NugetProcessor(
       droppedPropertySetters = declarationPropertyPlanner.droppedPropertySetters,
     )
 
-    warnDroppedForwardCallables(
-      callableCatalog, logger, context.excludePackages, context.strictDependencyTypes,
-    )
-    warnDroppedForwardPropertySetters(callableCatalog, logger)
-    warnDroppedForwardProperties(
-      callableCatalog, logger, context.excludePackages, context.strictDependencyTypes,
-    )
-    warnDroppedForwardExtensionReceivers(callableCatalog, logger)
-    warnEnumCompanionProperties(enums, logger)
-    warnRefusedLegacyRouteMembers(
+    val refused: Set<Pair<KSNode?, ForwardDiagnosticOwner?>> = warnRefusedLegacyRouteMembers(
       classes, sealedClasses, suspendFunctions, forwardClassifier, logger, reachableInterfaces,
       context.excludePackages, context.strictDependencyTypes,
       staticSuspend = callableCatalog.staticSuspendCandidates(),
@@ -3057,6 +3065,16 @@ internal class NugetProcessor(
         .mapNotNull { entry -> entry.node }
         .toSet(),
     )
+    warnDroppedForwardCallables(
+      callableCatalog, logger, context.excludePackages, context.strictDependencyTypes,
+      named = refused,
+    )
+    warnDroppedForwardPropertySetters(callableCatalog, logger)
+    warnDroppedForwardProperties(
+      callableCatalog, logger, context.excludePackages, context.strictDependencyTypes,
+    )
+    warnDroppedForwardExtensionReceivers(callableCatalog, logger)
+    warnEnumCompanionProperties(enums, logger)
     // ADR-064 amendment (2026-09-13): the structural generic functions, which never reach the
     // planner (see the function's own KDoc).
     warnUnroutedGenericFunctions(genericFunctions, logger)
