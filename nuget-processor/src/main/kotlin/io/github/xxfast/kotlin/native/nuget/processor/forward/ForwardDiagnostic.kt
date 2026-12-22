@@ -1686,8 +1686,7 @@ internal fun ForwardPlanSkipReason.diagnosticHint(
         "member, a generic WinRT type, an interface kotlin-winrt projects " +
         "with no TYPE_HANDLE or wrap (IClosable), an enum projected without an Int or UInt " +
         "abiValue, and a value class over a runtime class at a suspend, Flow, Result, Any or " +
-        "extension position come in later releases. expose the runtime class, interface or " +
-        "enum itself instead"
+        "extension position do not. expose the runtime class, interface or enum itself instead"
 
   ForwardPlanSkipReason.WINRT_UNDECLARED_PROJECTION ->
     "only the Windows SDK projection (Windows.*, UWP XAML excluded) reaches a " +

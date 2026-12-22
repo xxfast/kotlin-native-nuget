@@ -622,8 +622,11 @@ internal fun BoundWire.valueClassRefusal(rendered: String): BridgeType.Unsupport
  */
 internal fun BridgeType.erasedBoundRefusal(rendered: String): BridgeType.Unsupported? {
   val type: BridgeType = unwrapNullable()
-  // ADR-245 decision 10: a WinRT delegate crosses at no erased position, under its own sentence.
-  type.winrtDelegateRefusalOrNull()?.let { refusal -> return refusal }
+  // A type refused for itself crosses at no position, so its own code is the reason: a WinRT type
+  // (a struct with a String field, `IClosable`, a delegate per decision 10) or an opt-in one.
+  (type as? BridgeType.Unsupported)
+    ?.takeIf { refused -> refused.boundRefusal != null || refused.optInMarker != null }
+    ?.let { refused -> return refused }
   if (type is BridgeType.ValueClass) {
     val held: BridgeType.BoundInterface =
       type.boundInterfaceComponents().firstOrNull() ?: return null
