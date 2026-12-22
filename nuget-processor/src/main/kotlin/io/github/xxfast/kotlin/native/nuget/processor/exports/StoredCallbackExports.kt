@@ -7,6 +7,7 @@ import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeParameter
+import com.google.devtools.ksp.symbol.KSValueParameter
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import io.github.xxfast.kotlin.native.nuget.processor.cir.LAMBDA_TYPES
@@ -47,13 +48,11 @@ internal fun findInterfaceBridgePairs(
     }.firstOrNull() ?: return@mapNotNull null
 
     // Both must have a single parameter of a Kotlin interface type
-    val addIfaceParam = addMethod.parameters
-      .singleOrNull { param -> param.type.resolve().isListenerInterface() }
+    val addIfaceParam: KSValueParameter = addMethod.listenerParameter { isListenerInterface() }
       ?: return@mapNotNull null
 
-    val removeIfaceParam = removeMethod.parameters
-      .singleOrNull { param -> param.type.resolve().isListenerInterface() }
-      ?: return@mapNotNull null
+    val removeIfaceParam: KSValueParameter =
+      removeMethod.listenerParameter { isListenerInterface() } ?: return@mapNotNull null
 
     // Both must reference the same interface type
     val addQualified: String? = addIfaceParam.type.resolve().expandAliases()
@@ -65,6 +64,24 @@ internal fun findInterfaceBridgePairs(
     Pair(addMethod, removeMethod)
   }
 }
+
+/**
+ * The parameter an `add`/`remove` pair is about: the only one that [matches], first, with a default
+ * on every other. The subscribe export passes the listener and nothing else, so a pair that needs
+ * more (`addTap(listener, source)`) is two ordinary members.
+ */
+private fun KSFunctionDeclaration.listenerParameter(
+  matches: KSType.() -> Boolean,
+): KSValueParameter? {
+  val listener: KSValueParameter =
+    parameters.singleOrNull { parameter -> parameter.type.resolve().matches() } ?: return null
+  if (parameters.any { parameter -> parameter !== listener && !parameter.hasDefault }) return null
+  return listener.takeIf { parameter -> parameter === parameters.first() }
+}
+
+/** A Kotlin function type, plain or `suspend`, as a stored callback pair takes one. */
+private fun KSType.isLambda(): Boolean =
+  expandAliases().declaration.qualifiedName?.asString() in LAMBDA_TYPES
 
 /**
  * Whether a C# class can implement [this] for the library to call: an interface C# doesn't have yet.
@@ -106,13 +123,11 @@ internal fun findStoredCallbackPairs(
     }.firstOrNull() ?: return@mapNotNull null
 
     // Both must have a single lambda parameter of the same type
-    val addLambdaParam = addMethod.parameters.singleOrNull { param ->
-      param.type.resolve().expandAliases().declaration.qualifiedName?.asString() in LAMBDA_TYPES
-    } ?: return@mapNotNull null
+    val addLambdaParam: KSValueParameter = addMethod.listenerParameter { isLambda() }
+      ?: return@mapNotNull null
 
-    val removeLambdaParam = removeMethod.parameters.singleOrNull { param ->
-      param.type.resolve().expandAliases().declaration.qualifiedName?.asString() in LAMBDA_TYPES
-    } ?: return@mapNotNull null
+    val removeLambdaParam: KSValueParameter = removeMethod.listenerParameter { isLambda() }
+      ?: return@mapNotNull null
 
     // Confirm the lambda type argument lists match
     val addArgs: List<String?> = addLambdaParam.type.resolve().expandAliases().arguments

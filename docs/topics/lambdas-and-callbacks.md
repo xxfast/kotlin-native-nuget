@@ -485,6 +485,9 @@ lambda type, is generated as a single `AddXxx` that returns `IDisposable` instea
 methods: dispose it to unsubscribe, there is no public `RemoveXxx` method generated for you to call
 directly.
 
+The listener has to come first, and any other parameter needs a default, which Kotlin fills in. A pair
+that takes more than that (`addDrip(litres: Int, listener: (Int) -> Unit)`) is two ordinary methods.
+
 Dropping the `IDisposable` without disposing it leaves the listener registered, and it keeps
 delivering while the receiver is alive. Disposing the receiver, or letting the GC finalize it,
 unregisters every subscription still attached to it. Disposing the subscription after that is a
