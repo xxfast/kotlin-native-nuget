@@ -1,0 +1,67 @@
+<!--
+  ADR-245 decision 15 (issue #623): the WinRTIntegrationTests rows under NativeAOT, on CsWinRT 2.x.
+
+  This project owns no tests. It compiles WinRTIntegrationTests/*.cs as they are on xunit.v3's
+  source-generated runner; AotIntegrationTests/AotIntegrationTests.csproj says why that runner and
+  why not `dotnet test`. The native library is the fixture's debug DLL, the only one it links.
+
+  Publish + run, after scripts/verify-winrt.sh packed TestWinRTLibrary (from PowerShell, see
+  scripts/verify-aot.ps1). Test classes run one at a time, for the reason WinRTIntegrationTests.csproj
+  gives, so the binary also gets the runner's "parallel none" option (double-dash prefixed; an XML
+  comment cannot spell it):
+    dotnet publish AotWinRTIntegrationTests -c Release -p:PublishAot=true
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props')" />
+
+  <PropertyGroup>
+    <AssemblyName>AotWinRTIntegrationTests</AssemblyName>
+    <RootNamespace>WinRTIntegrationTests</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <!-- The host RID, never a literal (AGENTS.md); -r on the publish command line wins. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained Condition="'$(PublishAot)' != 'true'">false</SelfContained>
+    <!-- xUnit1051 is an xunit.v3-only analyzer asking for a cancellation token the xunit 2
+         sources this project shares cannot name. -->
+    <NoWarn>$(NoWarn);KNNUGETWINRT001;xUnit1051</NoWarn>
+    <!-- CsWinRT 2.x builds the COM vtable of a C# class (a `partial` IBuffer) and of a .NET list at
+         compile time, and NativeAOT has no reflection to do it later. Left at its default it does so
+         only for a project that references XAML controls, and says nothing about the rest: the class
+         then reaches Kotlin with no IBuffer (E_NOINTERFACE). -->
+    <CsWinRTAotOptimizerEnabled>Auto</CsWinRTAotOptimizerEnabled>
+    <!-- One warning per member, so an ILC warning that points into the generated bindings names
+         the member. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.aot.mtp-v2" Version="4.0.1" />
+    <PackageReference Include="TestWinRTLibrary" Version="$(TestWinRTLibraryVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../WinRTIntegrationTests/**/*.cs"
+             Exclude="../WinRTIntegrationTests/obj/**;../WinRTIntegrationTests/bin/**" />
+    <None Include="../WinRTIntegrationTests/xunit.runner.json" Link="xunit.runner.json"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The shape rows reflect over the generated bindings, which compile into this assembly. Rooting
+       it keeps every member, so an absence assertion cannot pass because ILC trimmed the member. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="$(AssemblyName)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Kotlin.Native.Interop" />
+  </ItemGroup>
+
+</Project>

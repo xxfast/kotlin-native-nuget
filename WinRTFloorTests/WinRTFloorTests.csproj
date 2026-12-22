@@ -1,0 +1,39 @@
+<!--
+  ADR-246 (issue #623): the TestWinRTLibrary superset on a consumer below the gate. The same packed
+  package WinRTIntegrationTests runs on Windows, restored here by plain net10.0, which compiles
+  only what every producer exports. scripts/verify-winrt.sh runs it.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)../build/WinRTFixtureVersions.props')" />
+
+  <PropertyGroup>
+    <AssemblyName>WinRTFloorTests</AssemblyName>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- The host RID, never a literal (AGENTS.md): the runtimes/{rid}/native asset is copied next
+         to the test host only when a RuntimeIdentifier is set. -->
+    <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <!-- KNNUGETWINRT001 is deliberately not muted: no member below the gate is experimental. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="TestWinRTLibrary" Version="$(TestWinRTLibraryVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../WinRTIntegrationTests/CommonSurfaceTests.cs" Link="CommonSurfaceTests.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

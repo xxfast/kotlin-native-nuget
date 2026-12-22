@@ -249,7 +249,9 @@ public class DelegateTests
         using var feeder = new Feeder(null);
         PerceptionStartFaceAuthenticationHandler open = feeder.Gate(true);
         PerceptionStartFaceAuthenticationHandler shut = feeder.Gate(false);
-        var group = new PerceptionFaceAuthenticationGroup(["oreo"], open, _ => { });
+        // Not a collection expression: the compiler's own list type gets no COM vtable from CsWinRT,
+        // which NativeAOT cannot make up for.
+        var group = new PerceptionFaceAuthenticationGroup(new List<string> { "oreo" }, open, _ => { });
 
         Assert.True(open(group));
         Assert.False(shut(group));
