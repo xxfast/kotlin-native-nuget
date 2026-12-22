@@ -457,3 +457,15 @@ Each side owns its own references. `Clip.Dispose()` releases the Kotlin `Clip` (
 - Interfaces and delegates are **not** blocked: their names come from the klib metadata name table (decision 1). The plugin does not bundle `kotlinx-metadata-klib`: as built, `nugetExtractWinRTNames` resolves it from the consumer's repositories into an isolated worker classloader, so a consumer needs `mavenCentral()` or a mirror of it. Structs are the exception: they have no `TYPE_NAME`, so they are named from the signature.
 - **Blocked upstream:** `win-arm64` on Kotlin/Native (no `mingw_arm64` target, **verified**); the HTTPS row on kotlin-winrt#31 (a raw-vtable attempt crashed without a `QueryInterface`, so it is inconclusive). #623 stays open until the HTTPS row runs.
 - Not blocked, previously thought blocked: a Kotlin-implemented WinRT interface handed to C# (`createCCWForObject`, **verified**, its close contract too).
+
+## Amendment (2026-12-23): what a second read of the slices found
+
+Each entry is a defect in the merged slices, with the test that now holds it.
+
+- **Bound argument reads.** #631 gave the bound read its own arm on the `suspend` and `Flow` routes
+  and spelled the parameter bare, so a keyword name (`` `object` ``) generated Kotlin that doesn't
+  parse. It affected bound C# interfaces with no `kotlin-winrt` in the module too. And decision 4's
+  "read every bound input first" read them in declared order: an interface query that throws left a
+  later argument's `GCHandle` unread, and only COM pointers are released on that path. A `GCHandle`
+  read can't throw, so handles are read first on every route, ahead of a COM receiver as well
+  (`Tier1BoundArgumentReadTest`).

@@ -1888,15 +1888,18 @@ private fun dispatchedInvocation(plan: ForwardCallablePlan, receiver: ForwardAbi
  * ADR-245 decision 4: [call] with every bound input read first. A bound argument's read takes
  * ownership of its transfer GCHandle, and C# stops owning it once the call returns, so each is
  * read into a `let` around the call and a lowering that throws later (an enum ordinal out of
- * range, a value class's `init`) cannot leave a handle nobody frees. [leading] are the bound
- * inputs outside the declared parameters (an extension receiver), read before them.
+ * range, a value class's `init`) cannot leave a handle nobody frees. A COM read can throw too (an
+ * interface query), and only its own kind is released in the call's `finally`, so the handles come
+ * first ([readsLast]). [leading] are the bound inputs outside the declared parameters (an extension
+ * receiver).
  */
 private fun ForwardCallablePlan.readingBoundFirst(
   leading: List<ForwardPublicParameter> = emptyList(),
   call: ((ForwardPublicParameter) -> String) -> String,
 ): String {
-  val bound: List<ForwardPublicParameter> = leading + publicSignature.parameters
+  val bound: List<ForwardPublicParameter> = (leading + publicSignature.parameters)
     .filter { parameter -> parameter.type.unwrapNullable() is BridgeType.BoundInterface }
+    .sortedBy { parameter -> parameter.type.readsLast() }
   if (bound.isEmpty()) return call { parameter -> loweredArgument(parameter) }
   // Minted off every name the body reads (ABI slots, dispatcher locals), so a user parameter
   // spelled `nugetBound0` keeps reaching its own slot.
@@ -3050,10 +3053,11 @@ private fun narrowComponentLowering(type: BridgeType, wire: String): String {
 internal fun legacyWireLowering(name: String, planned: BridgeType, hasValue: String?): String {
   val bound: BridgeType.BoundInterface? = planned.unwrapNullable() as? BridgeType.BoundInterface
   if (bound != null) {
+    val slot: String = name.kotlinIdentifier()
     return if (planned is BridgeType.Nullable) {
-      "$name?.let { ${bound.kotlinTakeExpression("it")} }"
+      "$slot?.let { ${bound.kotlinTakeExpression("it")} }"
     } else {
-      bound.kotlinTakeExpression(name)
+      bound.kotlinTakeExpression(slot)
     }
   }
   return underlyingArgument(
