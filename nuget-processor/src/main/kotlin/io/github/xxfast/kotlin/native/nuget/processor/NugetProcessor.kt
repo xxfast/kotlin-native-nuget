@@ -3501,7 +3501,7 @@ internal class NugetProcessor(
       PropertySpec
         .builder(
           "nugetRuntimeAbi",
-          ClassName(NUGET_RUNTIME_PACKAGE, "NugetRuntimeAbi1"),
+          ClassName(NUGET_RUNTIME_PACKAGE, "NugetRuntimeAbi2"),
           KModifier.PRIVATE,
         )
         .addAnnotation(
@@ -3509,7 +3509,7 @@ internal class NugetProcessor(
             .addMember("%S", "unused")
             .build()
         )
-        .initializer("%T", ClassName(NUGET_RUNTIME_PACKAGE, "NugetRuntimeAbi1"))
+        .initializer("%T", ClassName(NUGET_RUNTIME_PACKAGE, "NugetRuntimeAbi2"))
         .build()
     )
 

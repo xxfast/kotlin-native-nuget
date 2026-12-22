@@ -19,7 +19,7 @@ public annotation class NugetRuntimeApi
 
 /**
  * ADR-127's skew guard. The generated `CNameExports.kt` names this object in one line, so a
- * runtime whose ABI major differs (it would rename this to `NugetRuntimeAbi2`) fails the
+ * runtime whose ABI major differs (it would rename this to `NugetRuntimeAbi3`) fails the
  * consumer's compile with an unresolved reference instead of crossing the bridge and failing
  * later, at a P/Invoke, with `EntryPointNotFoundException`.
  *
@@ -28,4 +28,4 @@ public annotation class NugetRuntimeApi
  * anyway, through a dependency constraint or a `resolutionStrategy`.
  */
 @NugetRuntimeApi
-public object NugetRuntimeAbi1
+public object NugetRuntimeAbi2

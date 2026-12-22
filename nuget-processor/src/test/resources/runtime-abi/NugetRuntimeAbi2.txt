@@ -1,0 +1,88 @@
+nuget_box_kind(COpaquePointer): Int
+nuget_box_managed(COpaquePointer, COpaquePointer): COpaquePointer
+nuget_box_type_name(COpaquePointer, CPointer<ByteVar>, Int): Int
+nuget_bytes_copy(COpaquePointer, CPointer<ByteVar>): Unit
+nuget_bytes_count(COpaquePointer): Int
+nuget_bytes_create(CPointer<ByteVar>, Int): COpaquePointer
+nuget_csharp_token(COpaquePointer): COpaquePointer
+nuget_dispose(COpaquePointer): Unit
+nuget_error_cause_count(COpaquePointer): Int
+nuget_error_cause_mapped_type(COpaquePointer, Int): String
+nuget_error_cause_message(COpaquePointer, Int): String
+nuget_error_cause_stacktrace(COpaquePointer, Int): String
+nuget_error_cause_throwable(COpaquePointer, Int): COpaquePointer
+nuget_error_cause_type(COpaquePointer, Int): String
+nuget_error_message(COpaquePointer): String
+nuget_error_stacktrace(COpaquePointer): String
+nuget_error_type(COpaquePointer): String
+nuget_flow_resume(COpaquePointer): Unit
+nuget_func0_invoke(COpaquePointer): COpaquePointer
+nuget_func1_invoke(COpaquePointer, COpaquePointer): COpaquePointer
+nuget_func2_invoke(COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_func3_invoke(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_func_from_managed(Int, COpaquePointer, COpaquePointer, COpaquePointer, Int): COpaquePointer
+nuget_gc_collect(): Unit
+nuget_handle_retain(COpaquePointer): COpaquePointer
+nuget_job_cancel(COpaquePointer): Unit
+nuget_job_dispose(COpaquePointer): Unit
+nuget_list_add(COpaquePointer, COpaquePointer): Unit
+nuget_list_count(COpaquePointer, COpaquePointer): Int
+nuget_list_create(): COpaquePointer
+nuget_list_get(COpaquePointer, Int, COpaquePointer): COpaquePointer
+nuget_live_handles(): Long
+nuget_managed_error_create(String, String, Int): COpaquePointer
+nuget_map_count(COpaquePointer, COpaquePointer): Int
+nuget_map_create(): COpaquePointer
+nuget_map_key_at(COpaquePointer, Int, COpaquePointer): COpaquePointer
+nuget_map_put(COpaquePointer, COpaquePointer, COpaquePointer): Unit
+nuget_map_value_at(COpaquePointer, Int, COpaquePointer): COpaquePointer
+nuget_runtime_version(): String
+nuget_scope_cancel(COpaquePointer): Unit
+nuget_scope_create(): COpaquePointer
+nuget_scope_dispose(COpaquePointer): Unit
+nuget_scope_drain(COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_set_add(COpaquePointer, COpaquePointer): Unit
+nuget_set_count(COpaquePointer, COpaquePointer): Int
+nuget_set_create(): COpaquePointer
+nuget_set_element_at(COpaquePointer, Int, COpaquePointer): COpaquePointer
+nuget_stateflow_collect(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_stateflow_value(COpaquePointer): COpaquePointer
+nuget_stateflow_value_or_null(COpaquePointer): COpaquePointer
+nuget_suspend_func0_invoke(COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_suspend_func1_invoke(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_suspend_func2_invoke(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_suspend_func3_invoke(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_suspend_func_from_managed(Int, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, Int): COpaquePointer
+nuget_unwrap_bool(COpaquePointer): Boolean
+nuget_unwrap_byte(COpaquePointer): Byte
+nuget_unwrap_char(COpaquePointer): Char
+nuget_unwrap_double(COpaquePointer): Double
+nuget_unwrap_duration(COpaquePointer): Long
+nuget_unwrap_enum_ordinal(COpaquePointer): Int
+nuget_unwrap_float(COpaquePointer): Float
+nuget_unwrap_instant(COpaquePointer): Long
+nuget_unwrap_int(COpaquePointer): Int
+nuget_unwrap_long(COpaquePointer): Long
+nuget_unwrap_short(COpaquePointer): Short
+nuget_unwrap_string(COpaquePointer): String
+nuget_unwrap_ubyte(COpaquePointer): UByte
+nuget_unwrap_uint(COpaquePointer): UInt
+nuget_unwrap_ulong(COpaquePointer): ULong
+nuget_unwrap_ushort(COpaquePointer): UShort
+nuget_unwrap_uuid(COpaquePointer): String
+nuget_wrap_bool(Boolean): COpaquePointer
+nuget_wrap_byte(Byte): COpaquePointer
+nuget_wrap_char(Char): COpaquePointer
+nuget_wrap_double(Double): COpaquePointer
+nuget_wrap_duration(Long): COpaquePointer
+nuget_wrap_float(Float): COpaquePointer
+nuget_wrap_instant(Long): COpaquePointer
+nuget_wrap_int(Int): COpaquePointer
+nuget_wrap_long(Long): COpaquePointer
+nuget_wrap_short(Short): COpaquePointer
+nuget_wrap_string(String): COpaquePointer
+nuget_wrap_ubyte(UByte): COpaquePointer
+nuget_wrap_uint(UInt): COpaquePointer
+nuget_wrap_ulong(ULong): COpaquePointer
+nuget_wrap_ushort(UShort): COpaquePointer
+nuget_wrap_uuid(String): COpaquePointer
