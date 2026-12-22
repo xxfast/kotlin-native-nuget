@@ -1,6 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.tier1
 
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.CSWINRT_STUBS
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.DETACH
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.winrtStubs
@@ -309,7 +310,7 @@ class Tier1WinRTPositionMatrixTest {
       .any { line -> "Experimental(\"KNNUGETWINRT001\"" in line }
 
   /**
-   * The Kotlin half of the same delegate: taking an owned pointer (`getRefPointer()`) can throw (a
+   * The Kotlin half of the same delegate: taking an owned pointer (`detachCCWForObject`) can throw (a
    * closed or context-mismatched object), so beside another payload every pointer is taken into a
    * local first and a failure releases the ones taken before `invoke` hands them over. A lone
    * runtime-class payload keeps its inline read; nothing beside it can strand it.
@@ -324,9 +325,9 @@ class Tier1WinRTPositionMatrixTest {
       "  var lookOwned0: COpaquePointer? = null",
       "  var lookOwned1: COpaquePointer? = null",
       "  try {",
-      "    lookOwned0 = (lookArg0).nativeObject.getRefPointer().value" +
+      "    lookOwned0 = $DETACH(lookArg0).value" +
         ".toCPointer<kotlinx.cinterop.CPointed>()!!",
-      "    lookOwned1 = (lookArg1).nativeObject.getRefPointer().value" +
+      "    lookOwned1 = $DETACH(lookArg1).value" +
         ".toCPointer<kotlinx.cinterop.CPointed>()!!",
       "  } catch (nugetFailure: Throwable) {",
       "    lookOwned0?.let { nugetReceived -> $release }",

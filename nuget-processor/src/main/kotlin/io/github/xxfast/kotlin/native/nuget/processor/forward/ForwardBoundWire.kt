@@ -6,9 +6,9 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_BORROWED
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.ACQUIRE_INTERFACE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.CREATE_CCW
+import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.DETACH
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.FIND_OBJECT
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.IID
-import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.OWNED_POINTER
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RAW_ADDRESS
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.RELEASE_RAW
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract.TO_COM_PTR
@@ -470,12 +470,12 @@ internal fun BridgeType.BoundInterface.handleOutExpression(invocation: String): 
     BoundWire.GcHandle ->
       "${qualifiedName.substringBeforeLast('.')}." +
           "nuget${qualifiedName.substringAfterLast('.')}HandleOut($invocation)"
-    // `getRefPointer()` is owned (`AddRef`'d), for the converting thread's context; C# adopts it
+    // The detached pointer is owned (`AddRef`'d), for the converting thread's context; C# adopts it
     // and releases it, so a borrowed `pointer` never crosses (ADR-245 decision 4). A live object's
     // reference is never the zero address, so the pointer is non-null like the GCHandle wire's.
     is BoundWire.Com -> when (wire.kind) {
       ComKind.RUNTIME_CLASS, ComKind.MAPPED_CLASS ->
-        "($invocation).$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>()!!"
+        "$DETACH($invocation).value.toCPointer<kotlinx.cinterop.CPointed>()!!"
       // An interface value may be a Kotlin implementation, which has no `nativeObject`: one CCW
       // call serves both, unwrapping a projected object, and `use` closes only its temporary.
       ComKind.INTERFACE ->
@@ -687,7 +687,7 @@ internal fun BridgeType.BoundInterface.isErasable(): Boolean = when (wire) {
  */
 internal fun kotlinWinRTTryUnbox(handle: String): String =
   "($handle.asStableRef<Any>().get() as? ${KotlinWinRTContract.WINRT_OBJECT})" +
-    "?.let { winrt -> winrt.$OWNED_POINTER.toCPointer<kotlinx.cinterop.CPointed>() }"
+    "?.let { winrt -> $DETACH(winrt).value.toCPointer<kotlinx.cinterop.CPointed>() }"
 
 /**
  * Kotlin: ADR-245 decision 5 (in), the owned COM [pointer] adopted untyped into a Kotlin `Any`

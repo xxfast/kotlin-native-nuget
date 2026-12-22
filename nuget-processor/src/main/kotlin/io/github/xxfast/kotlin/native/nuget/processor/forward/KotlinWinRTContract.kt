@@ -26,8 +26,14 @@ internal object KotlinWinRTContract {
   /** Kotlin: drops one reference on a raw address, the transferred one a receiver owns. */
   const val RELEASE_RAW: String = "$RUNTIME_PACKAGE.WinRTPlatformApi.releaseRaw"
 
-  /** Kotlin: an owned (`AddRef`'d) pointer for the current context, as a `Long`. */
-  const val OWNED_POINTER: String = "nativeObject.getRefPointer().value"
+  /**
+   * Kotlin: an owned (`AddRef`'d) pointer to a runtime class object, as a [RAW_ADDRESS]. For a
+   * projected object it is `nativeObject.getRefPointer()`, the current context's pointer, which
+   * throws once Kotlin closed the object. For a Kotlin subclass of a composable class (`class
+   * Fancy : Button()`) `nativeObject` is the inner object, whose identity is not the object's own,
+   * so the pointer is the outer object's.
+   */
+  const val DETACH: String = "$RUNTIME_PACKAGE.ComWrappersSupport.detachCCWForObject"
 
   /** The `guidSignature` prefix of a runtime class, the one kind slice 4 crosses. */
   const val RUNTIME_CLASS_PREFIX: String = "rc("
