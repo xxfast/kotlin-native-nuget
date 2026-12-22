@@ -489,3 +489,8 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   `flowOn` makes (**verified** on kotlinx.coroutines 1.10.2 and Kotlin 2.4.20). A
   `flowOn(Dispatchers.Default + CoroutineName("..."))` compares the other way round and still
   buffers (`CollectForCSharpTest`, `LaunchKeptTaskTest`).
+- **`suspend` lambda wrappers.** The two guards the delegate slice gave `KotlinFunc` and
+  `NugetManagedFunc` stopped at the plain twins. A `suspend` delegate whose target C# had disposed
+  handed Kotlin a zero handle, which ends the process; it throws `ObjectDisposedException` now. A C#
+  `suspend` delegate of two or more arguments stranded the later ones when the first read threw;
+  they are released (`Tier1ManagedSuspendLambdaTest`, `ReturnedLambdaOwnerTests`).
