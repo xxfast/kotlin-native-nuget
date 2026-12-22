@@ -691,7 +691,8 @@ private class WinRTMemberPass(
         .filterNot { chunk -> isExtern(chunk) }
       inside.isNotEmpty() && inside.all { chunk -> chunk.gated }
     }.forEach { region -> keys += region.key }
-    if (bridges.isNotEmpty() && bridges.all { it.key in keys || it.winrt }) {
+    // A `winrt` bridge with an `else` arm is a bridge on the floor too, over the shared members.
+    if (bridges.isNotEmpty() && bridges.all { (it.key in keys || it.winrt) && !it.fallback }) {
       keys += regions.map { it.key }
         .filter { key -> key.endsWith(BRIDGE_HELPER_KEY) || key.endsWith(BRIDGE_ARM_SUFFIX) }
       // `NugetHotFlowNative` sits in the bridge machinery, and a consumer's `Create` mints there.
@@ -734,7 +735,14 @@ private class WinRTMemberPass(
     }
   }
 
-  private class KeyedRegion(val open: Int, val close: Int, val key: String, val winrt: Boolean)
+  private class KeyedRegion(
+    val open: Int,
+    val close: Int,
+    val key: String,
+    val winrt: Boolean,
+    /** An `else` arm follows: what the floor compiles in this region's place. */
+    val fallback: Boolean,
+  )
 
   /** Every `#region knnuget [winrt] <key>` with its close, `else` arms left out. */
   private fun keyedRegions(): List<KeyedRegion> {
@@ -750,7 +758,10 @@ private class WinRTMemberPass(
           val (open: Int, words: List<String>) = stack.removeLastOrNull() ?: return@forEachIndexed
           val winrt: Boolean = words.firstOrNull() == REGION_WINRT_TAG
           val key: String? = words.drop(if (winrt) 1 else 0).firstOrNull { !it.startsWith("abi:") }
-          if (key != null && key != "else") result += KeyedRegion(open, index, key, winrt)
+          val fallback: Boolean = lines.getOrNull(index + 1)?.trim() == REGION_ELSE
+          if (key != null && key != "else") {
+            result += KeyedRegion(open, index, key, winrt, fallback)
+          }
         }
       }
     }
