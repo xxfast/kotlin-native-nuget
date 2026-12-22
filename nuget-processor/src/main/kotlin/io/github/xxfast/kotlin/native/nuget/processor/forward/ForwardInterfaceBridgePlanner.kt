@@ -21,6 +21,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.cir.nativePrefix
 import io.github.xxfast.kotlin.native.nuget.processor.cir.nestedCsName
 import io.github.xxfast.kotlin.native.nuget.processor.cir.nestedInterfaceCsName
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
+import io.github.xxfast.kotlin.native.nuget.processor.movedOffPackages
+import io.github.xxfast.kotlin.native.nuget.processor.spellsPackage
 
 /**
  * ADR-084 stage 1: the single ordered slot list for one Kotlin interface a C# class may implement.
@@ -651,6 +653,13 @@ internal object ForwardInterfaceBridgePlanner {
         )
       parameters += ForwardBridgeParameter(parameterName, type)
     }
+    // The override's body spells the packages of what the slot carries. Its own parameters are the
+    // bridge's to name: a caller holds the interface.
+    val names: List<String> = parameters.map { it.name }.drop(if (extensionType == null) 0 else 1)
+    val spelled = "$parameters $result $flow"
+    val moved: Map<String, String> =
+      names.movedOffPackages(taken = names.toSet()) { spelled.spellsPackage(it) }
+    parameters.replaceAll { it.copy(name = moved[it.name] ?: it.name) }
     // Checked after the parameters, so a member with a second, unrelated refusal is named for
     // that one: ADR-201's code covers only the shape where the Throwable result is the whole
     // reason.

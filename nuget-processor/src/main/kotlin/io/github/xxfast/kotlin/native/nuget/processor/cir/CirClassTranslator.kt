@@ -2971,7 +2971,7 @@ internal fun suspendMembers(
     }
 
     // The fixed slots move off a user parameter spelled `scopeHandle` / `userData`, never the
-    // user's parameter; the Kotlin export mints the same way (`legacyKotlinNames`).
+    // user's parameter; the Kotlin export mints the same way (`ForwardLegacyNames`).
     val slotNames: ForwardLegacyNames =
       legacyCsharpNames(method.parameters, classifier, callableCatalog.legacyDefaultFlags(method))
     val nativeParams: List<CirParameter> = listOf(
@@ -3098,7 +3098,7 @@ internal fun suspendMembers(
       )
 
     // The fixed slots move off a user parameter spelled `scopeHandle` / `userData`, never the
-    // user's parameter; the Kotlin export mints the same way (`legacyKotlinNames`).
+    // user's parameter; the Kotlin export mints the same way (`ForwardLegacyNames`).
     val slotNames: ForwardLegacyNames =
       legacyCsharpNames(method.parameters, classifier, callableCatalog.legacyDefaultFlags(method))
     val nativeParams: List<CirParameter> = listOf(

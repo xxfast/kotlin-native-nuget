@@ -15,6 +15,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.exports.cOpaquePointer
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cOpaquePointerVar
 import io.github.xxfast.kotlin.native.nuget.processor.exports.nugetHandles
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
+import io.github.xxfast.kotlin.native.nuget.processor.movedOffPackages
+import io.github.xxfast.kotlin.native.nuget.processor.spellsPackage
 
 /**
  * KotlinPoet projection for planned ordinary callables. Value-class positions use a dedicated
@@ -27,8 +29,9 @@ internal fun FileSpec.Builder.addForwardKotlinPlanExport(
     return addForwardValueClassPlanExport(planned)
   }
   // ADR-217: every value of a type variable the trampoline declares is read as that variable.
-  val plan: ForwardCallablePlan = planned.withTypeVariables()
-  plan.validate()
+  val typed: ForwardCallablePlan = planned.withTypeVariables()
+  typed.validate()
+  val plan: ForwardCallablePlan = typed.withPackagesClear()
   require(plan.evaluation == ForwardEvaluation.EXACTLY_ONCE) {
     "Forward Kotlin plan emitter only supports exactly-once callables: ${plan.invocation.symbol}"
   }
@@ -380,8 +383,11 @@ private fun addValueClassOrdinaryResult(
  * value; properties and methods keep the no-errorOut ABI and reconstruct via
  * `Owner(underlying).member`.
  */
-internal fun FileSpec.Builder.addForwardValueClassPlanExport(plan: ForwardCallablePlan): FileSpec.Builder {
-  plan.validate()
+internal fun FileSpec.Builder.addForwardValueClassPlanExport(
+  planned: ForwardCallablePlan,
+): FileSpec.Builder {
+  planned.validate()
+  val plan: ForwardCallablePlan = planned.withPackagesClear()
   require(plan.invocation.origin == ForwardCallableOrigin.VALUE_CLASS) {
     "Value-class Kotlin emitter received ${plan.invocation.origin}"
   }
@@ -1476,6 +1482,33 @@ private fun ForwardCallablePlan.withTypeVariables(): ForwardCallablePlan {
     ?.let { self -> self.copy(type = self.type.readThrough(variables)) }
     ?: publicSignature.receiver
   return copy(publicSignature = publicSignature.copy(parameters = parameters, receiver = receiver))
+}
+
+/**
+ * This plan with no slot named like a package its body spells ([movedOffPackages]). The packages
+ * are looked for in the plan's own text, which holds every declared type the body can name. A match
+ * that turns out not to be one costs nothing but the `_`.
+ */
+private fun ForwardCallablePlan.withPackagesClear(): ForwardCallablePlan {
+  val slots: List<String> = nativeExports.flatMap { call -> call.parameters }.map { it.name }
+  val names: List<String> = publicSignature.parameters.map { it.name }.filter { it in slots }
+  if (names.isEmpty()) return this
+  val spelled: String = toString()
+  val moved: Map<String, String> =
+    names.movedOffPackages(taken = dispatcherNames()) { name -> spelled.spellsPackage(name) }
+  if (moved.isEmpty()) return this
+  val parameters: List<ForwardPublicParameter> = publicSignature.parameters.map { parameter ->
+    parameter.copy(name = moved[parameter.name] ?: parameter.name)
+  }
+  val exports: List<ForwardNativeCall> = nativeExports.map { call ->
+    call.copy(
+      parameters = call.parameters.map { slot -> slot.copy(name = moved[slot.name] ?: slot.name) },
+    )
+  }
+  return copy(
+    publicSignature = publicSignature.copy(parameters = parameters),
+    nativeExports = exports,
+  )
 }
 
 private fun BridgeType.readThrough(variables: Set<String>): BridgeType = when (this) {

@@ -76,7 +76,6 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardLegacyFlowE
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardLegacyNames
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCallbackReleased
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyInvocation
-import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyKotlinNames
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShapes
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyPrelude
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyArgument
@@ -478,11 +477,7 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     }
   val slotNames: List<String> = listOfNotNull(extensionSlot) + declaredNames
   val offset: Int = if (extensionShape == null) 0 else 1
-  val names: ForwardLegacyNames = if (extensionShape == null) {
-    legacyKotlinNames(method.parameters, paramShapes)
-  } else {
-    ForwardLegacyNames(slotNames, listOf(extensionShape) + paramShapes)
-  }
+  val names = ForwardLegacyNames(slotNames, listOfNotNull(extensionShape) + paramShapes)
   // ADR-215: the trampoline (ADR-198) a `T` parameter needs: a trampolined own `T`, or a
   // multi-bound owner `T`, which the erased receiver (`Pride<*>`) cannot be called with.
   val declared: ForwardFlowTrampoline? = flowTrampoline(method, owner, paramShapes)
@@ -506,6 +501,7 @@ internal fun FileSpec.Builder.addFlowMethodExports(
   val callee: String = slots?.callee ?: "${names.obj}."
   // ADR-238: an extension is called through its import alias.
   val called: String = static?.name ?: methodName.kotlinIdentifier()
+  val labels: List<String> = method.legacyParameterLabels()
   val call: String = when {
     method is ForwardStaticFlowGetter -> "$callee$called"
     // ADR-238: a member extension is called on its receiver inside the owner's scope.
@@ -518,13 +514,15 @@ internal fun FileSpec.Builder.addFlowMethodExports(
         "${callee.removeSuffix(".")}.run { ($extension).$property }"
       } else {
         val member: String = "$called${method.legacyTypeArguments()}"
-        val call: String = names.legacyInvocation("($extension).$member", slotNames, from = 1)
+        val call: String =
+          names.legacyInvocation("($extension).$member", slotNames, labels, from = 1)
         "${callee.removeSuffix(".")}.run { $call }"
       }
     }
     else -> names.legacyInvocation(
       "$callee$called${method.legacyTypeArguments()}",
-      method.legacyParameterNames(),
+      declaredNames,
+      labels,
     )
   }
   val paramPrelude: String = names.legacyPrelude(slotNames, slots?.receiverTake)
@@ -538,7 +536,7 @@ internal fun FileSpec.Builder.addFlowMethodExports(
     method.parameters.forEachIndexed { declaredIndex, param ->
       val index: Int = declaredIndex + offset
       val shapeIndex: Int = declaredIndex
-      val paramName: String = param.name?.asString() ?: "_"
+      val paramName: String = declaredNames[declaredIndex]
       // ADR-210: a `Flow<T>` parameter's flat thunk and key slots, in the planner's order.
       names.asyncSlots[index]?.let { slots ->
         slots.declared.forEach { slot -> addParameter(slot, names.asyncSlotType(index, slot)) }
