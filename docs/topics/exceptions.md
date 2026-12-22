@@ -274,7 +274,8 @@ You can also build one in C#. `new StoreException.NotFound("tuna")` has the Kotl
 The same error channel carries a thrown exception out of a property getter or setter, a primary,
 secondary, or generic class constructor, a value class's constructor (see
 [Value classes](value-classes.md)), and a data class's generated `Copy()`, which re-runs the
-constructor's `init` validation. A `suspend` function propagates the exception through the
+constructor's `init` validation. A delegate Kotlin returned throws the same way when you invoke it.
+A `suspend` function propagates the exception through the
 returned `Task` the ordinary C# async way; see [Coroutines and Flow](coroutines-and-flow.md).
 
 ```C#

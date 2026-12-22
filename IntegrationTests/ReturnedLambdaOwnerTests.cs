@@ -231,6 +231,22 @@ public class ReturnedLambdaOwnerTests
         public void Dispose() { }
     }
 
+    // A lambda that throws surfaces as the exception any other Kotlin call throws for it. The invoke
+    // export had no error slot, so it ended the process.
+    [Fact]
+    public void ThrowingLambda_SurfacesInCSharp()
+    {
+        Func<string, string> boo = CheersquadSample.Boo();
+        Action trip = CheersquadSample.Trip();
+        Action<string, int> drop = CheersquadSample.Drop();
+
+        Assert.Equal("Oreo booed", Assert.Throws<KotlinInvalidOperationException>(() => boo("Oreo")).Message);
+        Assert.StartsWith("Oreo tripped on the pompom", Assert.Throws<KotlinArgumentException>(() => trip()).Message);
+        Assert.Equal("Mylo dropped it 3 times", Assert.Throws<KotlinInvalidOperationException>(() => drop("Mylo", 3)).Message);
+        // The lambda is still good after a throw.
+        Assert.Throws<KotlinInvalidOperationException>(() => boo("Mylo"));
+    }
+
     // The delegate's target is the wrapper, so C# can dispose it and still hold the delegate.
     [Fact]
     public void DisposedTarget_RefusesToInvoke()

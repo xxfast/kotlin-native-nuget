@@ -296,9 +296,10 @@ These shapes skip with `SKIPPED_WINRT_UNSUPPORTED_SHAPE`, and the warning names 
 
 A delegate your C# cannot name skips with `SKIPPED_WINRT_HIDDEN_FROM_CSHARP` (`ACTIVATION` or `ABSENT`, see [Types your C# cannot name](#types-your-c-cannot-name)). A position that a plain Kotlin lambda is refused at stays refused for a delegate.
 
-Known limits, both shared with plain Kotlin lambdas:
+A Kotlin-made delegate that throws when C# invokes it throws in C#, as any Kotlin call does.
 
-- A Kotlin-made delegate that throws when C# invokes it ends the process instead of throwing in C#.
+One known limit, shared with plain Kotlin lambdas:
+
 - A C# exception thrown in a handler that WinRT invoked stays referenced from that thread until the next crossing on it clears it.
 
 ## WinRT failures

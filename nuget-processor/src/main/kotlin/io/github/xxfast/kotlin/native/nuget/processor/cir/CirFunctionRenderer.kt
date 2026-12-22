@@ -10,7 +10,7 @@ internal fun StringBuilder.renderFuncNativeHelper(helper: CirFuncNativeHelper) {
 
   for (arity in helper.arities.sorted()) region("        ", "helper:NugetFuncNative.$arity") {
     val paramStr: String = (listOf("NugetKotlinHandle handle") +
-        (0 until arity).map { "IntPtr arg$it" }).joinToString(", ")
+        (0 until arity).map { "IntPtr arg$it" } + "out IntPtr error").joinToString(", ")
 
     appendLine("        [DllImport(\"${helper.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"nuget_func${arity}_invoke\")]")
     appendLine("        internal static extern IntPtr Invoke$arity($paramStr);")
@@ -47,7 +47,8 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       appendLine("        public TResult Invoke()")
       appendLine("        {")
       appendDisposedGuard()
-      appendLine("            IntPtr result = $funcNativeRef.Invoke0(_handle);")
+      appendLine("            IntPtr result = $funcNativeRef.Invoke0(_handle, out IntPtr error);")
+      appendThrownCheck("            ", ns)
       appendLine("            return $marshalRef.FromHandle<TResult>(result);")
       appendLine("        }")
       appendLine()
@@ -60,7 +61,9 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
     } else {
       val typeParams: String = (1..arity).map { "T$it" }.plus("TResult").joinToString(", ")
       val methodParams: String = (1..arity).map { "T$it arg${it - 1}" }.joinToString(", ")
-      val invokeArgs: String = (listOf("_handle") + (0 until arity).map { "boxedArg$it" }).joinToString(", ")
+      val invokeArgs: String =
+        (listOf("_handle") + (0 until arity).map { "boxedArg$it" } + "out IntPtr error")
+          .joinToString(", ")
 
       appendLine("    public class KotlinFunc<$typeParams> : IDisposable, INugetHandle")
       appendLine("    {")
@@ -88,6 +91,7 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       // synchronously inside `Invoke`, so this is the first safe point.
       appendBoxedArguments(arity, marshalRef, funcNativeRef, "IntPtr result") {
         appendLine("                result = $funcNativeRef.Invoke$arity($invokeArgs);")
+        appendThrownCheck("                ", ns)
       }
       appendLine("            return $marshalRef.FromHandle<TResult>(result);")
       appendLine("        }")
@@ -121,7 +125,8 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       appendDisposedGuard()
       // `nuget_func0_invoke` returns `StableRef.create(fn.invoke() as Any)`, a live ref to the
       // `Unit` singleton for a Unit lambda. Discarding the pointer would leak one per call.
-      appendLine("            IntPtr result = $funcNativeRef.Invoke0(_handle);")
+      appendLine("            IntPtr result = $funcNativeRef.Invoke0(_handle, out IntPtr error);")
+      appendThrownCheck("            ", ns)
       appendLine("            if (result != IntPtr.Zero) $funcNativeRef.Dispose(result);")
       appendLine("        }")
       appendLine()
@@ -135,7 +140,8 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       val actionTypeParams: String = (1..arity).map { "T$it" }.joinToString(", ")
       val actionMethodParams: String = (1..arity).map { "T$it arg${it - 1}" }.joinToString(", ")
       val actionInvokeArgs: String =
-        (listOf("_handle") + (0 until arity).map { "boxedArg$it" }).joinToString(", ")
+        (listOf("_handle") + (0 until arity).map { "boxedArg$it" } + "out IntPtr error")
+          .joinToString(", ")
 
       appendLine("    public class KotlinAction<$actionTypeParams> : IDisposable, INugetHandle")
       appendLine("    {")
@@ -155,6 +161,7 @@ internal fun StringBuilder.renderFuncHelper(helper: CirFuncHelper) {
       // Boundary nullability part A1, the Unit-returning twin; see `KotlinFunc.Invoke` above.
       appendBoxedArguments(arity, marshalRef, funcNativeRef, "IntPtr result") {
         appendLine("                result = $funcNativeRef.Invoke$arity($actionInvokeArgs);")
+        appendThrownCheck("                ", ns)
       }
       appendLine("            if (result != IntPtr.Zero) $funcNativeRef.Dispose(result);")
       appendLine("        }")
@@ -467,6 +474,12 @@ private fun StringBuilder.appendBoxedArguments(
   }
   (0 until arity).forEach { i -> appendLine("                if (!owned$i) GC.KeepAlive(arg$i);") }
   appendLine("            }")
+}
+
+/** A lambda that threw: the exception every other call throws for it, ahead of any result read. */
+private fun StringBuilder.appendThrownCheck(indent: String, ns: String) {
+  appendLine("${indent}if (error != IntPtr.Zero) throw $ns.NugetErrorNative.BuildException(error);")
+  appendLine("$indent$ns.NugetErrorNative.ClearManagedFault();")
 }
 
 /**

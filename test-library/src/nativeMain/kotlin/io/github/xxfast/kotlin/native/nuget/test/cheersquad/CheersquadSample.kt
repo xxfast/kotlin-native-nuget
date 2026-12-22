@@ -23,6 +23,13 @@ fun cheer(): (String) -> String = { who -> "go $who" }
 
 fun clap(): (Int) -> Unit = { times -> claps += times }
 
+/** Returned lambdas that throw when C# calls them, one per result shape and arity. */
+fun boo(): (String) -> String = { who -> throw IllegalStateException("$who booed") }
+
+fun trip(): () -> Unit = { throw IllegalArgumentException("Oreo tripped on the pompom") }
+
+fun drop(): (String, Int) -> Unit = { who, times -> error("$who dropped it $times times") }
+
 fun chant(): suspend (String) -> String = { who ->
   delay(1.milliseconds)
   "$who, $who, $who"

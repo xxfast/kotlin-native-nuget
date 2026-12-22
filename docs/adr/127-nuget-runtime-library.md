@@ -329,6 +329,9 @@ from 0.10.0 calls them one argument short, so Kotlin reads whatever the next arg
 as `errorOut` and writes a null through it. No release carries the skew, so the anchor moves to
 `NugetRuntimeAbi2` before one does.
 
+`nuget_func0_invoke` to `nuget_func3_invoke` gain the same slot under the same anchor. A Kotlin
+lambda that threw when C# invoked it ended the process, for a plain `Func` as for a WinRT delegate.
+
 Nothing failed when it happened, because the rename was a rule in this ADR and not a check.
 `RuntimeAbiSignatureTest` pins every `nuget_*` signature under the current anchor's name
 (`nuget-processor/src/test/resources/runtime-abi/NugetRuntimeAbi2.txt`). A new export adds a line. A
