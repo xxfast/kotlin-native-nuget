@@ -8,7 +8,7 @@ namespace WinRTIntegrationTests;
 /// ADR-245 amendment 2026-12-23: an <c>add</c>/<c>remove</c> pair over a WinRT type. A lambda pair
 /// is one listener member; a pair over a WinRT interface or delegate is two ordinary members.
 /// </summary>
-public class ListenerPairTests
+public partial class ListenerPairTests
 {
     [Fact]
     public void AStructListener_ReceivesEverySize_UntilItIsDisposed()

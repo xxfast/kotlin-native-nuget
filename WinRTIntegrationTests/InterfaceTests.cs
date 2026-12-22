@@ -14,9 +14,12 @@ namespace WinRTIntegrationTests;
 ///
 /// Oreo's food bowl is Kotlin's; Mylo's tray is C#'s.
 /// </summary>
-public class InterfaceTests
+public partial class InterfaceTests
 {
-    /// <summary>A C# implementation of the projected interface. CsWinRT wants it partial.</summary>
+    /// <summary>
+    /// A C# implementation of the projected interface. CsWinRT wants it partial, and the class around
+    /// it too: NativeAOT has no reflection to build the COM vtable from instead.
+    /// </summary>
     private sealed partial class Tray(uint capacity) : IBuffer
     {
         public uint Capacity => capacity;
