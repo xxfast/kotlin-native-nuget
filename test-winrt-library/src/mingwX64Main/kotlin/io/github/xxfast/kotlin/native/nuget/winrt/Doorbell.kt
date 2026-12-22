@@ -53,3 +53,34 @@ class Doorbell : Ringing {
     bowls -= bowl
   }
 }
+
+/** ADR-245 amendment 2026-12-23: a listener C# implements, whose members carry WinRT values. */
+interface Sniffer {
+  val favourite: IBuffer?
+  fun called(name: String)
+  fun sniffed(bowl: IBuffer)
+  fun measured(size: SizeInt32)
+}
+
+/** Mylo's porch, where every sniffer hears about each bowl put down. */
+class Porch {
+  private val sniffers: MutableList<Sniffer> = mutableListOf()
+
+  fun addSniffer(sniffer: Sniffer) {
+    sniffers += sniffer
+  }
+
+  fun removeSniffer(sniffer: Sniffer) {
+    sniffers -= sniffer
+  }
+
+  /** Puts [bowl] down, and returns how many sniffers had it as their favourite. */
+  fun serve(bowl: IBuffer): Int {
+    sniffers.toList().forEach { sniffer ->
+      sniffer.called("Mylo")
+      sniffer.measured(SizeInt32(bowl.capacity.toInt(), 1))
+      sniffer.sniffed(bowl)
+    }
+    return sniffers.count { sniffer -> sniffer.favourite == bowl }
+  }
+}

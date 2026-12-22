@@ -469,7 +469,7 @@ class Tier1WinRTDelegateTest {
       result.kspWarnings.none { "[nuget:SKIPPED_" in it || "ERROR_INTERNAL" in it },
       "expected every member and the bridge to bind; kspWarnings=${result.kspWarnings}",
     )
-    val bridge: String = export(result.generated, "__dish_bridge_create")
+    val bridge: String = export(result.generated, "__dish_bridge_create_winrt")
     listOf(
       "value?.let { NugetHandles.retain((it)::invoke as Any) }" to "the setter's write",
       "windows.pets.FedHandler(nugetUncheckedCast(ref.asStableRef<Any>().get()))" to "a result",

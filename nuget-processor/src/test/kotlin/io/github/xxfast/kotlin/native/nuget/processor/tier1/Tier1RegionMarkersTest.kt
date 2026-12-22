@@ -11,7 +11,9 @@ import kotlin.test.assertTrue
  * declaration, each namespace and each conditionally emitted shared helper with
  * `#region knnuget <key>` / `#endregion knnuget`, so the plugin can compare keys across producers.
  * Without the option the output is byte-identical to today, and with it only marker lines and
- * fallback arms (`#region knnuget else`) differ.
+ * fallback arms (`#region knnuget else`) differ. An interface wrapper is the one exception, and
+ * `refill` keeps it out of this fixture: without an async member the option moves its imports to a
+ * carrier class, where a Windows-only async member would put them.
  */
 class Tier1RegionMarkersTest {
   private val fixture: String = """
@@ -21,6 +23,7 @@ class Tier1RegionMarkersTest {
 
     interface Feeder {
       fun feed(): Int
+      suspend fun refill(): Int
     }
 
     class Bag {
@@ -38,6 +41,7 @@ class Tier1RegionMarkersTest {
   private fun generate(options: Map<String, String> = emptyMap()): Tier1Result = Tier1Harness.run(
     fixture,
     processorOptions = mapOf("nuget.rootPackage" to "tier1.regions") + options,
+    libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
   )
 
   @Test

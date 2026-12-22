@@ -1179,6 +1179,9 @@ internal data class CirInterfaceBridgeMethod(
   val interfaceCsName: String,     // "ICatEventListener"
   val className: String,           // "CatEventSource"
   val entries: List<CirInterfaceBridgeMethodEntry>,
+  // ADR-246: the pair over the listener's members that name no `kotlin-winrt` type, for a listener
+  // that has both kinds: the form a consumer without the projection compiles.
+  val shared: CirInterfaceBridgeMethod? = null,
 ) : CirMember {
   init {
     requireUnescaped(csMethodName)

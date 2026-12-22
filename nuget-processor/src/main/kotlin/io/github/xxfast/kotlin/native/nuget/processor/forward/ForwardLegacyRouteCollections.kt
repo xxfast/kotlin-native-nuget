@@ -2522,7 +2522,12 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedInterfaceBridgePair(
   listenerProperties(listener)
     .firstNotNullOfOrNull { property -> refusedListenerProperty(listener, property) }
     ?.let { return it }
-  return members.firstNotNullOfOrNull { member -> refusedListenerMember(listener, member) }
+  members.firstNotNullOfOrNull { member -> refusedListenerMember(listener, member) }
+    ?.let { return it }
+  // A getter slot C# answers with a box hands that box INTO Kotlin.
+  val boxes: Boolean = listenerMembers(listener).slots.any { slot -> slot.result.boxed != null }
+  if (boxes) boxedAsyncHost = boxedAsyncHost ?: addMethod
+  return null
 }
 
 /** The listener's public properties the subscription route must implement, in KSP order. */
@@ -2545,15 +2550,13 @@ private fun listenerProperties(listener: KSClassDeclaration): List<KSPropertyDec
  * `fun nameGet()`), so a getter slot whose prefix a function already holds moves to `_2`
  * ([withUniqueSlotPrefixes]); the gate has already refused a repeated function name.
  */
-internal fun ForwardBridgeTypeClassifier.listenerPropertySlots(
-  listener: KSClassDeclaration,
+private fun ForwardBridgeTypeClassifier.listenerPropertySlots(
+  properties: List<KSPropertyDeclaration>,
+  functions: List<KSFunctionDeclaration>,
 ): List<ForwardBridgeSlot> {
-  val functionNames: Set<String> = listener.getAllFunctions()
-    .filter { method -> method.getVisibility() == Visibility.PUBLIC }
-    .filter { method -> !method.isCompilerOwnedMember(listener) }
-    .map { method -> method.simpleName.asString() }
-    .toSet()
-  return listenerProperties(listener)
+  val functionNames: Set<String> =
+    functions.map { method -> method.simpleName.asString() }.toSet()
+  return properties
     .flatMap { property ->
       requireNotNull(ForwardInterfaceBridgePlanner.slotsOf(property, this)) {
         "ADR-039: the subscription pair gate admitted `${property.simpleName.asString()}`, " +
@@ -2562,6 +2565,50 @@ internal fun ForwardBridgeTypeClassifier.listenerPropertySlots(
     }
     .withUniqueSlotPrefixes(functionNames)
 }
+
+/** The members of a listener one ADR-039 subscribe export takes a function pointer for. */
+internal class ForwardListenerMembers(
+  val slots: List<ForwardBridgeSlot>,
+  val functions: List<KSFunctionDeclaration>,
+)
+
+/** Every public member of [listener], in the order both halves of the subscription list them. */
+internal fun ForwardBridgeTypeClassifier.listenerMembers(
+  listener: KSClassDeclaration,
+): ForwardListenerMembers {
+  val functions: List<KSFunctionDeclaration> = listenerFunctions(listener)
+  return ForwardListenerMembers(
+    listenerPropertySlots(listenerProperties(listener), functions), functions,
+  )
+}
+
+/**
+ * ADR-246: [listenerMembers] without the ones that name a `kotlin-winrt` type: what every other
+ * producer's subscribe export takes, and what a consumer without the projection can implement.
+ * Null when that is the same list, and for a listener that is itself Windows-only.
+ */
+internal fun ForwardBridgeTypeClassifier.sharedListenerMembers(
+  listener: KSClassDeclaration,
+): ForwardListenerMembers? {
+  if (namesWinRT(listener)) return null
+  val properties: List<KSPropertyDeclaration> = listenerProperties(listener)
+  val functions: List<KSFunctionDeclaration> = listenerFunctions(listener)
+  val sharedProperties: List<KSPropertyDeclaration> =
+    properties.filterNot { property -> namesWinRT(property) }
+  val sharedFunctions: List<KSFunctionDeclaration> =
+    functions.filterNot { function -> namesWinRT(function) }
+  val all: Int = properties.size + functions.size
+  if (sharedProperties.size + sharedFunctions.size == all) return null
+  return ForwardListenerMembers(
+    listenerPropertySlots(sharedProperties, sharedFunctions), sharedFunctions,
+  )
+}
+
+private fun listenerFunctions(listener: KSClassDeclaration): List<KSFunctionDeclaration> =
+  listener.getAllFunctions()
+    .filter { method -> method.getVisibility() == Visibility.PUBLIC }
+    .filter { method -> !method.isCompilerOwnedMember(listener) }
+    .toList()
 
 /**
  * Why the subscription route cannot carry one listener property, or null when it can: it is
@@ -2635,7 +2682,7 @@ private fun ForwardBridgeTypeClassifier.undeclaredListener(
  * ADR-039 amendment (2026-09-26): why the subscription route cannot carry one listener member, or
  * null when it can. The route has one `Void` delegate per member and wires each parameter by
  * value, as an ordinal, or over a handle, so a member is carried only when every parameter is in
- * ADR-160's callback payload set and it returns `Unit`. A member inherited from a super-interface
+ * ADR-160's callback payload set or is C#'s own type, and it returns `Unit`. A member inherited from a super-interface
  * is refused too: the generated `IFoo` has no base list, so the C# half would call a member the
  * implementer's interface does not declare (CS1061).
  */
@@ -2660,7 +2707,8 @@ private fun ForwardBridgeTypeClassifier.refusedListenerMember(
   }
   member.parameters.forEach { parameter ->
     val type: KSType = parameter.type.resolve()
-    if (parameter.isVararg || !classify(type).isCallbackPayload()) {
+    val payload: BridgeType = classify(type)
+    if (parameter.isVararg || !(payload.isCallbackPayload() || payload.isBoundListenerPayload())) {
       val spelled: String = (if (parameter.isVararg) "vararg " else "") + type.kotlinSpelling()
       return LegacyRefusedInterfaceBridgePair(
         kind = ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_INPUT,
@@ -2672,6 +2720,7 @@ private fun ForwardBridgeTypeClassifier.refusedListenerMember(
             "member that needs one into a separate listener",
       )
     }
+    recordSlotBoxed(payload)
   }
   val returned: KSType? = member.returnType?.resolve()
   if (returned != null && classify(returned) != BridgeType.Unit) {
@@ -2685,6 +2734,14 @@ private fun ForwardBridgeTypeClassifier.refusedListenerMember(
   }
   return null
 }
+
+/**
+ * ADR-245: a payload that is C#'s own type, carried in the same box a class parameter's is: the
+ * `FromHandle<T>` read finds it on its unboxer table ([recordSlotBoxed]).
+ */
+private fun BridgeType.isBoundListenerPayload(): Boolean =
+  (this is BridgeType.BoundInterface && isErasable()) ||
+    (this is BridgeType.ValueClass && isWinRTValue)
 
 /**
  * A Kotlin source spelling for a diagnostic: simple names, type arguments and every `?` kept, head
@@ -2770,7 +2827,8 @@ internal fun BridgeType.interfaceBridgeWire(): InterfaceBridgeWire = when (this)
   is BridgeType.Primitive ->
     if (kind == PrimitiveKind.BOOLEAN) InterfaceBridgeWire.BOOL else InterfaceBridgeWire.BY_VALUE
   is BridgeType.Enum -> InterfaceBridgeWire.ORDINAL
-  BridgeType.String, is BridgeType.ObjectHandle, is BridgeType.DataValue, is BridgeType.Interface ->
+  BridgeType.String, is BridgeType.ObjectHandle, is BridgeType.DataValue, is BridgeType.Interface,
+  is BridgeType.BoundInterface, is BridgeType.ValueClass ->
     InterfaceBridgeWire.HANDLE
   is BridgeType.Throwable -> InterfaceBridgeWire.ENVELOPE
   BridgeType.Unit,
@@ -2778,8 +2836,6 @@ internal fun BridgeType.interfaceBridgeWire(): InterfaceBridgeWire = when (this)
   BridgeType.Instant,
   BridgeType.Duration,
   BridgeType.Uuid,
-  is BridgeType.BoundInterface,
-  is BridgeType.ValueClass,
   BridgeType.ByteArray,
   is BridgeType.Collection,
   is BridgeType.Nullable,
