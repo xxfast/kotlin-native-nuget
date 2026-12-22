@@ -22,7 +22,10 @@ class Tier1SharedAbiStagingTest {
   private val base: Map<String, String> =
     mapOf("nuget.rootPackage" to "tier1.shared", "nuget.winrtSuperset" to "true")
 
-  /** [source] with its `//windows` lines on, as only the Windows producer compiles them. */
+  /**
+   * [source] with its `//windows` lines on, as only the Windows producer compiles them, and its
+   * `//linux` ones left off: one declaration's two `actual`s.
+   */
   private fun windows(source: String): Tier1Result = Tier1Harness.run(
     sources = mapOf("Fixture.kt" to source.replace("//windows ", "")),
     processorOptions = base + ("nuget.winrtNames" to nameTable(TABLE)),
@@ -30,7 +33,7 @@ class Tier1SharedAbiStagingTest {
   )
 
   private fun linux(source: String): Tier1Result = Tier1Harness.run(
-    sources = mapOf("Fixture.kt" to source),
+    sources = mapOf("Fixture.kt" to source.replace("//linux ", "")),
     processorOptions = base,
     libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
   )
@@ -309,6 +312,62 @@ class Tier1SharedAbiStagingTest {
     interfaces.forEach { (type, declaration) ->
       stage("package tier1.shared\n\n$declaration\n\nclass Bowl { fun open(it: $type) {} }")
     }
+  }
+
+  /**
+   * Review of #653: `Crate` is one C# class on both producers, but its Windows `actual` counted as
+   * a WinRT type. That swapped `stow` and `stow_2`, and took `Pack` off the shared bridge.
+   */
+  @Test
+  fun `a class that implements a WinRT interface is shared like any other`() {
+    val source: String = """
+      package tier1.shared
+
+      //linux class Crate(val size: Int)
+      //windows class Crate(val size: Int) : windows.media.playback.IMediaPlaybackSource
+
+      interface Packer {
+        fun pack(crate: Crate): Int
+        //windows fun load(source: windows.media.core.MediaSource): Int
+      }
+
+      interface Tap {
+        fun dripped(crate: Crate)
+        //windows fun played(source: windows.media.core.MediaSource)
+      }
+
+      class Shelf {
+        fun stow(crate: Crate): Int = crate.size
+        fun stow(name: String): Int = name.length
+        fun use(packer: Packer): Int = packer.pack(Crate(1))
+        fun addTap(tap: Tap) = tap.dripped(Crate(1))
+        fun removeTap(tap: Tap) = Unit
+      }
+    """.trimIndent()
+
+    stage(
+      source,
+      consumer = """
+        namespace Consumer
+        {
+          using Interop;
+
+          public sealed class Dish : IPacker, ITap
+          {
+            public int Pack(Crate crate) => crate.Size;
+            public void Dripped(Crate crate) { }
+            public void Dispose() { }
+        #if $GATE
+            public int Load(Windows.Media.Core.MediaSource source) => 0;
+            public void Played(Windows.Media.Core.MediaSource source) { }
+        #endif
+          }
+        }
+      """.trimIndent(),
+    )
+    val windowsOnly: List<String> = windows(source).generated.lines()
+      .filter { line -> "is Windows-only, and the C# class" in line }
+    assertTrue(windowsOnly.isNotEmpty() && windowsOnly.none { "`Pack" in it }, "$windowsOnly")
   }
 
   @Test
