@@ -200,6 +200,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyFlowElementI
 import io.github.xxfast.kotlin.native.nuget.processor.cir.LAMBDA_TYPES
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedFlowElement
 import io.github.xxfast.kotlin.native.nuget.processor.forward.LegacyRefusedInterfaceBridgePair
+import io.github.xxfast.kotlin.native.nuget.processor.forward.boxesIntoKotlin
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedInterfaceBridgePair
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedParameter
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedReturn
@@ -4148,7 +4149,7 @@ internal class NugetProcessor(
     builder.addRetainHandleExport(
       callableCatalog, context.symbols, legacyHost = forwardClassifier.boxedAsyncHost,
       bridgeHost = bridgePlans
-        .firstOrNull { plan -> plan.slots.any { slot -> slot.result.boxed != null } }
+        .firstOrNull { plan -> plan.slots.any { slot -> slot.boxesIntoKotlin() } }
         ?.declaration,
     )
     // ADR-239: a bound C# interface at an erased position, once the routes above recorded it.

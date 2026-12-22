@@ -2525,7 +2525,7 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedInterfaceBridgePair(
   members.firstNotNullOfOrNull { member -> refusedListenerMember(listener, member) }
     ?.let { return it }
   // A getter slot C# answers with a box hands that box INTO Kotlin.
-  val boxes: Boolean = listenerMembers(listener).slots.any { slot -> slot.result.boxed != null }
+  val boxes: Boolean = listenerMembers(listener).slots.any { slot -> slot.boxesIntoKotlin() }
   if (boxes) boxedAsyncHost = boxedAsyncHost ?: addMethod
   return null
 }
