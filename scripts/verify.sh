@@ -22,6 +22,11 @@ if [ "$#" -gt 1 ]; then
   exit 1
 fi
 
+# First because it takes a second. The Writerside build is not here: it needs Docker, so it stays in
+# scripts/verify-docs.sh.
+echo "==> Docs: the supported-features catalogue (scripts/verify-features.sh)"
+bash "$ROOT/scripts/verify-features.sh"
+
 if [ "$RUN_PLUGIN" = true ]; then
   echo "==> Reverse generator and plugin: unit tests (:nuget-plugin:test)"
   ./gradlew :nuget-plugin:test

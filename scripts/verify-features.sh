@@ -30,7 +30,8 @@ if [ ! -f "$FILE" ]; then
   exit 1
 fi
 
-TOPIC_FILES="$(ls docs/topics)"
+# One line, split on `|`: the awk macOS ships rejects a newline inside a `-v` value.
+TOPIC_FILES="$(ls docs/topics | tr '\n' '|')"
 
 LC_ALL=C awk \
   -v file="$FILE" \
@@ -45,7 +46,7 @@ function err(msg) {
   bad++
 }
 BEGIN {
-  n = split(topic_files, tf, "\n")
+  n = split(topic_files, tf, "[|]")
   for (i = 1; i <= n; i++) if (tf[i] != "") topic[tf[i]] = 1
   esc = sprintf("%c", 1)
   bar = sprintf("%c", 2)
