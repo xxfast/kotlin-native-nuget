@@ -2519,6 +2519,22 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedInterfaceBridgePair(
     ?.let { return it }
   members.firstNotNullOfOrNull { member -> refusedListenerMember(listener, member) }
     ?.let { return it }
+  // ADR-246: no other producer has the exports of a pair the Windows `actual` adds, and the pack
+  // fails on them. A listener with no WinRT member cannot be told apart from a shared one here.
+  val root: KSFunctionDeclaration =
+    generateSequence(addMethod) { method -> method.findOverridee() as? KSFunctionDeclaration }.last()
+  val isAddedToActual: Boolean = winrtSuperset && !root.isActual &&
+      (root.parentDeclaration as? KSClassDeclaration)?.isActual == true
+  val listenerNamesWinRT: Boolean =
+    members.any { member -> namesWinRT(member) } ||
+        listenerProperties(listener).any { property -> namesWinRT(property) }
+  if (isAddedToActual && listenerNamesWinRT) {
+    return LegacyRefusedInterfaceBridgePair(
+      kind = ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_INPUT,
+      reason = "the pair is only on Windows, while its class is on every target",
+      hint = "move the pair to a Windows-only class",
+    )
+  }
   // A getter slot C# answers with a box hands that box INTO Kotlin.
   val boxes: Boolean = listenerMembers(listener).slots.any { slot -> slot.boxesIntoKotlin() }
   if (boxes) boxedAsyncHost = boxedAsyncHost ?: addMethod

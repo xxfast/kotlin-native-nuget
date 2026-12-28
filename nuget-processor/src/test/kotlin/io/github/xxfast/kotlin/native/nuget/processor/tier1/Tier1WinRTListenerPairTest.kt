@@ -133,8 +133,6 @@ class Tier1WinRTListenerPairTest {
         class Kitchen {
           fun addTaste(listener: TasteListener, bowl: IBuffer) {}
           fun removeTaste(listener: TasteListener, bowl: IBuffer) {}
-          fun addSip(bowl: IBuffer, listener: (Int) -> Unit) {}
-          fun removeSip(bowl: IBuffer, listener: (Int) -> Unit) {}
         }
       """.trimIndent(),
     )
@@ -145,8 +143,6 @@ class Tier1WinRTListenerPairTest {
     listOf(
       "public void AddTaste(ITasteListener listener, $bowl)",
       "public void RemoveTaste(ITasteListener listener, $bowl)",
-      "public void AddSip($bowl, Action<int> listener)",
-      "public void RemoveSip($bowl, Action<int> listener)",
     ).forEach { member -> assertTrue(member in cs, "expected `$member`:\n$cs") }
   }
 

@@ -38,6 +38,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.exports.hasPlannedCallback
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
 import io.github.xxfast.kotlin.native.nuget.processor.exports.publicCompanion
 import io.github.xxfast.kotlin.native.nuget.processor.exports.refusedLegacyLambdaShape
+import io.github.xxfast.kotlin.native.nuget.processor.exports.refusedStoredCallback
 import io.github.xxfast.kotlin.native.nuget.processor.PLAN_OWNED_NAMES
 import io.github.xxfast.kotlin.native.nuget.processor.RESULT_FAILED_SLOT
 import io.github.xxfast.kotlin.native.nuget.processor.bridgeParameterName
@@ -1252,8 +1253,8 @@ internal class ForwardCallablePlanner(
       return this
     }
     val function: KSFunctionDeclaration = node as? KSFunctionDeclaration ?: return this
-    // A top-level function has no overridee, so this is exactly [expectDefaultFlags] for it.
-    val flags: List<Boolean> = memberDefaultFlags(function)
+    // A top-level function has no overridee, so this is exactly `expectDefaultFlags` for it.
+    val flags: List<Boolean> = classifier.memberDefaultFlags(function)
     return copy(
       defaultFlags = flags,
       cappedDefaults = classifier.legacyCappedDefaults(function.parameters, flags),
@@ -2001,7 +2002,7 @@ internal class ForwardCallablePlanner(
           // avoid synthesizing overloads every implementer would owe; one widened signature is
           // what `memberDefaultFlags` already gives every implementer through the root. Read
           // through it here too, so an `actual interface` member widens from its `expect`.
-          defaults = declaredDefaults(method.parameters, memberDefaultFlags(method))
+          defaults = declaredDefaults(method.parameters, classifier.memberDefaultFlags(method))
             .withLeading(method.memberExtensionParameter()?.first),
           doc = method.forwardKdoc(expects).forParameters(method.parameters),
         ).withMethodTypeParameters(method).asMemberExtension(method)
@@ -2062,9 +2063,7 @@ internal class ForwardCallablePlanner(
     val interfaceBridgeMethods: Set<KSFunctionDeclaration> = findInterfaceBridgePairs(methods)
       .flatMap { pair -> listOf(pair.first, pair.second) }
       .toSet()
-    val storedCallbackMethods: Set<KSFunctionDeclaration> = findStoredCallbackPairs(methods)
-      .flatMap { pair -> listOf(pair.first, pair.second) }
-      .toSet()
+    val storedCallbackMethods: Set<KSFunctionDeclaration> = storedCallbackMembers(methods)
 
     val owner: String = cls.qualifiedName?.asString() ?: className
     // ADR-147: null for an ordinary class, `io.pkg.Crate<Any?>` for a generic one.
@@ -2128,7 +2127,7 @@ internal class ForwardCallablePlanner(
         isOverride = isOverride,
         isVirtual = isVirtual,
         node = method,
-        defaults = declaredDefaults(method.parameters, memberDefaultFlags(method))
+        defaults = declaredDefaults(method.parameters, classifier.memberDefaultFlags(method))
           .withLeading(extension?.first),
         doc = method.forwardKdoc(expects).forParameters(method.parameters),
         isAbstract = isAbstract,
@@ -2188,6 +2187,20 @@ internal class ForwardCallablePlanner(
       }
     }.nameGenericOwnerLegacyRoutes(cls, methods)
       .onDataValueStaticRoutes(cls, prefix)
+  }
+
+  /**
+   * The members of [methods] that belong to a stored lambda pair (ADR-037). A refused half
+   * ([refusedStoredCallback]) is one too: planned on its own, it is the per-call member the
+   * refusal is about.
+   */
+  private fun storedCallbackMembers(
+    methods: List<KSFunctionDeclaration>,
+  ): Set<KSFunctionDeclaration> {
+    val refused: Set<KSFunctionDeclaration> = methods
+      .filter { method -> method.refusedStoredCallback(classifier) != null }
+      .toSet()
+    return refused + findStoredCallbackPairs(methods - refused).flatMap { pair -> pair.toList() }
   }
 
   /**
@@ -2324,9 +2337,7 @@ internal class ForwardCallablePlanner(
     val interfaceBridgeMethods: Set<KSFunctionDeclaration> = findInterfaceBridgePairs(methods)
       .flatMap { pair -> listOf(pair.first, pair.second) }
       .toSet()
-    val storedCallbackMethods: Set<KSFunctionDeclaration> = findStoredCallbackPairs(methods)
-      .flatMap { pair -> listOf(pair.first, pair.second) }
-      .toSet()
+    val storedCallbackMethods: Set<KSFunctionDeclaration> = storedCallbackMembers(methods)
 
     val overloads: Map<KSFunctionDeclaration, String> = classifier.overloadSuffixes(methods)
     fun entryFor(method: KSFunctionDeclaration): ForwardCallableCatalogEntry {
@@ -2373,7 +2384,7 @@ internal class ForwardCallablePlanner(
           isVirtual = isVirtual,
           node = method,
           // ADR-164: the base is the carrier of the widened signature every overriding arm shares.
-          defaults = declaredDefaults(method.parameters, memberDefaultFlags(method))
+          defaults = declaredDefaults(method.parameters, classifier.memberDefaultFlags(method))
             .withLeading(method.memberExtensionParameter()?.first),
           doc = method.forwardKdoc(expects).forParameters(method.parameters),
         ).withMethodTypeParameters(method).asMemberExtension(method)
@@ -2465,9 +2476,7 @@ internal class ForwardCallablePlanner(
     val interfaceBridgeMethods: Set<KSFunctionDeclaration> = findInterfaceBridgePairs(methods)
       .flatMap { pair -> listOf(pair.first, pair.second) }
       .toSet()
-    val storedCallbackMethods: Set<KSFunctionDeclaration> = findStoredCallbackPairs(methods)
-      .flatMap { pair -> listOf(pair.first, pair.second) }
-      .toSet()
+    val storedCallbackMethods: Set<KSFunctionDeclaration> = storedCallbackMembers(methods)
 
     // ADR-090 overload numbering, exactly as `classEntries` counts it: over the declared plannable
     // members in `getAllFunctions()` order, incremented before the structural check so a skipped
@@ -2520,7 +2529,7 @@ internal class ForwardCallablePlanner(
           node = method,
           // ADR-164: the flags come through the override chain, as `classEntries` reads them, so an
           // arm overriding a base member renders the base's widened signature.
-          defaults = declaredDefaults(method.parameters, memberDefaultFlags(method))
+          defaults = declaredDefaults(method.parameters, classifier.memberDefaultFlags(method))
             .withLeading(method.memberExtensionParameter()?.first),
           doc = method.forwardKdoc(expects).forParameters(method.parameters),
           isAbstract = isAbstract,
@@ -2776,52 +2785,6 @@ internal class ForwardCallablePlanner(
     }
   }
 
-  /**
-   * ADR-096 amendment (2026-09-11): per-parameter "has a default" for a **class member**,
-   * positionally, read through the override chain.
-   *
-   * Kotlin forbids an override from restating a default, but KSP still reports `hasDefault = true`
-   * on the override's own parameter (measured on Kotlin 2.4.10 / KSP 2.3.10, 2026-09-19, for a
-   * same-module interface, a klib interface and a klib open class alike). The chain walk is
-   * therefore a **defensive read**, not the thing that makes the bit appear: dropping it changes
-   * no current output. It is kept because the flags matter once ADR-101 drops the base and the
-   * subclass has to synthesize for itself, and nothing pins the raw bit as API.
-   *
-   * The chain is walked to its **root**, not to the nearest `findOverridee()`, so a two-deep chain
-   * still answers if an intermediate override ever did lose the bit.
-   *
-   * The `expect`/`actual` erasure, by contrast, is genuine (Kotlin forbids an `actual` from
-   * restating a default, and the exported `actual` reports `hasDefault = false`), so the bit is
-   * also read off the `expect` of the method and of its root via [expectDefaultFlags]: the root's
-   * is the only way an arm declared on the `actual` side of an `expect sealed class` reaches the
-   * default its base's `expect` member declares.
-   */
-  private fun memberDefaultFlags(method: KSFunctionDeclaration): List<Boolean> {
-    val root: KSFunctionDeclaration? = generateSequence(
-      method.findOverridee() as? KSFunctionDeclaration,
-    ) { overridee -> overridee.findOverridee() as? KSFunctionDeclaration }.lastOrNull()
-    val own: List<Boolean> = expectDefaultFlags(method)
-    val inherited: List<Boolean> = root?.let(::expectDefaultFlags).orEmpty()
-    return own.mapIndexed { index, flag -> flag || inherited.getOrNull(index) == true }
-  }
-
-  /**
-   * ADR-096 / ADR-074 amendment (2026-09-27): per-parameter "has a default", positionally, for a
-   * top-level function or a member alike: the declaration's own bit, or the bit on its `expect`.
-   *
-   * Kotlin forbids an `actual` from restating a default, so every parameter of an exported
-   * `actual` reports `hasDefault = false`. [ExpectIndex.expectFunctionOrNull] resolves the
-   * pairing by signature (through the owner's `expect class` for a member) and answers `null`
-   * when it is ambiguous, which degrades to "no defaults" rather than attributing one namesake's
-   * defaults to another.
-   */
-  private fun expectDefaultFlags(function: KSFunctionDeclaration): List<Boolean> {
-    val expect: KSFunctionDeclaration? = expects.expectFunctionOrNull(function)
-    return function.parameters.mapIndexed { index, parameter ->
-      parameter.hasDefault || expect?.parameters?.getOrNull(index)?.hasDefault == true
-    }
-  }
-
   private fun constructorEntry(
     constructor: KSFunctionDeclaration,
     owner: String,
@@ -2909,7 +2872,7 @@ internal class ForwardCallablePlanner(
     origin = ForwardCallableOrigin.TOP_LEVEL,
     target = null,
     member = function.simpleName.asString(),
-    defaults = expectDefaultFlags(function),
+    defaults = classifier.expectDefaultFlags(function),
   ).onStaticFlowRoute(ForwardStaticFlowOwner.TopLevel("${symbols.topLevel(function)}$suffix"))
     .nameUnroutedPosition { skipped ->
     // ADR-208: the top-level owner has no legacy route left for these reasons. Its one route (a
@@ -2954,7 +2917,7 @@ internal class ForwardCallablePlanner(
         target = owner,
         member = name,
         // ADR-074 amendment (2026-09-27): an `actual object` member widens from its `expect`.
-        defaults = memberDefaultFlags(function),
+        defaults = classifier.memberDefaultFlags(function),
       )
     }
     // ADR-064 amendment (2026-09-13): no legacy route is keyed to an object owner at all,
@@ -3057,7 +3020,7 @@ internal class ForwardCallablePlanner(
         target = owner,
         member = name,
         node = function,
-        defaults = declaredDefaults(function.parameters, memberDefaultFlags(function))
+        defaults = declaredDefaults(function.parameters, classifier.memberDefaultFlags(function))
           .withLeading(function.memberExtensionParameter()?.first),
         doc = function.forwardKdoc(expects).forParameters(function.parameters),
       ).asMemberExtension(function)
@@ -3174,7 +3137,7 @@ internal class ForwardCallablePlanner(
         member = name,
         // ADR-074 amendment (2026-09-27): an `actual companion object` member widens from its
         // `expect`, resolved through the owner's `expect class`.
-        defaults = memberDefaultFlags(function),
+        defaults = classifier.memberDefaultFlags(function),
       )
     }
     // ADR-064 amendment (2026-09-13): a companion is a static owner like an object, and the
@@ -3486,7 +3449,7 @@ internal class ForwardCallablePlanner(
       // ADR-164: the receiver is a `ForwardReceiver.Value`, not a plan parameter, so no default
       // ever reaches it. ADR-074 amendment (2026-09-27): an `actual` extension's defaults are read
       // off its `expect`, matched with the receiver as part of the signature.
-      defaults = declaredDefaults(function.parameters, expectDefaultFlags(function)),
+      defaults = declaredDefaults(function.parameters, classifier.expectDefaultFlags(function)),
       doc = function.forwardKdoc(expects).forParameters(function.parameters),
       extensionImportAlias =
         forwardExtensionImportAlias(function.packageName.asString(), functionName),

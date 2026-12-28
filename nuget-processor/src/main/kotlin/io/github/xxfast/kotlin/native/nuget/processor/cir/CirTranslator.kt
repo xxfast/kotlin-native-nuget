@@ -210,6 +210,7 @@ internal fun translate(
       winrtNames = context.winrtNames,
       winrtSuperset = context.winrtSuperset,
       winrtProjections = context.winrtProjections,
+      expects = expects,
     ),
   )
 

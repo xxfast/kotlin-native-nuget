@@ -258,13 +258,8 @@ internal object Tier1Harness {
     }
 
     val compileMessages = RecordingMessageCollector()
-    // ADR-074: best-effort only when `commonSources` is non-empty. `K2JVMCompiler.exec()` here
-    // is a plain single-target compile with no `-Xcommon-sources`/multiplatform wiring, unlike
-    // KSP2's own Analysis API session above, so an expect/actual fixture may legitimately fail
-    // this step even though generation itself succeeded; callers exercising such a fixture must
-    // treat `compileErrors` as informational (mirrors `runIncremental`'s existing precedent).
     compileGenerated(
-      workDir, fixtureFiles + commonFixtureFiles, generated, compileMessages, libraries,
+      workDir, fixtureFiles, commonFixtureFiles, generated, compileMessages, libraries,
       coroutinesOnCompileClasspath,
     )
 
@@ -281,6 +276,7 @@ internal object Tier1Harness {
   private fun compileGenerated(
     workDir: File,
     fixtureFiles: List<File>,
+    commonFixtureFiles: List<File>,
     generatedCNameExports: String,
     collector: RecordingMessageCollector,
     libraries: List<File> = emptyList(),
@@ -295,6 +291,7 @@ internal object Tier1Harness {
     // of the library rather than in isolation.
     val sourceFiles: List<File> = buildList {
       addAll(fixtureFiles)
+      addAll(commonFixtureFiles)
       add(compileSourceDir.resolve("CNameExports.kt").apply { writeText(generatedCNameExports) })
       val runtimeStubFiles: List<Pair<String, String>> =
         Tier1RuntimeStub.files +
@@ -325,6 +322,11 @@ internal object Tier1Harness {
       // verified: without this flag kotlinc refuses with "only the Kotlin standard library is
       // allowed to use the 'kotlin' package".
       allowKotlinPackage = true
+      // ADR-074: the `expect` half is this compilation's common source set, as it is KSP's above.
+      if (commonFixtureFiles.isNotEmpty()) {
+        multiPlatform = true
+        commonSources = commonFixtureFiles.map { it.absolutePath }.toTypedArray()
+      }
     }
 
     K2JVMCompiler().exec(collector, Services.EMPTY, arguments)

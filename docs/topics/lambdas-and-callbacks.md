@@ -485,8 +485,12 @@ lambda type, is generated as a single `AddXxx` that returns `IDisposable` instea
 methods: dispose it to unsubscribe, there is no public `RemoveXxx` method generated for you to call
 directly.
 
-The listener has to come first, and any other parameter needs a default, which Kotlin fills in. A pair
-that takes more than that (`addDrip(litres: Int, listener: (Int) -> Unit)`) is two ordinary methods.
+The listener has to come first, and any other parameter needs a default or has to be a `vararg`, which
+Kotlin fills in. On a class or a sealed arm, a pair that needs more than that
+(`addDrip(litres: Int, listener: (Int) -> Unit)`) is skipped with a `SKIPPED_UNSUPPORTED_INPUT` warning
+on both halves: C# would release the delegate when `AddDrip` returns, with Kotlin still holding it.
+If an exported interface declares the pair, it stays two ordinary methods, and the lambda is only valid
+until `AddDrip` returns.
 
 Dropping the `IDisposable` without disposing it leaves the listener registered, and it keeps
 delivering while the receiver is alive. Disposing the receiver, or letting the GC finalize it,
@@ -610,6 +614,10 @@ generated `IFoo` interface, one function pointer per method, and returns `IDispo
 a stored callback does, including the same `null`/disposed-receiver behavior above. The generated
 interface extends `IDisposable`, so every implementation needs a `Dispose()` even when it does
 nothing.
+
+A pair that needs more than its listener (`addTap(listener: TapListener, litres: Int)`) binds as two
+ordinary methods, and `RemoveTap(listener)` can't find the C# listener `AddTap(listener, litres)`
+stored, because each call gives Kotlin a new object. Return a token from the first, or compare by a key.
 
 Every listener member's parameters must be a non-null primitive other than `Char`, a `String`, an
 enum, or an exported class/interface, and every member must return `Unit`. A member outside that

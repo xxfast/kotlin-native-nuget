@@ -825,7 +825,7 @@ and the legacy `suspend`/`Flow` routes alike.
   companion object`) is reached through its `expect` parent's own declarations by simple name. A
   member of a non-`actual` owner resolves to `null`. `docOrNull` now uses it for functions, so the
   KDoc lookup and the default lookup cannot disagree about which `expect` a member pairs with.
-- `expectDefaultFlags` (`ForwardCallablePlanner.kt`) ORs a parameter's own bit with its
+- `expectDefaultFlags` (`ForwardBridgeTypeClassifier.kt`) ORs a parameter's own bit with its
   `expect`'s. `memberDefaultFlags` ORs that for the member **and** for its override root, which is
   what reaches an arm of an `expect sealed class`: the arms are declared on the `actual` side and
   are not `expect` themselves, so only the root (`actual abstract fun portion`) pairs with the

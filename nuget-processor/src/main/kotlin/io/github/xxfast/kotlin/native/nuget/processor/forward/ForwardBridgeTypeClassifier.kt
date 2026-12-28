@@ -2,6 +2,7 @@ package io.github.xxfast.kotlin.native.nuget.processor.forward
 
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.getDeclaredProperties
+import io.github.xxfast.kotlin.native.nuget.processor.ExpectIndex
 import io.github.xxfast.kotlin.native.nuget.processor.ForwardSymbolTable
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -67,6 +68,8 @@ internal data class ForwardBridgeTypeContext(
   /** ADR-246 decision 6: the WinRT namespaces whose C# projection package the build declares
    *  (`nuget.winrtProjections`), each spelled like a Windows SDK type. Empty declares none. */
   val winrtProjections: Set<String> = emptySet(),
+  /** ADR-074: the `expect` half of every `actual`, the only one that states a parameter default. */
+  val expects: ExpectIndex = ExpectIndex(),
 )
 
 /**
@@ -815,6 +818,52 @@ internal class ForwardBridgeTypeClassifier(
     is BridgeType.AsyncCallback, is BridgeType.FlowSource, is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol, is BridgeType.RawKSType, is BridgeType.Unsupported,
     is BridgeType.RawCollection, is BridgeType.TypeParameter -> false
+  }
+
+  /**
+   * ADR-096 amendment (2026-09-11): per-parameter "has a default" for a **class member**,
+   * positionally, read through the override chain.
+   *
+   * Kotlin forbids an override from restating a default, but KSP still reports `hasDefault = true`
+   * on the override's own parameter (measured on Kotlin 2.4.10 / KSP 2.3.10, 2026-09-19, for a
+   * same-module interface, a klib interface and a klib open class alike). The chain walk is
+   * therefore a **defensive read**, not the thing that makes the bit appear: dropping it changes
+   * no current output. It is kept because the flags matter once ADR-101 drops the base and the
+   * subclass has to synthesize for itself, and nothing pins the raw bit as API.
+   *
+   * The chain is walked to its **root**, not to the nearest `findOverridee()`, so a two-deep chain
+   * still answers if an intermediate override ever did lose the bit.
+   *
+   * The `expect`/`actual` erasure, by contrast, is genuine (Kotlin forbids an `actual` from
+   * restating a default, and the exported `actual` reports `hasDefault = false`), so the bit is
+   * also read off the `expect` of the method and of its root via [expectDefaultFlags]: the root's
+   * is the only way an arm declared on the `actual` side of an `expect sealed class` reaches the
+   * default its base's `expect` member declares.
+   */
+  fun memberDefaultFlags(method: KSFunctionDeclaration): List<Boolean> {
+    val root: KSFunctionDeclaration? = generateSequence(
+      method.findOverridee() as? KSFunctionDeclaration,
+    ) { overridee -> overridee.findOverridee() as? KSFunctionDeclaration }.lastOrNull()
+    val own: List<Boolean> = expectDefaultFlags(method)
+    val inherited: List<Boolean> = root?.let(::expectDefaultFlags).orEmpty()
+    return own.mapIndexed { index, flag -> flag || inherited.getOrNull(index) == true }
+  }
+
+  /**
+   * ADR-096 / ADR-074 amendment (2026-09-27): per-parameter "has a default", positionally, for a
+   * top-level function or a member alike: the declaration's own bit, or the bit on its `expect`.
+   *
+   * Kotlin forbids an `actual` from restating a default, so every parameter of an exported
+   * `actual` reports `hasDefault = false`. [ExpectIndex.expectFunctionOrNull] resolves the
+   * pairing by signature (through the owner's `expect class` for a member) and answers `null`
+   * when it is ambiguous, which degrades to "no defaults" rather than attributing one namesake's
+   * defaults to another.
+   */
+  fun expectDefaultFlags(function: KSFunctionDeclaration): List<Boolean> {
+    val expect: KSFunctionDeclaration? = context.expects.expectFunctionOrNull(function)
+    return function.parameters.mapIndexed { index, parameter ->
+      parameter.hasDefault || expect?.parameters?.getOrNull(index)?.hasDefault == true
+    }
   }
 
   /** ADR-246: whether a producer without `kotlin-winrt` ships the same C# as this one. */

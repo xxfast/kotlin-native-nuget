@@ -31,14 +31,22 @@ class Tier1SharedAbiStagingTest {
    * [source] with its `//windows` lines on, as only the Windows producer compiles them, and its
    * `//linux` ones left off: one declaration's two `actual`s.
    */
-  private fun windows(source: String): Tier1Result = Tier1Harness.run(
+  private fun windows(
+    source: String,
+    common: Map<String, String> = emptyMap(),
+  ): Tier1Result = Tier1Harness.run(
     sources = mapOf("Fixture.kt" to source.replace("//windows ", "")),
+    commonSources = common,
     processorOptions = base + ("nuget.winrtNames" to nameTable(TABLE)),
     libraries = listOf(winrtStubs, Tier1Classpath.kotlinxCoroutinesCore),
   )
 
-  private fun linux(source: String): Tier1Result = Tier1Harness.run(
+  private fun linux(
+    source: String,
+    common: Map<String, String> = emptyMap(),
+  ): Tier1Result = Tier1Harness.run(
     sources = mapOf("Fixture.kt" to source.replace("//linux ", "")),
+    commonSources = common,
     processorOptions = base,
     libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
   )
@@ -58,10 +66,14 @@ class Tier1SharedAbiStagingTest {
    * The one C# both producers of [source] ship, compiled beside [consumer] with the gate and
    * without it. Staging itself proves that what is left without the gate is the other producer's.
    */
-  private fun stage(source: String, consumer: String = "") {
-    val windows: Tier1Result = windows(source)
+  private fun stage(
+    source: String,
+    consumer: String = "",
+    common: Map<String, String> = emptyMap(),
+  ) {
+    val windows: Tier1Result = windows(source, common)
     val text: String = stageForwardInterop(
-      listOf(producer("linux-x64", linux(source)), producer("win-x64", windows)),
+      listOf(producer("linux-x64", linux(source, common)), producer("win-x64", windows)),
       superset = true,
       gateBuild = 19041,
     ).text
@@ -776,6 +788,72 @@ class Tier1SharedAbiStagingTest {
         }
       """.trimIndent(),
     )
+  }
+
+  /**
+   * No other producer has the exports of a pair only the Windows `actual` adds, so a bound one
+   * fails the pack. The pair every `actual` has, and the one inside a Windows-only class, bind.
+   */
+  @Test
+  fun `a listener pair only the Windows actual adds is skipped with a warning`() {
+    val common: Map<String, String> = mapOf(
+      "Common.kt" to """
+        package tier1.shared
+
+        expect interface Tap {
+          fun dripped(litres: Int)
+        }
+
+        expect open class Deck() {
+          fun play(): Int
+          fun addTap(tap: Tap)
+          fun removeTap(tap: Tap)
+        }
+
+        expect class Side() : Deck
+      """.trimIndent(),
+    )
+    val source: String = """
+      package tier1.shared
+
+      actual interface Tap {
+        actual fun dripped(litres: Int)
+        //windows fun played(source: windows.media.core.MediaSource)
+      }
+
+      //windows interface Ear { fun played(source: windows.media.core.MediaSource) }
+
+      actual open class Deck {
+        actual fun play(): Int = 1
+        actual fun addTap(tap: Tap) {}
+        actual fun removeTap(tap: Tap) {}
+        //windows open fun addEar(ear: Ear) {}
+        //windows open fun removeEar(ear: Ear) {}
+      }
+
+      actual class Side : Deck() {
+        //windows override fun addEar(ear: Ear) {}
+        //windows override fun removeEar(ear: Ear) {}
+      }
+
+      //windows class Booth { fun addEar(ear: Ear) {}; fun removeEar(ear: Ear) {} }
+    """.trimIndent()
+
+    stage(source, common = common)
+    val windows: Tier1Result = windows(source, common)
+    val skipped: List<String> = windows.kspWarnings.filter { "[nuget:SKIPPED" in it }
+    assertEquals(4, skipped.size, "$skipped")
+    listOf("Deck.addEar", "Deck.removeEar", "Side.addEar", "Side.removeEar").forEach { member ->
+      val warning: String? = skipped.singleOrNull { "Skipping $member:" in it }
+      assertTrue(warning != null && "only on Windows" in warning, "$member: $skipped")
+      assertTrue("Windows-only class" in warning, warning)
+    }
+    val exports: Set<String> = exports(windows)
+    assertTrue(exports.none { "deck_addEar" in it || "side_addEar" in it }, "$exports")
+    assertTrue("library_deck_addTap" in exports && "library_booth_addEar" in exports, "$exports")
+    listOf("AddTap(global::Interop.ITap", "AddEar(global::Interop.IEar").forEach { member ->
+      assertTrue("public IDisposable $member listener)" in windows.generatedCSharp, member)
+    }
   }
 
   private fun exports(result: Tier1Result): Set<String> =
