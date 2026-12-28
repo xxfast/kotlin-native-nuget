@@ -336,7 +336,7 @@ public class LegacyRouteCollectionParameterTests
         // ADR-114 keeps the refusal fallback for a generic parameter that is not a supported
         // collection. `Pair<String, Int>` emits `entry: Pair` today, which is the same build
         // break as issue #109, so it must be absent rather than present-but-broken. The
-        // SKIPPED_UNSUPPORTED_INPUT behind it is asserted at Tier 1, where the KSP log is
+        // SKIPPED_UNSUPPORTED_TYPE behind it is asserted at Tier 1, where the KSP log is
         // readable (Tier1LegacyRouteCollectionParameterTest), matching the LambdaTypeArgument
         // precedent.
         Assert.Null(typeof(TreatBoard).GetMethod("Paired"));

@@ -86,6 +86,9 @@ class Tier1LegacyRouteCollectionParameterTest {
       // Refusal arm: a generic parameter that is not a collection, on a flow-returning member.
       fun paired(entry: Pair<String, Int>): Flow<String> = listOf(entry.first).asFlow()
 
+      // ...and on a suspend member, which only this route refuses.
+      suspend fun pairUp(entry: Pair<String, Int>): Int = entry.second
+
       // Control: no collection parameter at all, must be unaffected by any of this.
       fun servedAll(): StateFlow<String> = _served
 
@@ -241,19 +244,29 @@ class Tier1LegacyRouteCollectionParameterTest {
           "${result.generated.lines().filter { it.contains("paired") }.map(String::trim)}",
     )
 
-    val diagnostic: String? = result.kspWarnings.firstOrNull {
-      it.contains("[nuget:${ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_INPUT.name}]") &&
+    val paired: String? = result.kspWarnings.firstOrNull {
+      it.contains("[nuget:${ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_TYPE.name}]") &&
           it.contains("paired")
     }
     assertTrue(
-      diagnostic != null,
-      "expected a SKIPPED_UNSUPPORTED_INPUT naming TreatBoard.paired rather than a silent " +
+      paired != null,
+      "expected a SKIPPED_UNSUPPORTED_TYPE naming TreatBoard.paired rather than a silent " +
           "vanish; kspWarnings=${result.kspWarnings}",
     )
     assertTrue(
-      diagnostic.contains("Pair"),
+      paired.contains("its type `kotlin.Pair` is not supported"),
       "expected the diagnostic to name the offending type, so the author knows what to change; " +
-          "got: $diagnostic",
+          "got: $paired",
+    )
+
+    val diagnostic: String? = result.kspWarnings.firstOrNull {
+      it.contains("[nuget:${ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_INPUT.name}]") &&
+          it.contains("pairUp")
+    }
+    assertTrue(
+      diagnostic != null,
+      "expected a SKIPPED_UNSUPPORTED_INPUT naming TreatBoard.pairUp rather than a silent " +
+          "vanish; kspWarnings=${result.kspWarnings}",
     )
     // Since the ADR-114 amendment a nullable List/Set/Map binds too, so "nullable or not" must
     // read as covering the collections as well as the handles.

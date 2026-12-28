@@ -367,6 +367,88 @@ class Tier1DependencyAdmissionTest {
     )
   }
 
+  /**
+   * The walk over the hand-written routes has a message for these members too: the shapes a route
+   * takes, or for a refused lambda (`watchEach`, `each`) a reason of its own. The plan's message is
+   * the one that names the dependency type and fails the build.
+   */
+  @Test
+  fun `strict mode fails on a member the hand-written routes refuse too`() {
+    val members: String = """
+      fun watch(one: Doormat): Flow<Int> = error("")
+      fun watchAll(all: List<Doormat>): Flow<Int> = error("")
+      fun watchState(all: List<Doormat>): StateFlow<Int> = error("")
+      fun watchMap(all: Map<String, Doormat>): Flow<Int> = error("")
+      fun watchPairs(all: List<Doormat>): Flow<Pair<Int, Int>> = error("")
+      fun watchEach(all: List<Doormat>, act: (Pair<Int, Int>) -> Unit): Flow<Int> = error("")
+      fun each(one: Doormat, act: (Pair<Int, Int>) -> Unit) {}
+    """
+    fun named(strict: Boolean): Map<String, List<String>> {
+      val result: Tier1Result = Tier1Harness.run(
+        """
+        package tier1.admission
+
+        import dep.never.Doormat
+        import kotlinx.coroutines.flow.Flow
+        import kotlinx.coroutines.flow.StateFlow
+
+        class Storeroom {
+          $members
+        }
+
+        sealed class Shelf {
+          class Top : Shelf() {
+            $members
+          }
+        }
+        """.trimIndent(),
+        processorOptions = mapOf(
+          "nuget.namespace" to "Lib",
+          "nuget.includePackages" to "tier1.admission",
+          "nuget.strictDependencyTypes" to strict.toString(),
+        ),
+        libraries = listOf(dependencyJar, Tier1Classpath.kotlinxCoroutinesCore),
+      )
+      return (result.kspErrors + result.kspWarnings)
+        .filter { message -> "[nuget:" in message }
+        .groupBy(
+          { message ->
+            message.substringAfter("] ").substringAfter(' ').substringBefore(':')
+              .removePrefix("tier1.admission.")
+          },
+          { message -> message.substringAfter("[nuget:").substringBefore(']') },
+        )
+        .toSortedMap()
+    }
+
+    fun expected(
+      kind: ForwardDiagnosticKind,
+      each: ForwardDiagnosticKind,
+    ): Map<String, List<String>> = buildMap {
+      listOf("Storeroom", "Shelf.Top").forEach { owner ->
+        listOf("watch", "watchAll", "watchState", "watchMap", "watchPairs", "watchEach")
+          .forEach { member -> put("$owner.$member", listOf(kind.name)) }
+        put("$owner.each", listOf(each.name))
+      }
+    }.toSortedMap()
+
+    assertEquals(
+      expected(
+        ForwardDiagnosticKind.ERROR_UNEXPORTED_DEPENDENCY_TYPE,
+        each = ForwardDiagnosticKind.ERROR_UNEXPORTED_DEPENDENCY_TYPE,
+      ),
+      named(strict = true),
+    )
+    assertEquals(
+      expected(
+        ForwardDiagnosticKind.SKIPPED_UNEXPORTED_DEPENDENCY_TYPE,
+        // The lambda's own refusal.
+        each = ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_INPUT,
+      ),
+      named(strict = false),
+    )
+  }
+
   @Test
   fun `strict mode is off by default`() {
     val result = run(admittedOptions)
