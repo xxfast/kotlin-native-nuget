@@ -336,6 +336,141 @@ class Tier1SharedAbiStagingTest {
   }
 
   /**
+   * Linux declares the interface and renders no bridge for it, because only a Windows signature
+   * takes one. So its head and `MintBridge` belong to the bridge, not to the shared interface.
+   */
+  @Test
+  fun `a shared generic interface only Windows signatures take has its bridge gated`() {
+    val feeder: String = """
+      interface Feeder { fun feed(): Int }
+      class Bowl { fun hum(feeder: Feeder): Int = feeder.feed() }
+    """.trimIndent()
+    val tray: String = """
+      interface Tray<T> {
+        fun first(): T
+        //windows fun load(source: MediaSource): T
+      }
+    """.trimIndent()
+    val loaded: String = tray.replace("  fun first(): T\n", "")
+    val deck: String = "//windows class Deck { fun play(tray: Tray<Int>): Int = 1 }"
+    val shared: String = """
+      class Deck {
+        fun name(): String = "Oreo"
+        //windows fun play(tray: Tray<Int>, source: MediaSource): Int = 1
+      }
+    """.trimIndent()
+    listOf(
+      listOf(feeder, tray, deck),
+      listOf(feeder, loaded, deck),
+      listOf(tray, deck),
+      listOf(feeder, tray, shared),
+    ).forEach { declarations ->
+      stage(
+        "package tier1.shared\n//windows import windows.media.core.MediaSource\n" +
+          declarations.joinToString("\n"),
+      )
+    }
+  }
+
+  /** The bridge of `Player` reads its lambda on every target, with the machinery that carries it. */
+  @Test
+  fun `a bridge slot that takes a lambda keeps the lambda machinery on the floor`() {
+    val source: String = """
+      package tier1.shared
+
+      import windows.media.core.MediaSource
+
+      interface Player {
+        fun play(source: MediaSource): Int
+        fun ask(answer: (Int) -> String): Int
+      }
+
+      class Deck { fun all(player: Player): Int = player.ask { "Mylo" } }
+    """.trimIndent()
+
+    listOf(GATE to CSWINRT_STUBS, "" to "").forEach { (defines, stubs) ->
+      val build: Tier1CSharpBuild =
+        Tier1CSharpCompile.compile(staged(windows(source)), stubs, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
+  }
+
+  /**
+   * `Feeder` brings the bridge machinery to every producer, so each interface only Windows declares
+   * is gated inside it and leaves no shared form behind. `Waiter` does leave one: Linux has it.
+   */
+  @Test
+  fun `an interface only Windows has is gated with its whole bridge`() {
+    stage(
+      """
+      package tier1.shared
+
+      //windows import windows.media.core.MediaSource
+
+      interface Feeder { fun feed(): Int }
+
+      interface Waiter {
+        fun count(): Int
+        //windows fun queue(source: MediaSource): Int
+      }
+
+      class Bowl {
+        fun fill(feeder: Feeder): Int = feeder.feed()
+        fun wait(waiter: Waiter): Int = waiter.count()
+      }
+
+      //windows interface Player { fun play(source: MediaSource): Int }
+      //windows interface Mixer { fun mix(source: MediaSource): Int; fun stop(): Int }
+      //windows interface Tuner<T> { fun tune(source: MediaSource): T }
+      //windows interface Stage { fun source(): MediaSource }
+      //windows interface Dial { fun turn(): Int }
+
+      //windows class Deck {
+      //windows   fun play(player: Player): Int = 0
+      //windows   fun mix(mixer: Mixer): Int = mixer.stop()
+      //windows   fun tune(tuner: Tuner<String>): Int = 0
+      //windows   fun stage(): Stage = TODO()
+      //windows   fun turn(dial: Dial): Int = dial.turn()
+      //windows }
+      """.trimIndent(),
+      consumer = """
+        namespace Consumer
+        {
+          using Interop;
+
+          public sealed class Dish : IFeeder, IWaiter
+          {
+            public int Feed() => 1;
+            public int Count() => 1;
+            public void Dispose() { }
+        #if $GATE
+            public int Queue(Windows.Media.Core.MediaSource source) => 0;
+        #endif
+            public static int Serve(Bowl bowl, Dish dish) => bowl.Fill(dish) + bowl.Wait(dish);
+          }
+
+        #if $GATE
+          public sealed class Amp : IPlayer, IMixer, ITuner<string>, IDial
+          {
+            public int Play(Windows.Media.Core.MediaSource source) => 1;
+            public int Mix(Windows.Media.Core.MediaSource source) => 1;
+            public int Stop() => 1;
+            public string Tune(Windows.Media.Core.MediaSource source) => "oreo";
+            public int Turn() => 1;
+            public void Dispose() { }
+            public static int Start(Deck deck, Amp amp)
+            {
+              using IStage stage = deck.Stage();
+              return deck.Play(amp) + deck.Mix(amp) + deck.Tune(amp) + deck.Turn(amp);
+            }
+          }
+        #endif
+        }
+      """.trimIndent(),
+    )
+  }
+
+  /**
    * Review of #653: the bare `_create` was the primary's, and the primary is each `actual`'s own
    * choice, so the constructor both producers share had two names.
    */

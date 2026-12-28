@@ -352,6 +352,50 @@ class InteropGateTest {
     assertEquals(body("        return Bridge(value);\n").let(::withoutMarkers), ungated)
   }
 
+  // The arm of a bridge is its interface's shared form. When only Windows declares the interface,
+  // that form would name a type gated away with its declaration.
+  @Test fun `a bridge no other producer has loses its else arm and owns what the arm imports`() {
+    fun state(name: String, entry: String): String =
+      "class $name\n{\n    [DllImport(\"kn_demo\", EntryPoint = \"$entry\")]\n" +
+        "    private static extern int Create();\n}\n"
+
+    fun bridge(name: String): String =
+      "#region knnuget winrt helper:bridge.global::Demo.I$name\n" +
+        state(name, "kn_demo_${name.lowercase()}_winrt") + "#endregion knnuget\n" +
+        "#region knnuget else\n" + state(name, "kn_demo_${name.lowercase()}") +
+        "#endregion knnuget\n"
+
+    fun abi(vararg entries: String): List<String> = entries.map { "$it() -> int" }
+
+    val shared: String = "#region knnuget helper:bridge.global::Demo.IFeeder\n" +
+      state("Feeder", "kn_demo_feeder") + "#endregion knnuget\n"
+    val shipped: String = stage(
+      producer("linux-x64", shared, abi("kn_demo_feeder")),
+      producer(
+        "win-x64",
+        bridge("Feeder") + bridge("Player"),
+        abi("kn_demo_feeder", "kn_demo_feeder_winrt", "kn_demo_player", "kn_demo_player_winrt"),
+      ),
+    )
+    assertEquals(
+      "#if $gate\n" + state("Feeder", "kn_demo_feeder_winrt") + "#else\n" +
+        state("Feeder", "kn_demo_feeder") + "#endif\n" +
+        "#if $gate\n" + state("Player", "kn_demo_player_winrt") + "#endif\n",
+      shipped,
+    )
+  }
+
+  // With no other producer to compare against, nothing says Windows alone declares the interface.
+  @Test fun `a single producer keeps the else arm of a bridge`() {
+    val source: String = "#region knnuget winrt helper:bridge.global::Demo.IPlayer\n" +
+      "class Player { }\n#endregion knnuget\n" +
+      "#region knnuget else\nclass Shared { }\n#endregion knnuget\n"
+    assertEquals(
+      "#if $gate\nclass Player { }\n#else\nclass Shared { }\n#endif\n",
+      stage(producer("win-x64", source, emptyList())),
+    )
+  }
+
   @Test fun `an else arm that follows nothing is refused`() {
     val source = "#region knnuget else\nclass E { }\n#endregion knnuget\n"
     val error = assertFailsWith<IllegalArgumentException> { stage(producer("win-x64", source, emptyList())) }

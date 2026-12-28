@@ -227,6 +227,9 @@ private const val BRIDGE_KEY: String = "helper:bridge."
 /** The region holding the machinery every interface bridge shares. */
 private const val BRIDGE_HELPER_KEY: String = "CirBridgeHelper"
 
+/** Whether this region key holds an interface bridge or the machinery around them. */
+private fun String.isBridgeKey(): Boolean = startsWith(BRIDGE_KEY) || endsWith(BRIDGE_HELPER_KEY)
+
 /** A statement-level arm that reaches the bridge machinery, with an `else` arm beside it. */
 private const val BRIDGE_ARM_SUFFIX: String = ".bridge"
 
@@ -411,32 +414,34 @@ private class WinRTMemberPass(
   }
 
   /**
-   * A type head that lists an interface only its Windows branch implements drops it in an `else`
-   * arm, so the `net10.0` type implements everything it declares (CS0535):
-   * - `INugetBridgeable<I>` where `MintBridge` is Windows-only, so an erased `Wrap<T>` falls
-   *   through to the no-bridge refusal;
-   * - `IAsyncDisposable` where the scope is ([gateScopes]).
+   * A type head lists each interface that only some consumers have in a region of its own, with the
+   * head without it as the `else` arm:
+   * - `IAsyncDisposable` where the scope is Windows-only ([gateScopes]), so the `net10.0` type
+   *   implements everything it declares (CS0535);
+   * - `INugetBridgeable<I>`, and the `MintBridge` behind it, under the key of the bridge it mints: a
+   *   producer whose signatures never take the interface renders neither.
    */
   private fun floorHead(body: Body) {
     val head: Int = body.head ?: return
-    val minted: Boolean = body.members.any { chunk ->
-      val line: String = lines[chunk.head].trim()
-      chunk.gated && line.startsWith("IntPtr INugetBridgeable<") && ".MintBridge() =>" in line
-    }
-    val dropped: Map<String, Regex> = buildMap {
-      if (minted) put("INugetBridgeable", BRIDGEABLE_BASE)
-      if (body in windowsScopes) put("IAsyncDisposable", ASYNC_DISPOSABLE_BASE)
-    }.filterValues { base -> base.containsMatchIn(lines[head]) }
-    if (dropped.isEmpty()) return
     val pad: String = " ".repeat(indentOf(lines[head]))
-    val key = "member:${body.owner}.${dropped.keys.first()}"
-    before.getOrPut(head) { mutableListOf() } += regionOpen(pad, key, winrt = true)
-    after.getOrPut(head) { mutableListOf() } += listOf(
-      "$pad$REGION_CLOSE",
-      "$pad$REGION_ELSE",
-      dropped.values.fold(lines[head]) { line, base -> line.replace(base, "") },
-      "$pad$REGION_CLOSE",
-    )
+    var floor: String = lines[head]
+    // Each region goes around the ones before it, so the arm of the outermost drops all of them.
+    fun drop(base: Regex, key: String, winrt: Boolean) {
+      floor = floor.replace(base, "")
+      before.getOrPut(head) { mutableListOf() }.add(0, regionOpen(pad, key, winrt = winrt))
+      after.getOrPut(head) { mutableListOf() } +=
+        listOf("$pad$REGION_CLOSE", "$pad$REGION_ELSE", floor, "$pad$REGION_CLOSE")
+    }
+    if (body in windowsScopes && ASYNC_DISPOSABLE_BASE.containsMatchIn(floor)) {
+      drop(ASYNC_DISPOSABLE_BASE, "member:${body.owner}.IAsyncDisposable", winrt = true)
+    }
+    val mint: Chunk =
+      body.members.firstOrNull { chunk -> ".MintBridge() =>" in lines[chunk.head] } ?: return
+    val bridge: String = bridgeKey("${body.namespace}.${body.owner}", body.parameters.size)
+    drop(BRIDGEABLE_BASE, bridge, winrt = mint.gated)
+    if (mint.gated) return
+    before.getOrPut(mint.start) { mutableListOf() } += regionOpen("$pad    ", bridge)
+    after.getOrPut(mint.end - 1) { mutableListOf() } += "$pad    $REGION_CLOSE"
   }
 
   /** The types whose coroutine scope, or `IAsyncDisposable`, only their gated members need. */
@@ -721,13 +726,15 @@ private class WinRTMemberPass(
    * gated member, every `winrt` region, and every region under [windowsOnly]. The shared helpers
    * are not asked: they carry their own `byte[]` buffers (`KotlinTypeName`), and each one that
    * reads bytes for a declaration's sake is there because that declaration names them. The lambda
-   * machinery is asked the same way: its helpers name each other.
+   * machinery is asked the same way: its helpers name each other. The interface bridges are asked:
+   * only a slot of theirs names the wrapper of a lambda that slot takes.
    */
   private fun usesOnTheFloor(windowsOnly: Set<String>, use: Regex): Boolean {
     val gated = BooleanArray(lines.size) { index -> covered[index] }
     fun gate(from: Int, until: Int) = (from until until).forEach { index -> gated[index] = true }
     bodies.flatMap { body -> body.members }.filter { it.gated }.forEach { gate(it.start, it.end) }
-    regions.filter { it.winrt || it.key in windowsOnly || it.key.startsWith(HELPER_KEY) }
+    fun helper(key: String): Boolean = key.startsWith(HELPER_KEY) && !key.isBridgeKey()
+    regions.filter { it.winrt || it.key in windowsOnly || helper(it.key) }
       .forEach { gate(it.open, it.close + 1) }
     return lines.indices.any { index ->
       val line: String = lines[index]

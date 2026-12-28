@@ -75,7 +75,7 @@ The walk stops at a gated region, so the gate covers the **maximal** region all 
 #endregion knnuget
 ```
 
-Every region closes with `#endregion knnuget` (not a bare `#endregion`). A `#region knnuget else` arm directly after a marked region (only whitespace between) is its fallback: what the other producers render where the Windows producer rendered the region. When the region is gated the rewrite emits `#if <gate>` / `#else` / `#endif`, so a consumer without the gate gets the fallback; when it is not gated the arm is dropped. An else arm takes no key and holds no markers of its own. Plain `#region`/`#endregion` pairs may appear and share the nesting stack. A marker spelled inside a string, interpolation or comment is never one, because the plugin reads markers from the lexer's directive offsets.
+Every region closes with `#endregion knnuget` (not a bare `#endregion`). A `#region knnuget else` arm directly after a marked region (only whitespace between) is its fallback: what the other producers render where the Windows producer rendered the region. When the region is gated the rewrite emits `#if <gate>` / `#else` / `#endif`, so a consumer without the gate gets the fallback; when it is not gated the arm is dropped. The arm of an interface bridge (`helper:bridge.<interface>`) is also dropped when there are other producers and none of them has its key: no other producer renders a bridge for the interface, so nobody renders the shared form the arm holds. An else arm takes no key and holds no markers of its own. Plain `#region`/`#endregion` pairs may appear and share the nesting stack. A marker spelled inside a string, interpolation or comment is never one, because the plugin reads markers from the lexer's directive offsets.
 
 **Keys** are declaration names, not ABI symbols:
 
@@ -85,7 +85,7 @@ Every region closes with `#endregion knnuget` (not a bare `#endregion`). A `#reg
 
 Keys are one word; whitespace inside a key is dropped. The shared helpers span the marshal, any, error, callback, bridge, flow and function renderers, not only the three the first draft listed.
 
-**ABI ownership.** Which symbols a gated region owns is the entry points its `[DllImport]`s name, plus any `abi:<symbol>` words on the marker. The processor writes `abi:` for the `_dispose` exports of a class, value class, enum, object or sealed class and its subclasses and nested types, because the Kotlin side exports one per type while the C# may release through the shared `nuget_dispose` and never import it (ADR-043). A symbol another producer also exports is shared, never owned. The Windows producer's ABI list minus its owned symbols must equal every other producer's list.
+**ABI ownership.** Which symbols a gated region owns is the entry points its `[DllImport]`s name, plus any `abi:<symbol>` words on the marker, plus the entry points of a bridge's dropped else arm. The processor writes `abi:` for the `_dispose` exports of a class, value class, enum, object or sealed class and its subclasses and nested types, because the Kotlin side exports one per type while the C# may release through the shared `nuget_dispose` and never import it (ADR-043). A symbol another producer also exports is shared, never owned. The Windows producer's ABI list minus its owned symbols must equal every other producer's list.
 
 **A producer without markers in a superset module** (a `prebuiltRuntimes` producer built by an older plugin or without the option) is refused with ADR-189's "rebuild the original producer" message. An unbalanced marker, a marker that does not start its line, and a `#if` group that crosses a marker boundary (the rewrite could bind its `#else` to the gate) are refused with the offset and the producer's path.
 
@@ -215,7 +215,8 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   together. On `net10.0` the whole bridge was gated away, so a class there could no longer be passed
   at all. Kotlin exports it twice now: `_bridge_create_winrt` over every member, and
   `_bridge_create` over the shared ones, where a Windows-only member throws
-  `UnsupportedOperationException`. The gated region holds the first, its `else` arm the second. A
+  `UnsupportedOperationException`. The gated region holds the first, its `else` arm the second. An
+  interface only Windows declares has no shared form to keep, so its bridge gates without an arm. A
   listener pair (ADR-039) splits its subscribe export the same way, and an interface wrapper in a
   `kotlin-winrt` module always keeps its imports on its carrier class, because what used to move them
   there could be a Windows-only member (`Tier1SharedAbiStagingTest`).

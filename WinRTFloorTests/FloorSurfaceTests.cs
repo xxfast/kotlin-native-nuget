@@ -44,7 +44,10 @@ public class FloorSurfaceTests
     public void PublicTypes_AreTheOnesEveryProducerExports()
     {
         Assert.Equal(
-            ["Cattery", "Kitten", "KotlinObject", "Playbill"],
+            [
+                "Cattery", "Holiday", "INugetBridgeable`1", "ISitter", "Kitten", "KotlinObject", "Playbill",
+                "Sitter",
+            ],
             Generated.Where(type => type.IsPublic).Select(type => type.Name).Order());
     }
 
