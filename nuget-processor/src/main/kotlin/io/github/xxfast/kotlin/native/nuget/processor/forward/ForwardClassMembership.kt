@@ -19,6 +19,7 @@ import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Variance
 import com.google.devtools.ksp.symbol.Visibility
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
+import io.github.xxfast.kotlin.native.nuget.processor.cir.forwardSuperInterfaceSpelling
 
 /**
  * The declared base class, ungated: what the class *says* it extends, whether or not the export
@@ -440,6 +441,42 @@ internal fun KSClassDeclaration.droppedBaseChain(
   return declaredBaseChain()
     .takeWhile { base -> base.qualifiedName?.asString() != kept }
     .toList()
+}
+
+/**
+ * The supertypes the C# declaration of [this] names, by the rules its base list is rendered with:
+ * the base [forwardSuperClass] keeps and the exported interfaces declared directly, or for an
+ * interface [ForwardInterfaceHierarchy.keptSupers]. An enum, a struct and a static class have no
+ * base list, and an interface closed over a type C# cannot spell is on none.
+ *
+ * The direct supertype stands for a base C# reaches past a dropped one (`Dinghy : Skiff<Int>` over
+ * `Skiff<T> : Vessel<T>`). It says too much when the dropped one takes a WinRT type and doesn't pass
+ * it on.
+ */
+internal fun KSClassDeclaration.forwardKeptSupertypes(
+  classifier: ForwardBridgeTypeClassifier,
+): List<KSType> {
+  val isStatic: Boolean = classKind == ClassKind.OBJECT && !isSealedSubclass()
+  if (classKind == ClassKind.ENUM_CLASS || isValueClass() || isStatic) return emptyList()
+  val exported: Set<String> = classifier.exportedObjectHandles
+  val base: KSClassDeclaration? = forwardSuperClass(exported)
+  // An interface the base already carries is on the base's list, not on this one.
+  val carried: Set<String> = base?.forwardSupertypeNames().orEmpty()
+  val kept: List<KSType> =
+    if (classKind == ClassKind.INTERFACE && !isEligibleSealedType()) {
+      ForwardInterfaceHierarchy(this, exported).keptSupers
+    } else {
+      superTypes.map { reference -> reference.resolve() }
+        .filter { type ->
+          val declaration: KSClassDeclaration? = type.declaration as? KSClassDeclaration
+          val name: String? = declaration?.qualifiedName?.asString()
+          if (declaration?.classKind == ClassKind.CLASS) base != null
+          else name in exported && name !in carried
+        }
+        .toList()
+    }
+  return kept
+    .filter { type -> forwardSuperInterfaceSpelling(type, classifier, from = this) != null }
 }
 
 /**

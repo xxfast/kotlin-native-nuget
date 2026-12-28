@@ -845,24 +845,31 @@ internal class ForwardBridgeTypeClassifier(
   }
 
   /**
-   * C# leaves a WinRT supertype off the type it declares (`actual class Crate : IBuffer` is a plain
-   * `Crate`, on every producer), so one counts only for the types it is closed over.
+   * What declares [cls] counts, not what it holds: its bounds, the supertypes its C# base list
+   * keeps and the type it is nested in. `actual class Crate : IMediaPlaybackSource` is a plain
+   * `Crate` on every producer, and `actual class Queue : Iterable<MediaSource>` a plain `Queue`.
+   *
+   * [encloses] asks it for a type nested in [cls], where the bounds don't count: C# drops most of
+   * them (`Tin<T : MediaSource>` is `Tin<T> where T : notnull`), and gates neither type then.
    */
   private fun declarationNamesWinRT(
     cls: KSClassDeclaration,
     seen: MutableSet<KSDeclaration>,
+    encloses: Boolean = false,
   ): Boolean {
+    if (cls.isWinRT()) return true
     val bounds: List<KSTypeReference> =
-      cls.typeParameters.flatMap { parameter -> parameter.bounds }
-    return bounds.any { bound -> namesWinRT(bound.resolve(), seen) } ||
-      cls.superTypes.any { reference ->
-        val supertype: KSType = reference.resolve().expandAliases()
-        if ((supertype.declaration as? KSClassDeclaration)?.isWinRT() == true) {
-          supertype.argumentsNameWinRT(seen)
-        } else {
-          namesWinRT(supertype, seen)
-        }
-      }
+      if (encloses) emptyList() else cls.typeParameters.flatMap { parameter -> parameter.bounds }
+    // A value class is a C# struct over its underlying, so it goes where the underlying goes.
+    val underlying: List<KSTypeReference> =
+      if (cls.isValueClass()) cls.primaryConstructor?.parameters.orEmpty().map { it.type }
+      else emptyList()
+    // Spelled by a classifier of its own: this one records what it classifies for the module.
+    val supertypes: List<KSType> = cls.forwardKeptSupertypes(ForwardBridgeTypeClassifier(context))
+    val named: List<KSType> = (bounds + underlying).map { it.resolve() } + supertypes
+    if (named.any { type -> namesWinRT(type, seen) }) return true
+    val owner: KSClassDeclaration = cls.parentDeclaration as? KSClassDeclaration ?: return false
+    return declarationNamesWinRT(owner, seen, encloses = true)
   }
 
   private fun KSType.argumentsNameWinRT(seen: MutableSet<KSDeclaration>): Boolean =
@@ -899,13 +906,7 @@ internal class ForwardBridgeTypeClassifier(
       return declaration.bounds.any { bound -> namesWinRT(bound.resolve(), seen) }
     }
     val cls: KSClassDeclaration = declaration as? KSClassDeclaration ?: return false
-    if (cls.isWinRT()) return true
-    // A value class is a C# struct over its underlying, so it goes where the underlying goes.
-    val underlying: List<KSTypeReference> =
-      if (cls.isValueClass()) cls.primaryConstructor?.parameters.orEmpty().map { it.type }
-      else emptyList()
-    return underlying.any { reference -> namesWinRT(reference.resolve(), seen) } ||
-      declarationNamesWinRT(cls, seen)
+    return declarationNamesWinRT(cls, seen)
   }
 
   /**

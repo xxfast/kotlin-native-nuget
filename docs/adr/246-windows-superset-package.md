@@ -194,8 +194,11 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   - Overloads. `actual class Deck` with `play(source: MediaSource)` above `play(name: String)` gave
     the shared overload `deck_play_2` on Windows and `deck_play` everywhere else, and the pack
     failed on the first extern. A namesake that names a WinRT type is numbered after every one that
-    names none. Declaration order still decides the rest. A class that only implements a WinRT
-    interface (`actual class Crate : IMediaPlaybackSource`) names none: C# leaves that supertype off.
+    names none. Declaration order still decides the rest. A class names one in a bound of its type
+    parameters, in a supertype its C# base list keeps (`class Reel : Crate<MediaSource>`), or in the
+    type it is nested in (`Reel.Cut`), whose own bounds don't count for it. C# leaves
+    `IMediaPlaybackSource` and `Iterable<MediaSource>` off a base list, so a class that only
+    implements those names none. An interface's bridge, below, splits its members by the same rule.
   - Constructors. The bare `deck_create` was the primary's, and which one is primary is each
     `actual`'s own choice: Windows wraps a `MediaSource` where Linux keeps the shared `name: String`.
     In a `kotlin-winrt` module every public constructor counts, the shared ones first.
