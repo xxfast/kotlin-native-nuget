@@ -372,6 +372,35 @@ class Tier1SharedAbiStagingTest {
     }
   }
 
+  /**
+   * The bridge of `Tray` is Windows-only here and `Tray` itself is not: Linux renders its head without
+   * `INugetBridgeable`, so the arm with that head has to stay.
+   */
+  @Test
+  fun `a shared generic interface keeps its head where its whole bridge is gated`() {
+    val lid: String = """
+      //windows class Tin<T : IBuffer>(val size: Int) { enum class Lid { ON, OFF } }
+      interface Tray<T> {
+        fun first(): T
+        //windows fun lid(lid: Tin.Lid): T
+      }
+      //windows class Deck { fun play(tray: Tray<Int>, source: IBuffer): Int = 1 }
+    """.trimIndent()
+    val reel: String = """
+      open class Crate<T>
+      //windows class Reel : Crate<IBuffer>()
+      //windows class Tin<T : Reel>(val size: Int) { enum class Lid { ON, OFF } }
+      interface Tray<T> {
+        fun first(): T
+        //windows fun lid(lid: Tin.Lid): T
+      }
+      //windows class Deck { fun play(tray: Tray<Int>, source: IBuffer): Int = 1 }
+    """.trimIndent()
+    listOf(lid, reel).forEach { declarations ->
+      stage("package tier1.shared\n//windows import windows.storage.streams.IBuffer\n$declarations")
+    }
+  }
+
   /** The bridge of `Player` reads its lambda on every target, with the machinery that carries it. */
   @Test
   fun `a bridge slot that takes a lambda keeps the lambda machinery on the floor`() {
