@@ -1271,6 +1271,22 @@ await foreach (var level in tracker.EnergyLevel.WithCancellation(cts.Token))
 }
 ```
 
+A flow member re-runs its Kotlin getter or function on each read, so one that throws throws from the
+C# expression that ran it, and the next read tries again. This applies to every flow type:
+
+```kotlin
+val open: StateFlow<Boolean> get() {
+  check(!jammed) { "the flap is jammed" }
+  return _open
+}
+```
+
+```C#
+KotlinStateFlow<bool> open = flap.Open;
+flap.Jammed = true;
+bool now = open.Value; // InvalidOperationException: the flap is jammed
+```
+
 `KotlinStateFlow<T>` upcasts to `KotlinFlow<T>` and `IAsyncEnumerable<T>`, mirroring Kotlin's own
 `StateFlow : Flow`. `T` can be a sealed base class; `.Value` and `await foreach` both materialize
 the correct generated subclass, see

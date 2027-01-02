@@ -496,7 +496,8 @@ internal fun StringBuilder.renderFlowPropertyNativeImports(
   // ADR-233: a flow's own Kotlin handle, minted when C# hands the wrapper back to Kotlin.
   appendLine("        [DllImport(\"$libraryName\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${nativePrefix}_get_${prop.nativeName}_flow\")]")
   appendExtern(
-    externs, "IntPtr", "Native_Get${prop.nativeStem}Flow", listOf("NugetKotlinHandle handle"),
+    externs, "IntPtr", "Native_Get${prop.nativeStem}Flow",
+    listOf("NugetKotlinHandle handle", "out IntPtr error"),
   )
   appendLine()
   // ADR-233: a flow `var`'s setter, handed the Kotlin flow its `KotlinFlow<T>` wraps or mints.
@@ -504,7 +505,7 @@ internal fun StringBuilder.renderFlowPropertyNativeImports(
     appendLine("        [DllImport(\"$libraryName\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${nativePrefix}_set_${prop.nativeName}\")]")
     appendExtern(
       externs, "void", "Native_Set_${prop.nativeName}",
-      listOf("NugetKotlinHandle handle", "IntPtr value"),
+      listOf("NugetKotlinHandle handle", "IntPtr value", "out IntPtr error"),
     )
     appendLine()
   }
@@ -516,17 +517,18 @@ internal fun StringBuilder.renderFlowPropertyNativeImports(
       listOf(
         "NugetKotlinHandle handle", "IntPtr enumerate", "IntPtr current", "IntPtr key",
         "IntPtr releaseTask", "IntPtr moveNextBegin", "IntPtr moveNextEnd",
-        "IntPtr disposeEnumeration", "IntPtr releaseContext",
+        "IntPtr disposeEnumeration", "IntPtr releaseContext", "out IntPtr error",
       ),
     )
     appendLine()
   }
   if (prop.isStateFlow) {
-    // ADR-065: synchronous `_value` sibling export -- handle only, no scope/callbacks/errorOut.
+    // ADR-065: synchronous `_value` sibling export -- handle and error slot, no scope/callbacks.
     val valueEntryPoint = "${nativePrefix}_get_${prop.nativeName}_value"
     appendLine("        [DllImport(\"$libraryName\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$valueEntryPoint\")]")
     appendExtern(
-      externs, "IntPtr", "Native_Get${prop.nativeStem}Value", listOf("NugetKotlinHandle handle"),
+      externs, "IntPtr", "Native_Get${prop.nativeStem}Value",
+      listOf("NugetKotlinHandle handle", "out IntPtr error"),
     )
     appendLine()
   }
@@ -537,7 +539,8 @@ internal fun StringBuilder.renderFlowPropertyNativeImports(
     appendLine("        [DllImport(\"$libraryName\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"$hasValueEntryPoint\")]")
     appendLine("        [return: MarshalAs(UnmanagedType.I1)]")
     appendExtern(
-      externs, "bool", "Native_Get${prop.nativeStem}HasValue", listOf("NugetKotlinHandle handle"),
+      externs, "bool", "Native_Get${prop.nativeStem}HasValue",
+      listOf("NugetKotlinHandle handle", "out IntPtr error"),
     )
     appendLine()
   }

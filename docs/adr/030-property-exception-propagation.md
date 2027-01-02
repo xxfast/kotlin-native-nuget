@@ -126,3 +126,14 @@ object variants.
 containment, hand-written on its own path outside this ADR's scope; it now has it too, having
 moved onto the ADR-062 forward property plan
 ([ADR-172](172-enum-member-properties-on-the-forward-plan.md)).
+
+**2026-12-23:** a flow member that throws before it has a flow to answer is caught too. The
+synchronous exports beside a flow's `_collect` run the member itself: `_value`, `_has_value`, the
+handle mint `_flow`, the instance setters `_set_<p>` and `_set_<p>_source`, and the acquire call of
+a held `MutableStateFlow` or `MutableSharedFlow` return. They carried no error slot, on
+[ADR-065](065-stateflow-mapping.md)'s reasoning that `StateFlow.value` cannot throw. That holds for
+the read of a flow, not for the getter or method that answers it, nor for an argument read ahead of
+it (a failed COM interface query, [ADR-245](245-winrt-objects-at-forward-positions.md)), and an
+exception that leaves an export ends the process. All of them now carry `errorOut`, and the C#
+half throws from the read, the call or the assignment that ran the member. A read keyed on a flow
+C# already holds (`nuget_stateflow_value`) still has none, because it runs nothing but `.value`.

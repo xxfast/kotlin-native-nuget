@@ -277,25 +277,4 @@ internal fun FileSpec.Builder.addFlowKeyedSharedFlowExports(
   )
 }
 
-/**
- * ADR-209: a held `MutableSharedFlow<T>` method return's acquire body: the function runs once per
- * C# call and its flow is handed back as that flow's own handle (a null flow as a null pointer),
- * minted through `NugetHandles` (ADR-120). The C# wrapper owns the handle.
- */
-internal fun buildSharedFlowAcquireMethodBody(
-  qualifiedName: String,
-  call: String,
-  paramPrelude: String,
-  obj: String,
-  memberNullable: Boolean,
-): String = buildString {
-  appendLine("val $obj = handle.asStableRef<$qualifiedName>().get()")
-  append(paramPrelude)
-  if (memberNullable) {
-    append("return $call?.let { flow -> NugetHandles.retain(flow) }")
-  } else {
-    append("return NugetHandles.retain($call)")
-  }
-}
-
 private val ANY_NULLABLE: TypeName = ANY.copy(nullable = true)

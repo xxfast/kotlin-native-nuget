@@ -2107,6 +2107,9 @@ internal fun flowProperty(
   val ownerGuard: String = disposedOwnerGuard(ownerCsName)
   val collectCall: String = "${nativeCarrier}Native_Get${csPropName}Collect(_handle, " +
       "GetOrCreateScope(), onNext, onComplete, onError, userData)"
+  // ADR-030: each of these runs the Kotlin getter, which can throw before it answers a flow.
+  fun checked(native: String): String =
+    "NugetErrorNative.Check($native(_handle, out IntPtr error), error)"
 
   val getter: String = if (isStateFlowType) {
       // ADR-065: the collect wiring is byte-for-byte the plain-Flow getter above; the only
@@ -2125,12 +2128,12 @@ internal fun flowProperty(
         appendLine("                if (_handle.IsInvalid)")
         appendLine("                    throw new ObjectDisposedException(nameof($ownerCsName));")
         if (isNullableMember) {
-          appendLine("                if (!$hasValueNativeName(_handle))")
+          appendLine("                if (!${checked(hasValueNativeName)})")
           appendLine("                    return null;")
         }
         appendLine("                return new $ctorName<$flowElementType>((onNext, onComplete, onError, userData) =>")
         appendLine(guardedLambdaBody(ownerGuard, collectCall, "                    ") + ",")
-        val valueLambda = "() => { $ownerGuard return $valueNativeName(_handle); }"
+        val valueLambda = "() => { $ownerGuard return ${checked(valueNativeName)}; }"
         if (stateFlowWrite != null) {
           appendLine("                    $valueLambda,")
           appendLine("                    v =>")
@@ -2170,7 +2173,7 @@ internal fun flowProperty(
         appendLine("                if (_handle.IsInvalid)")
         appendLine("                    throw new ObjectDisposedException(nameof($ownerCsName));")
         if (isNullableMember) {
-          appendLine("                if (!$hasValueNativeName(_handle))")
+          appendLine("                if (!${checked(hasValueNativeName)})")
           appendLine("                    return null;")
         }
         // ADR-209: the shared flow's delegates sit between the collect delegate and `read`.
@@ -2198,7 +2201,8 @@ internal fun flowProperty(
   // `var` flow setter.
   val close: Int = getter.lastIndexOf(");")
   val minted: String = getter.substring(0, close) +
-    ") { MintHandle = () => { $ownerGuard return ${nativeCarrier}Native_Get${csPropName}Flow(_handle); } };" +
+    ") { MintHandle = () => { $ownerGuard return " +
+    "${checked("${nativeCarrier}Native_Get${csPropName}Flow")}; } };" +
     getter.substring(close + 2)
   // ADR-233 amendment: a cold flow made in C# crosses through ADR-210's seam.
   val source: BridgeType.FlowSource? = prop.flowSetterSource(classifier)
@@ -2252,17 +2256,14 @@ internal fun flowSetterBody(
   nullable: Boolean,
   source: BridgeType.FlowSource?,
   // ADR-230 amendment: the owner slots every call starts with: `_handle` for an instance member,
-  // none or an enum body's ordinal for a static one, whose calls also check ADR-030's error slot.
+  // none or an enum body's ordinal for a static one.
   owner: List<String> = listOf("_handle"),
-  errorSlot: Boolean = false,
 ): String = buildString {
   val indent = "                "
   fun call(name: String, arguments: List<String>): String {
-    val errorOut: List<String> = listOfNotNull("out IntPtr error".takeIf { errorSlot })
-    val slots: List<String> = owner + arguments + errorOut
-    val invocation = "$name(${slots.joinToString(", ")});"
-    if (!errorSlot) return invocation
-    return "$invocation if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error); " +
+    val slots: List<String> = owner + arguments + "out IntPtr error"
+    return "$name(${slots.joinToString(", ")}); " +
+      "if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error); " +
       "NugetErrorNative.ClearManagedFault();"
   }
   appendLine()
@@ -2302,17 +2303,15 @@ internal fun flowSetterBody(
     "NugetThunks.NugetAsyncEnumeratePtr", current, "valueAsyncKey",
     "NugetThunks.NugetAsyncReleaseTaskPtr", "NugetThunks.NugetAsyncMoveNextBeginPtr",
     "NugetThunks.NugetAsyncMoveNextEndPtr", "NugetThunks.NugetAsyncDisposeEnumerationPtr",
-    "NugetThunks.NugetAsyncReleaseContextPtr",
-  ) + listOfNotNull("out IntPtr error".takeIf { errorSlot })
+    "NugetThunks.NugetAsyncReleaseContextPtr", "out IntPtr error",
+  )
   appendLine("${indent}try")
   appendLine("$indent{")
   appendLine("$indent    ${native}Source(${slots.joinToString(", ")});")
   // Kotlin owns the key once the call returns, thrown or not, as on ADR-210's parameter path.
   appendLine("$indent    valueAsyncKey = IntPtr.Zero;")
-  if (errorSlot) {
-    appendLine("$indent    if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);")
-    appendLine("$indent    NugetErrorNative.ClearManagedFault();")
-  }
+  appendLine("$indent    if (error != IntPtr.Zero) throw NugetErrorNative.BuildException(error);")
+  appendLine("$indent    NugetErrorNative.ClearManagedFault();")
   appendLine("$indent}")
   appendLine("${indent}finally")
   appendLine("$indent{")
@@ -2372,7 +2371,6 @@ internal fun staticFlowSetterMembers(
   val body: String = flowSetterBody(
     native, prop.csharpMemberName(), type.isMarkedNullable, source,
     owner = listOfNotNull(receiverName?.let { name -> "(int)$name" }),
-    errorSlot = true,
   )
   val property: CirMethod = members.filterIsInstance<CirMethod>().single { it.isFlowProperty }
   val receiver: CirParameter? =
@@ -2558,6 +2556,7 @@ internal fun flowMembers(
         parameters = ownerSlots +
             methodParams.nativeImportParameters(),
         visibility = CirVisibility.PRIVATE,
+        hasSyncErrorOut = true,
       )
       val shared: CirSharedFlow = flowKeyedSharedFlow(
         nativeStem, mutableStateFlowWrite(flowElementTypeResolved, flowCsElementType),
@@ -2613,6 +2612,7 @@ internal fun flowMembers(
         parameters = ownerSlots +
             methodParams.nativeImportParameters(),
         visibility = CirVisibility.PRIVATE,
+        hasSyncErrorOut = true,
       )
 
       // The owner handle and the method's own parameters are gone from the setter: the write is
@@ -2715,6 +2715,7 @@ internal fun flowMembers(
         parameters = ownerSlots +
             methodParams.nativeImportParameters(),
         visibility = CirVisibility.PRIVATE,
+        hasSyncErrorOut = true,
       )
     } else null
 
@@ -2736,8 +2737,8 @@ internal fun flowMembers(
     }
 
     if (isStateFlowMethod) {
-      // ADR-065: sibling synchronous `_value` export -- takes handle + the method's own
-      // parameters (no scope, no callbacks, no errorOut; StateFlow.value cannot throw).
+      // ADR-065: sibling synchronous `_value` export -- takes handle, the method's own parameters
+      // and the error slot (no scope, no callbacks).
       val valueNativeImport = CirDllImport(
         libraryName = libraryName,
         entryPoint = "${stem}_value",
@@ -2746,6 +2747,7 @@ internal fun flowMembers(
         parameters = ownerSlots +
             methodParams.nativeImportParameters(),
         visibility = CirVisibility.PRIVATE,
+        hasSyncErrorOut = true,
       )
 
       // ADR-071 (2026-09-11): no `_set_value` sibling here. What reaches this point is a

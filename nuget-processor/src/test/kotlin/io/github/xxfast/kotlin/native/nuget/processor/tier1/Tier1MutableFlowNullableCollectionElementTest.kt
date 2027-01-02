@@ -96,7 +96,7 @@ class Tier1MutableFlowNullableCollectionElementTest {
     )
     assertContains(
       kotlin,
-      "return if (v != null) NugetHandles.retain(v.map { it.ordinal }) else null",
+      "if (v != null) NugetHandles.retain(v.map { it.ordinal }) else null",
     )
     // Kotlin: a null write slot is a null element.
     assertContains(kotlin, ".counts.value = value?.asStableRef<MutableList<Any?>>()?.get()?.map {")

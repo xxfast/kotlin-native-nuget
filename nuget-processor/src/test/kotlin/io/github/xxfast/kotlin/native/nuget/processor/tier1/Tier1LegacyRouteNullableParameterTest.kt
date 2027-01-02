@@ -133,7 +133,8 @@ class Tier1LegacyRouteNullableParameterTest {
     assertTrue(initials.contains("initialHasValue: Boolean,"), initials)
     assertCsharp("public KotlinStateFlow<string> Initials(char? initial)")
     assertCsharp(
-      "NugetKotlinHandle handle, [MarshalAs(UnmanagedType.I1)] bool initialHasValue, [MarshalAs(UnmanagedType.U2)] char initial);",
+      "NugetKotlinHandle handle, [MarshalAs(UnmanagedType.I1)] bool initialHasValue, " +
+        "[MarshalAs(UnmanagedType.U2)] char initial, out IntPtr error);",
     )
   }
 

@@ -88,7 +88,10 @@ class Tier1MutableStateFlowFunctionTest {
     // shared collect/value exports for reads, the flow-keyed setter for writes, and the
     // wrapper's own `ownedHandle` slot for disposal. ADR-187: that one handle is owned from the
     // moment it is acquired, and every seam passes the owned object.
-    assertContains(csharp, "IntPtr flow = Native_Level(_handle);")
+    assertContains(
+      csharp,
+      "IntPtr flow = NugetErrorNative.Check(Native_Level(_handle, out IntPtr error), error);",
+    )
     assertContains(csharp, "var owned = new NugetKotlinHandle(flow);")
     assertContains(csharp, "NugetScopeHandle collectScope = GetOrCreateScope();")
     assertContains(csharp, "NugetStateFlowNative.Collect(owned, collectScope,")

@@ -244,7 +244,7 @@ class Tier1FlowCollectionElementTest {
       result.generatedCSharp,
       "read: static h => h == IntPtr.Zero ? null : NugetMarshal.ReadList<string>(",
     )
-    assertContains(result.generated, "return if (v != null) NugetHandles.retain(v) else null")
+    assertContains(result.generated, "if (v != null) NugetHandles.retain(v) else null")
     assertTrue(
       result.kspWarnings.none { it.contains("[nuget:") && it.contains("Hub.maybe") },
       "expected no diagnostic for Hub.maybe; kspWarnings=${result.kspWarnings}",

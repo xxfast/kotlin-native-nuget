@@ -240,7 +240,10 @@ class Tier1DerivedNamesTest {
       "Native_TrickleCollect(_handle, GetOrCreateScope(), onNext, userData, scopeHandle, obj, scope, " +
           "onNext_, onComplete, onError, userData_)"
     )
-    assertCsharp("IntPtr flow_ = Native_Level(_handle, flow, collectScope);")
+    assertCsharp(
+      "IntPtr flow_ = NugetErrorNative.Check(" +
+        "Native_Level(_handle, flow, collectScope, out IntPtr error), error);",
+    )
     assertCsharp("NugetScopeHandle collectScope_ = GetOrCreateScope();")
   }
 
