@@ -42,33 +42,29 @@ internal fun findInterfaceBridgePairs(
     method.listenerParameter { isListenerInterface() }
       ?.type?.resolve()?.expandAliases()?.declaration?.qualifiedName?.asString()
   }
-  // Only the last declared `remove{X}` can be the half: an earlier one would pair up members that
-  // the routes of an abstract class, a sealed base or an interface can't bind as a subscription.
-  .filter { (_, remove) -> remove == methods.last { it.simpleName == remove.simpleName } }
 
 /**
  * Every `add{X}`/`remove{X}` (or `subscribe{X}`/`unsubscribe{X}`) pair in the receiver whose two
- * halves take the same [listener] (null for a method that takes none). A `remove` overload that
- * takes something else belongs to no pair, and neither does a `suspend` or `Flow` member: those
- * bind on their own route.
+ * halves take the same [listener] (null for a method that takes none). A `suspend` or `Flow` member
+ * is no half: those bind on their own route.
+ *
+ * Only the last declared `remove{X}` can be the half. An earlier one would pair up members that an
+ * abstract class, a sealed base or the implementation of an interface can't bind as a subscription.
  */
 private fun List<KSFunctionDeclaration>.listenerPairs(
   listener: (KSFunctionDeclaration) -> Any?,
-): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> = flatMap { add ->
+): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> = mapNotNull { add ->
   val name: String = add.simpleName.asString()
   val prefix: String = listOf("add", "subscribe")
     .find { prefix -> name.startsWith(prefix) && name.length > prefix.length }
-    ?: return@flatMap emptyList()
-  val taken: Any = listener(add) ?: return@flatMap emptyList()
-  val removes: List<KSFunctionDeclaration> = listOf("remove", "unsubscribe")
+    ?: return@mapNotNull null
+  val taken: Any = listener(add) ?: return@mapNotNull null
+  val remove: KSFunctionDeclaration = listOf("remove", "unsubscribe")
     .map { removePrefix -> removePrefix + name.removePrefix(prefix) }
-    .map { removeName -> filter { method -> method.simpleName.asString() == removeName } }
-    .firstOrNull { named -> named.isNotEmpty() }
-    .orEmpty()
-  removes
-    .filter { remove -> listener(remove) == taken }
-    .map { remove -> add to remove }
-    .filterNot { pair -> pair.toList().any { it.isForwardLegacyAsyncRoute() } }
+    .firstNotNullOfOrNull { removeName -> lastOrNull { it.simpleName.asString() == removeName } }
+    ?: return@mapNotNull null
+  if (listener(remove) != taken) return@mapNotNull null
+  (add to remove).takeIf { listOf(add, remove).none { it.isForwardLegacyAsyncRoute() } }
 }
 
 /**
@@ -124,7 +120,6 @@ internal fun findStoredCallbackPairs(
   methods: List<KSFunctionDeclaration>,
 ): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> = methods
   .listenerPairs { method -> method.listenerParameter { isLambda() }?.lambdaSignature() }
-  .distinctBy { (add, _) -> add }
 
 /**
  * Why this half of an `add`/`remove` pair over one lambda does not bind, or null when it is no such

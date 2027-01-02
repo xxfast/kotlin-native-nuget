@@ -311,27 +311,106 @@ class Tier1ListenerPairParametersTest {
     )
   }
 
-  /** The other half is the `remove` overload that takes the lambda, not the last one declared. */
+  /** One half may spell a typealias where the other spells its type. */
   @Test
-  fun `a remove overload that takes something else leaves a lambda pair a subscription`() {
+  fun `a default is found on an expect declaration that spells an alias`() {
+    val result: Tier1Result = Tier1Harness.run(
+      commonSources = mapOf(
+        "Pipe.kt" to """
+          package tier1.expectaliases
+
+          typealias DropHandler = (Int) -> Unit
+          typealias Litres = Int
+
+          interface LeakListener {
+            fun onLeak(litres: Int)
+          }
+
+          expect class Gauge
+
+          expect class Pipe() {
+            fun addDrop(listener: DropHandler, loud: Boolean = false)
+            fun removeDrop(listener: DropHandler)
+            fun addDrip(listener: (Int) -> Unit, loud: Boolean = false)
+            fun removeDrip(listener: (Int) -> Unit)
+            fun addLeak(listener: LeakListener, from: Litres = 1)
+            fun removeLeak(listener: LeakListener)
+            fun fit(gauges: Map<Gauge, Litres>, loud: Boolean = false)
+          }
+        """.trimIndent(),
+      ),
+      sources = mapOf(
+        "PipeActual.kt" to """
+          package tier1.expectaliases
+
+          class Dial
+
+          actual typealias Gauge = Dial
+
+          actual class Pipe {
+            actual fun addDrop(listener: (Int) -> Unit, loud: Boolean) {}
+            actual fun removeDrop(listener: (Int) -> Unit) {}
+            actual fun addDrip(listener: DropHandler, loud: Boolean) {}
+            actual fun removeDrip(listener: DropHandler) {}
+            actual fun addLeak(listener: LeakListener, from: Int) {}
+            actual fun removeLeak(listener: LeakListener) {}
+            actual fun fit(gauges: Map<Gauge, Int>, loud: Boolean) {}
+          }
+        """.trimIndent(),
+      ),
+    )
+
+    result.assertBuilds()
+    result.assertListenerMembers(
+      "public IDisposable AddDrop(Action<int> listener)",
+      "public IDisposable AddDrip(Action<int> listener)",
+      "public IDisposable AddLeak(global::Interop.ILeakListener listener)",
+    )
+    // Expanding must not tell the `expect class` from the `actual typealias` it stands for.
+    val fit: String = result.generatedCSharp.lines().first { line -> "public void Fit(" in line }
+    assertTrue("bool? loud = null" in fit, fit)
+  }
+
+  /** What these declare can't be a subscription: a subclass or `ISource` has to carry each half. */
+  @Test
+  fun `a lambda pair with a later remove overload is ordinary members`() {
     val result: Tier1Result = Tier1Harness.run(
       """
-      package tier1.removeoverloads
+      package tier1.lambdaoverloads
 
-      class Sink {
-        fun addDrip(listener: (Int) -> Unit) {}
-        fun removeDrip(listener: (Int) -> Unit) {}
-        fun removeDrip(name: String) {}
+      abstract class Sink {
+        abstract fun addDrip(listener: (Int) -> Unit)
+        abstract fun removeDrip(listener: (Int) -> Unit)
+        abstract fun removeDrip(listener: (Int, Int) -> Boolean)
+      }
+
+      interface Source {
+        fun addDrop(listener: (Int) -> Unit)
+        fun removeDrop(listener: (Int) -> Unit)
+        fun removeDrop(listener: (Int, Int) -> Boolean)
+      }
+
+      class Spring : Source {
+        override fun addDrop(listener: (Int) -> Unit) {}
+        override fun removeDrop(listener: (Int) -> Unit) {}
+        override fun removeDrop(listener: (Int, Int) -> Boolean) {}
+      }
+
+      open class Tap {
+        open fun addLeak(listener: (Int) -> Unit) {}
+        open fun removeLeak(listener: (Int) -> Unit) {}
+        open fun removeLeak(listener: (Int, Int) -> Boolean) {}
+      }
+
+      class Mixer : Tap() {
+        override fun addLeak(listener: (Int) -> Unit) {}
       }
       """.trimIndent(),
     )
 
     result.assertBuilds()
     result.assertNothingSkipped()
-    result.assertListenerMembers(
-      "public IDisposable AddDrip(Action<int> listener)",
-      "public void RemoveDrip(string name)",
-    )
+    assertTrue("IDisposable Add" !in result.generatedCSharp, "${result.listenerMembers()}")
   }
 
   /** `TapListener` by interface, `List` by accident: `kotlin.collections.List` is one too. */

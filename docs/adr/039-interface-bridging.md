@@ -754,20 +754,21 @@ the generated file, and so did a listener behind a defaulted parameter. A pair i
 only when the listener is the first parameter and every other one has a default or is a `vararg`.
 A default counts wherever Kotlin lets it be written: on the member, on its `expect` half, or on the
 root it overrides (`ForwardBridgeTypeClassifier.memberDefaultFlags`, the planner's own answer). With
-`remove{X}` overloaded, a lambda pair's half is the overload that takes the same lambda. An interface
-pair's half is still the last one declared, and when that takes something else, all of them are
-ordinary members.
+`remove{X}` overloaded, the half is the last one declared, and when that takes something else there is
+no pair. An overload beside a `remove{X}` that takes a lambda can then fail with
+`ERROR_C_ENTRY_POINT_COLLISION`: give it a name of its own.
 
 Any other interface pair is two ordinary members, `AddTap(ITapListener listener, int litres)` and
 `RemoveTap(ITapListener listener)`. The second can't find the C# listener the first stored: each call
-mints a new bridge object, which has no equality. Any other lambda pair (ADR-037) is refused by name
-on both halves, `SKIPPED_UNSUPPORTED_INPUT`, because C# frees a per-call delegate when `AddDrip`
-returns while Kotlin still holds it. A lambda pair an exported interface declares is the exception: it
-stays two ordinary members, because `I<Name>` declares both and its implementations have to carry them.
-Two limits: a class that gets the pair from such an interface and from a base class that refuses it
+mints a new bridge object, which has no equality. Any other lambda pair (ADR-037) of a class or a
+sealed arm is refused by name on both halves, `SKIPPED_UNSUPPORTED_INPUT`, because C# frees a per-call
+delegate when `AddDrip` returns while Kotlin still holds it. A lambda pair an exported interface
+declares is the exception: it stays two ordinary members, because `I<Name>` declares both and its
+implementations have to carry them. Two limits: a class that gets the pair from such an interface and from a base class that refuses it
 doesn't compile in C# (CS0535), and a pair that takes two lambdas is not refused.
 
-A pair only the Windows `actual` of a shared class adds is refused too, when a listener member names a
-WinRT type (ADR-246): no other producer has its exports. One that needs more than its listener is two
-ordinary members, and still fails the pack.
+A pair an `actual` class adds to its `expect` is refused too, when a listener member names a WinRT type
+(ADR-246): it counts as Windows-only, and no other producer has its exports. One that needs more than
+its listener is two ordinary members, and still fails the pack. So does a Windows-only pair on a sealed
+arm or on a class with no `expect`: nothing here says whether the other targets have that class too.
 Evidence: `Tier1ListenerPairParametersTest`, `Tier1WinRTListenerPairTest`, `Tier1SharedAbiStagingTest`.

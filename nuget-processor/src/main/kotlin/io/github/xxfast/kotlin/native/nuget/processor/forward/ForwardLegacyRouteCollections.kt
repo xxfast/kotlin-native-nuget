@@ -2531,8 +2531,9 @@ internal fun ForwardBridgeTypeClassifier.legacyRefusedInterfaceBridgePair(
   if (isAddedToActual && listenerNamesWinRT) {
     return LegacyRefusedInterfaceBridgePair(
       kind = ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_INPUT,
-      reason = "the pair is only on Windows, while its class is on every target",
-      hint = "move the pair to a Windows-only class",
+      reason = "the `expect` class does not declare the pair, so it counts as only on Windows",
+      hint = "declare the pair in the `expect` class if every target has it, or move it to a " +
+          "Windows-only class",
     )
   }
   // A getter slot C# answers with a box hands that box INTO Kotlin.
