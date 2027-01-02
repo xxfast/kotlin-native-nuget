@@ -419,7 +419,9 @@ private class WinRTMemberPass(
    * - `IAsyncDisposable` where the scope is Windows-only ([gateScopes]), so the `net10.0` type
    *   implements everything it declares (CS0535);
    * - `INugetBridgeable<I>`, and the `MintBridge` behind it, under the key of the bridge it mints: a
-   *   producer whose signatures never take the interface renders neither.
+   *   producer whose signatures never take the interface renders neither. Not where the whole bridge
+   *   is Windows-only: the arm of a bridge no other producer has is dropped, and every producer that
+   *   has the interface renders this one.
    */
   private fun floorHead(body: Body) {
     val head: Int = body.head ?: return
@@ -437,9 +439,12 @@ private class WinRTMemberPass(
     }
     val mint: Chunk =
       body.members.firstOrNull { chunk -> ".MintBridge() =>" in lines[chunk.head] } ?: return
+    if (mint.gated) {
+      drop(BRIDGEABLE_BASE, "member:${body.owner}.INugetBridgeable", winrt = true)
+      return
+    }
     val bridge: String = bridgeKey("${body.namespace}.${body.owner}", body.parameters.size)
-    drop(BRIDGEABLE_BASE, bridge, winrt = mint.gated)
-    if (mint.gated) return
+    drop(BRIDGEABLE_BASE, bridge, winrt = false)
     before.getOrPut(mint.start) { mutableListOf() } += regionOpen("$pad    ", bridge)
     after.getOrPut(mint.end - 1) { mutableListOf() } += "$pad    $REGION_CLOSE"
   }
