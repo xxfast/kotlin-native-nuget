@@ -981,6 +981,7 @@ class Tier1SharedAbiStagingTest {
     listOf("Deck.addEar", "Deck.removeEar", "Side.addEar", "Side.removeEar").forEach { member ->
       val warning: String? = skipped.singleOrNull { "Skipping $member:" in it }
       assertTrue(warning != null && "only on Windows" in warning, "$member: $skipped")
+      assertTrue("declare the pair in the `expect` class" in warning, warning)
       assertTrue("Windows-only class" in warning, warning)
     }
     val exports: Set<String> = exports(windows)

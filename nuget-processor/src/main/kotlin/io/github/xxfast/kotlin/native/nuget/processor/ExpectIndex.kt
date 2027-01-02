@@ -5,6 +5,7 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeArgument
+import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 
 /**
  * ADR-074 / ADR-091 / ADR-096: the index of every `expect` declaration in the compilation, keyed by
@@ -168,16 +169,17 @@ internal class ExpectIndex(
 
   /**
    * A structural name for a type, deliberately not [KSType.toString], which is not specified to be
-   * stable or fully qualified. Aliases are left unexpanded: an `expect`/`actual` pair is written
-   * against the same declarations, so both halves render an alias identically.
+   * stable or fully qualified. Aliases are expanded: one half may spell `DropHandler` where the
+   * other spells `(Int) -> Unit`.
    */
   private fun KSType.render(): String {
-    val name: String = declaration.qualifiedName?.asString()
-      ?: declaration.simpleName.asString()
+    val type: KSType = expandAliases()
+    val name: String = type.declaration.qualifiedName?.asString()
+      ?: type.declaration.simpleName.asString()
     val arguments: String =
-      if (this.arguments.isEmpty()) ""
-      else this.arguments.joinToString(",", "<", ">") { it.render() }
-    return "$name$arguments${if (isMarkedNullable) "?" else ""}"
+      if (type.arguments.isEmpty()) ""
+      else type.arguments.joinToString(",", "<", ">") { it.render() }
+    return "$name$arguments${if (type.isMarkedNullable) "?" else ""}"
   }
 
   private fun KSTypeArgument.render(): String = type?.resolve()?.render() ?: "*"
