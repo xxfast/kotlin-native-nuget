@@ -286,6 +286,31 @@ class Tier1SharedAbiStagingTest {
     )
   }
 
+  /**
+   * Review of #654: the bridge machinery left the floor with the last bridge that had no `winrt`
+   * tag, and a bridge that splits is tagged though its other half is the floor's.
+   */
+  @Test
+  fun `a bridge that only differs by a WinRT member keeps its machinery on every consumer`() {
+    val interfaces: Map<String, String> = mapOf(
+      "Box<String>" to """
+        interface Box<T> {
+          fun get(): T
+          //windows fun put(source: windows.media.core.MediaSource): T
+        }
+      """.trimIndent(),
+      "Feeder" to """
+        interface Feeder {
+          fun feed(name: String): Int
+          //windows fun feed(source: windows.media.core.MediaSource): Int
+        }
+      """.trimIndent(),
+    )
+    interfaces.forEach { (type, declaration) ->
+      stage("package tier1.shared\n\n$declaration\n\nclass Bowl { fun open(it: $type) {} }")
+    }
+  }
+
   @Test
   fun `an interface wrapper looks the same whichever of its members are async`() {
     stage(
