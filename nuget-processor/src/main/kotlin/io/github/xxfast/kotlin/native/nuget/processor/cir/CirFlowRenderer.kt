@@ -599,7 +599,7 @@ private fun CirMethod.flowParameterList(): String =
 /** ADR-230: opens the member body, and the getter of a static flow property. */
 private fun StringBuilder.openFlowBody(method: CirMethod) {
   appendLine("        {")
-  if (method.isFlowProperty) appendLine("        get {")
+  if (method.isFlowProperty) appendLine("            get {")
   // A struct's lambdas cannot capture `this` (CS1673), so the underlying is read once, here.
   if (method.flowReceiverLocal != null) {
     appendLine("            var ${method.flowReceiverLocal} = ${method.flowReceiverArgument};")
@@ -609,12 +609,12 @@ private fun StringBuilder.openFlowBody(method: CirMethod) {
 
 /** ADR-230: the [openFlowBody] twin, and (amended) a static flow `var`'s setter after it. */
 private fun StringBuilder.closeFlowBody(method: CirMethod) {
-  if (method.isFlowProperty) appendLine("        }")
+  if (method.isFlowProperty) appendLine("            }")
   val setter: CirFlowSetter? = method.flowSetter
   if (setter != null && setter.receiver == null) {
     appendLine(method.flowSetterHead())
     appendLine(setter.body)
-    appendLine("        }")
+    appendLine("            }")
   }
   appendLine("        }")
   if (method.isFlowProperty && method.isExtension) appendLine("        }")
@@ -632,7 +632,7 @@ private fun StringBuilder.closeFlowBody(method: CirMethod) {
  * body member's `Set<P>(this E receiver, ...)` method, which ADR-006 gives an ordinary enum `var`.
  */
 private fun CirMethod.flowSetterHead(): String {
-  val receiver: CirParameter = flowSetter?.receiver ?: return "        set {"
+  val receiver: CirParameter = flowSetter?.receiver ?: return "            set {"
   return "        public static void Set$name(this ${receiver.declaration}, $returnType value)"
 }
 

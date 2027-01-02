@@ -470,46 +470,31 @@ internal fun sealedSubclassBlock(
   subclass.backing(sealed)?.takeIf { !it.isHeld }
     ?.let { backing -> append(backingClassBlock(backing).indentNestedBody()) }
 
-  if (subclass.hasSuspendMethods) {
-    // ADR-118: a suspending arm takes the ordinary class's dispose rule wholesale -- cancel and
-    // dispose the scope before `Native_Dispose`, plus the `DisposeAsync` drain. Only a suspending
-    // arm does: `renderDispose`'s `Interlocked.Exchange` body is not textually what the arms have
-    // shipped, so a non-suspending arm keeps its own block below rather than churn every arm.
-    val disposeImport = CirDllImport(
-      libraryName = sealed.libraryName,
-      entryPoint = "${subclass.nativePrefix}_dispose",
-      returnType = "void",
-      name = "Native_Dispose",
-      parameters = listOf(CirParameter("handle", "IntPtr")),
-      visibility = CirVisibility.PRIVATE,
-    )
-    append(
-      buildString {
-        renderDispose(
-          nativeImport = disposeImport,
-          isAbstract = false,
-          hasSuperClass = true,
-          hasSuspendMethods = true,
-          ownsScope = subclass.ownsScope,
-          overridesDisposeAsync = subclass.overridesDisposeAsync,
-        )
-      }.indentNestedBody(),
-    )
-    appendLine("        }")
-    appendLine()
-  } else {
-    appendLine("            public override void Dispose()")
-    appendLine("            {")
-    // ADR-187: the same swap-then-release `renderDispose` uses, which also makes this one atomic.
-    appendLine("                $TAKE_HANDLE")
-    appendLine("                if (!handle.IsInvalid) handle.Dispose();")
-    appendLine("            }")
-    appendLine()
-    appendLine("            [DllImport(\"${sealed.libraryName}\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${subclass.nativePrefix}_dispose\")]")
-    appendLine("            private static extern void Native_Dispose(IntPtr handle);")
-    appendLine("        }")
-    appendLine()
-  }
+  // ADR-118: an arm takes the ordinary class's dispose rule wholesale: with a scope, cancel and
+  // dispose it before the handle, plus the `DisposeAsync` drain. ADR-246: with or without one, so
+  // an arm whose scope only its WinRT members need differs from the arm without it by whole lines,
+  // which is all a gate can hold.
+  val disposeImport = CirDllImport(
+    libraryName = sealed.libraryName,
+    entryPoint = "${subclass.nativePrefix}_dispose",
+    returnType = "void",
+    name = "Native_Dispose",
+    parameters = listOf(CirParameter("handle", "IntPtr")),
+    visibility = CirVisibility.PRIVATE,
+  )
+  append(
+    buildString {
+      renderDispose(
+        nativeImport = disposeImport,
+        hasSuperClass = true,
+        hasSuspendMethods = subclass.hasSuspendMethods,
+        ownsScope = subclass.ownsScope,
+        overridesDisposeAsync = subclass.overridesDisposeAsync,
+      )
+    }.indentNestedBody(),
+  )
+  appendLine("        }")
+  appendLine()
 }
 
 /**
