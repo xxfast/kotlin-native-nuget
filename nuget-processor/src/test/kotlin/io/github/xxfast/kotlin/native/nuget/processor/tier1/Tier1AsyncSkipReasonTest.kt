@@ -33,6 +33,26 @@ class Tier1AsyncSkipReasonTest {
       .joinToString("\n") { line ->
         line.replace(Regex("fun (\\w+)")) { match -> "fun Booth.${match.groupValues[1]}Ext" }
       }
+    return named(
+      """
+      class Booth {
+        ${members(type)}
+      }
+      object Kiosk {
+        ${members(type)}
+      }
+      sealed class Shop {
+        class Corner : Shop() {
+          ${members(type)}
+        }
+      }
+      $extensions
+      """,
+    )
+  }
+
+  /** Every message about a member of [declarations], by the member it names. */
+  private fun named(declarations: String): Map<String, List<String>> {
     val result: Tier1Result = Tier1Harness.run(
       sources = mapOf(
         "Fixture.kt" to """
@@ -42,19 +62,7 @@ class Tier1AsyncSkipReasonTest {
 
           @RequiresOptIn annotation class Marker
           @Marker class Hidden
-
-          class Booth {
-            ${members(type)}
-          }
-          object Kiosk {
-            ${members(type)}
-          }
-          sealed class Shop {
-            class Corner : Shop() {
-              ${members(type)}
-            }
-          }
-          $extensions
+          $declarations
         """.trimIndent(),
       ),
       processorOptions = mapOf(
@@ -112,4 +120,116 @@ class Tier1AsyncSkipReasonTest {
     propertyCode = "SKIPPED_UNSUPPORTED_PROPERTY",
     name = "tier1.booth.Hidden",
   )
+
+  /** A member with a refused parameter or element, the one code it skips with, and why. */
+  private data class Refused(val member: String, val code: String, val reason: String)
+
+  /**
+   * The plan refuses the parameters of a `Flow` member too. Its message is the one with the reason
+   * for most of them, and the async route's list of shapes stands in only where it has none.
+   */
+  @Test
+  fun `a Flow member refused by the plan too is named once, with the reason`() {
+    val refused: List<Refused> = listOf(
+      Refused(
+        "fun nullKey(all: Map<String?, Int>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_INPUT", "a .NET dictionary cannot hold a null key",
+      ),
+      Refused(
+        "fun byteSet(all: Set<ByteArray>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_TYPE", "a `ByteArray` cannot be a `Set` element or a `Map` key",
+      ),
+      Refused(
+        "fun pair(all: Pair<Int, Int>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_TYPE", "its type `kotlin.Pair` is not supported",
+      ),
+      Refused(
+        "fun array(all: Array<Int>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_TYPE", "its type `kotlin.Array` is not supported",
+      ),
+      Refused(
+        "fun sequence(all: Sequence<Int>): StateFlow<Int>",
+        "SKIPPED_UNSUPPORTED_TYPE", "its type `kotlin.sequences.Sequence` is not supported",
+      ),
+      Refused(
+        "@Marker fun marked(): Flow<Pair<Int, Int>>",
+        "SKIPPED_OPT_IN_MARKER", "it is marked with the opt-in marker `tier1.booth.Marker`",
+      ),
+      // The plan has nothing of its own to say about these, so the parameter is named.
+      Refused(
+        "fun result(all: Result<Int>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_INPUT", "but not all: Result<Int>",
+      ),
+      Refused(
+        "fun pairs(all: List<Pair<Int, Int>>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_INPUT", "but not all: List<Pair<Int, Int>>",
+      ),
+      Refused(
+        "fun compared(all: Comparable<Int>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_INPUT", "but not all: Comparable<Int>",
+      ),
+      // And these the plan leaves to the async route.
+      Refused(
+        "fun hot(all: StateFlow<Int>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_INPUT", "a StateFlow, SharedFlow or MutableStateFlow cannot be passed",
+      ),
+      Refused(
+        "fun element(): Flow<Pair<Int, Int>>",
+        "SKIPPED_UNSUPPORTED_RETURN", "but not the generic type Pair<Int, Int>",
+      ),
+      Refused(
+        "suspend fun later(all: Pair<Int, Int>): Int",
+        "SKIPPED_UNSUPPORTED_INPUT", "but not all: Pair<Int, Int>",
+      ),
+    )
+    val members: String =
+      refused.joinToString("\n") { (member, _, _) -> "$member = error(\"\")" }
+    // On the base only: an ordinary class and an arm have a second message, for the lambda.
+    val asked = Refused(
+      "fun asked(ask: () -> Pair<Int, Int>): Flow<Int>",
+      "SKIPPED_UNSUPPORTED_INPUT", "but not ask: () -> Pair<Int, Int>",
+    )
+
+    val skips: Map<String, List<String>> = named(
+      """
+      class Booth {
+        fun bound(all: List<Int>): Flow<Int> = error("")
+        $members
+      }
+      class Crate<T : Any>(val item: T) {
+        $members
+      }
+      sealed class Shop {
+        $members
+        ${asked.member} = error("")
+        class Corner : Shop()
+      }
+      sealed class Stall {
+        class Corner : Stall() {
+          $members
+        }
+      }
+      """,
+    )
+
+    val expected: Map<String, Refused> = buildMap {
+      listOf("Booth", "Crate", "Shop", "Stall.Corner").forEach { owner ->
+        refused.forEach { refusal ->
+          val name: String = refusal.member.substringAfter("fun ").substringBefore('(')
+          put("$owner.$name", refusal)
+        }
+      }
+      put("Shop.asked", asked)
+    }
+    assertEquals(
+      expected.mapValues { (_, refusal) -> listOf(refusal.code) }.toSortedMap(),
+      skips.mapValues { (_, warnings) -> warnings.map(::code) }.toSortedMap(),
+    )
+    expected.forEach { (member, refusal) ->
+      assertContains(skips.getValue(member).single(), refusal.reason, message = member)
+    }
+  }
+
+  private fun code(message: String): String =
+    message.substringAfter("[nuget:").substringBefore(']')
 }

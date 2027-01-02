@@ -492,3 +492,18 @@ flag adding nothing to track. The plan route's
 covers the unset/set pair. Verified by `Tier1LegacyRouteDefaultsTest` (generated text) and
 `IntegrationTests/LegacyRouteDefaultsTests.cs` (`Dinnerbell.settle`, `lounge`, `snooze`, `share`),
 with the native pipeline green.
+
+### 2026-12-28: which message a refused parameter gets
+
+The plan drops a `Flow` member with a refused parameter too, so `warnRefusedLegacyRouteMembers` is
+not the only one that can name it. Where the walk has only the shapes its route takes and the plan
+has the reason, the plan names the member: `fun byteSet(all: Set<ByteArray>): Flow<Int>` reads why a
+`ByteArray` cannot be a `Set` element, and the `Pair` parameter of a `Flow` member in
+[ADR-114](114-collection-parameters-on-legacy-flow-and-suspend-routes.md) is
+`SKIPPED_UNSUPPORTED_TYPE`, "its type `kotlin.Pair` is not supported". Otherwise the walk names it.
+
+Under `strictDependencyTypes` ([ADR-154](154-forward-dependency-type-admission.md)) the plan's error
+stands whatever the walk has to say, also for a synchronous member whose lambda the walk refuses: a
+warning in its place lets the build pass.
+
+Verified by `Tier1AsyncSkipReasonTest` and `Tier1DependencyAdmissionTest`.

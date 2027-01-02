@@ -88,7 +88,7 @@ class TreatBoard {
 
   /**
    * Refusal arm: a generic parameter that is not a supported collection. Must be absent from C#
-   * with a `SKIPPED_UNSUPPORTED_INPUT` naming it, never emitted as `entry: Pair`.
+   * with a `SKIPPED_UNSUPPORTED_TYPE` naming it, never emitted as `entry: Pair`.
    */
   fun paired(entry: Pair<String, Int>): Flow<String> = listOf(entry.first).asFlow()
 

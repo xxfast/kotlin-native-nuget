@@ -852,6 +852,18 @@ internal fun ForwardPlanSkipReason.ownsSentence(detail: String?): Boolean =
   diagnosticReason(detail) != genericSentence()
 
 /**
+ * Whether the message for this reason says why the member is refused: a sentence of its own
+ * ([ownsSentence]), or a hint that carries the cause ([ForwardPlanSkipReason.BYTE_ARRAY]). The
+ * sentence of the two sealed reasons only says that the plan does not route the member.
+ */
+internal fun ForwardPlanSkipReason.ownsMessage(detail: String?): Boolean {
+  val unrouted: Boolean = this == ForwardPlanSkipReason.SEALED_BASE_UNROUTED ||
+      this == ForwardPlanSkipReason.SEALED_SUBCLASS_UNROUTED
+  if (unrouted) return false
+  return ownsSentence(detail) || diagnosticHint(detail) != genericSkipHint
+}
+
+/**
  * ADR-064's 2026-09-10 amendment: the per-reason sentence, kept beside the hint it reads with.
  *
  * The six named arms are the drops that are not about an unsupported type combination, so the

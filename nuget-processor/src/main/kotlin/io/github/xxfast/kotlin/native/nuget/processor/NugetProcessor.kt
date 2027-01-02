@@ -146,6 +146,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.MAX_OPTIONAL_DEFAU
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardExportOwners
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardPlanSkipReason
 import io.github.xxfast.kotlin.native.nuget.processor.forward.diagnosticHint
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticSeverity
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticSink
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardGuardName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardMemberGenericRefusal
@@ -227,6 +228,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardSealedBaseF
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardClassFlowMethods
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardClassFlowProperties
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardInterfaceHierarchy
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ownsMessage
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ownsSentence
 import io.github.xxfast.kotlin.native.nuget.processor.forward.planFor
 import io.github.xxfast.kotlin.native.nuget.processor.forward.toDiagnosticKind
@@ -487,8 +489,7 @@ internal fun warnDroppedForwardCallables(
     .filter { dropped -> dropped.node to dropped.owner !in named }
   val diagnostics: List<ForwardDiagnostic> = unnamed.map { dropped ->
     ForwardDiagnostic(
-      kind = dropped.reason.toDiagnosticKind(dropped.position, dropped.structural)
-        .escalatedForStrictDependencyTypes(dropped.reason, strictDependencyTypes),
+      kind = dropped.diagnosticKind(strictDependencyTypes),
       symbol = dropped.node,
       declaration = dropped.symbol,
       // ADR-064's 2026-09-10 amendment: the sentence lives on the reason, beside the hint it
@@ -508,6 +509,11 @@ internal fun warnDroppedForwardCallables(
   }
   ForwardDiagnosticSink.emit(diagnostics + cappedDefaultDiagnostics(catalog), logger)
 }
+
+private fun ForwardCallableCatalogEntry.Skipped.diagnosticKind(
+  strictDependencyTypes: Boolean,
+): ForwardDiagnosticKind = reason.toDiagnosticKind(position, structural)
+  .escalatedForStrictDependencyTypes(reason, strictDependencyTypes)
 
 /**
  * ADR-197: the specific shape rule a structural `GENERIC` drop broke (`(here, its type parameter
@@ -885,7 +891,12 @@ internal fun warnRefusedLegacyRouteMembers(
   // ADR-237: the members the plan route carries. A per-call lambda over `Any` binds there, so the
   // hand-written routes' refusal of the same shape names nothing that is actually dropped.
   planned: Set<KSNode> = emptySet(),
+  // What the plan drops, so a member both see is named once.
+  dropped: List<ForwardCallableCatalogEntry.Skipped> = emptyList(),
 ): Set<Pair<KSNode?, ForwardDiagnosticOwner?>> {
+  // The members named here with only the shapes their route takes.
+  val unexplained: MutableSet<Pair<KSNode?, ForwardDiagnosticOwner?>> = mutableSetOf()
+
   // ROADMAP Phase 4 line 23: the plan route's diagnostic for a dependency type the closure
   // refused (reason, `admit(...)` / `exclude(...)` hint, ADR-154 strict escalation), so a suspend
   // or Flow member names the remedy a synchronous one does.
@@ -1012,6 +1023,7 @@ internal fun warnRefusedLegacyRouteMembers(
         ?: classifier.legacyRefusedParameterShape(member.parameters)
     if (parameter != null) {
       val (name, shape) = parameter
+      if (shape.refusal == null && !shape.hotFlow) unexplained += member to owner
       add(
         shape.refusal?.let {
           refusedDependency(member, declaration, it, ForwardSkipPosition.INPUT, owner)
@@ -1029,6 +1041,7 @@ internal fun warnRefusedLegacyRouteMembers(
     }
     val (returned: String, refusal: BridgeType.Unsupported?) =
       classifier.legacyRefusedReturnShape(member) ?: return
+    if (refusal == null) unexplained += member to owner
     add(
       refusal?.let {
         refusedDependency(member, declaration, it, ForwardSkipPosition.RETURN, owner)
@@ -1649,8 +1662,20 @@ internal fun warnRefusedLegacyRouteMembers(
       nameRefused(func, func.simpleName.asString(), owner)
     }
   }
-  ForwardDiagnosticSink.emit(diagnostics, logger)
-  return diagnostics.mapTo(mutableSetOf()) { named -> named.symbol to named.owner }
+  // The plan names an unexplained member instead where it has the reason, and every member its
+  // message fails the build for: a warning in its place would let a strict build pass.
+  val planNamed: Set<Pair<KSNode?, ForwardDiagnosticOwner?>> = dropped
+    .filter { skipped ->
+      val explained: Boolean = skipped.node to skipped.owner in unexplained &&
+          skipped.reason.ownsMessage(skipped.detail)
+      val kind: ForwardDiagnosticKind = skipped.diagnosticKind(strictDependencyTypes)
+      explained || kind.severity == ForwardDiagnosticSeverity.ERROR
+    }
+    .mapTo(mutableSetOf()) { skipped -> skipped.node to skipped.owner }
+  val named: List<ForwardDiagnostic> = diagnostics
+    .filter { diagnostic -> diagnostic.symbol to diagnostic.owner !in planNamed }
+  ForwardDiagnosticSink.emit(named, logger)
+  return named.mapTo(mutableSetOf()) { diagnostic -> diagnostic.symbol to diagnostic.owner }
 }
 
 /**
@@ -3065,6 +3090,7 @@ internal class NugetProcessor(
         .filterIsInstance<ForwardCallableCatalogEntry.Planned>()
         .mapNotNull { entry -> entry.node }
         .toSet(),
+      dropped = callableCatalog.droppedCallables,
     )
     warnDroppedForwardCallables(
       callableCatalog, logger, context.excludePackages, context.strictDependencyTypes,
