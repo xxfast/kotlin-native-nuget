@@ -987,11 +987,16 @@ class Tier1WinRTRuntimeClassTest {
 
       open class ComObjectReference : AutoCloseable {
         val pointer: RawComPtr get() = RawComPtr(0L)
+        val isDisposed: Boolean get() = false
         fun getRefPointer(): RawComPtr = RawComPtr(0L)
         override fun close() {}
       }
 
       class Guid(value: String)
+
+      object IID {
+        val IUnknown: Guid = Guid("00000000-0000-0000-C000-000000000046")
+      }
 
       interface IWinRTObject {
         val nativeObject: ComObjectReference

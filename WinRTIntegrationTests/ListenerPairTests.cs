@@ -68,6 +68,58 @@ public class ListenerPairTests
         Assert.Equal(1, doorbell.BowlCount);
     }
 
+    /// <summary>A Windows object keeps its own in Kotlin, for as long as Kotlin holds it.</summary>
+    [Fact]
+    public void AnInterfacePair_FindsAWindowsObject()
+    {
+        using var doorbell = new Doorbell();
+        IBuffer bowl = new Windows.Storage.Streams.Buffer(8);
+
+        doorbell.AddBowl(bowl);
+        doorbell.AddBowl(new Windows.Storage.Streams.Buffer(8));
+        doorbell.RemoveBowl(bowl);
+
+        Assert.Equal(1, doorbell.BowlCount);
+    }
+
+    private sealed partial class Tray(uint capacity) : IBuffer
+    {
+        public uint Capacity => capacity;
+        public uint Length { get; set; }
+    }
+
+    /// <summary>So does an object of C#'s own.</summary>
+    [Fact]
+    public void AnInterfacePair_FindsACSharpObject()
+    {
+        using var doorbell = new Doorbell();
+        var tray = new Tray(8);
+
+        doorbell.AddBowl(tray);
+        doorbell.AddBowl(new Tray(8));
+        doorbell.RemoveBowl(tray);
+
+        Assert.Equal(1, doorbell.BowlCount);
+    }
+
+    /// <summary>
+    /// The same object at <c>object</c> is its class in Kotlin, not the interface Kotlin holds it
+    /// as, and the pair still finds it afterwards.
+    /// </summary>
+    [Fact]
+    public void AnInterfacePair_FindsAnObjectThatCrossedAsItsClassMeanwhile()
+    {
+        using var doorbell = new Doorbell();
+        using var playlist = new Playlist();
+        var bowl = new Windows.Storage.Streams.Buffer(8);
+
+        doorbell.AddBowl(bowl);
+        Assert.Equal("Buffer", playlist.KindOf(bowl));
+        doorbell.RemoveBowl(bowl);
+
+        Assert.Equal(0, doorbell.BowlCount);
+    }
+
     private sealed class Beagle(IBuffer? favourite) : ISniffer
     {
         public List<object> Heard { get; } = [];

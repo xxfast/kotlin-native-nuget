@@ -262,7 +262,7 @@ private fun IFeedable.isNamed(other: IFeedable): Boolean = describe() == other.d
 fun isHoused(feedable: IFeedable): Boolean = residents.any { it.isNamed(feedable) }
 ```
 
-A C# object that comes back out of Kotlin is still your own object. A `kotlin-winrt` object on the COM wire is not affected: [Windows Runtime objects](winrt.md) matches it by COM identity.
+A C# object that comes back out of Kotlin is still your own object. A `kotlin-winrt` object on the COM wire is not affected: it is equal to itself across crossings at the same declared type, see [Windows Runtime objects](winrt.md#ownership-and-identity).
 
 ### Interface limitations
 

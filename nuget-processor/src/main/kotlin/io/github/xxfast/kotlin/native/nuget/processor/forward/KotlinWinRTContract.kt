@@ -138,6 +138,16 @@ internal object KotlinWinRTContract {
   const val FIND_OBJECT: String = "$RUNTIME_PACKAGE.ComWrappersSupport.findObject"
 
   /**
+   * Kotlin: the interface proxy the module already holds for a COM identity, else the one it makes
+   * (`nuget-runtime`). A typed `wrap` never finds its own earlier proxy.
+   */
+  const val RESOLVE_PROXY: String =
+    "io.github.xxfast.kotlin.native.nuget.runtime.NugetProxies.resolve"
+
+  /** Kotlin: the IID of `IUnknown`, the one pointer COM keeps the same for an object's life. */
+  const val IID_UNKNOWN: String = "$RUNTIME_PACKAGE.IID.IUnknown"
+
+  /**
    * Kotlin: an owned reference for an interface IID, queried off a borrowed [UNKNOWN_REFERENCE].
    */
   const val ACQUIRE_INTERFACE: String = "$RUNTIME_PACKAGE.acquireInterfaceReference"

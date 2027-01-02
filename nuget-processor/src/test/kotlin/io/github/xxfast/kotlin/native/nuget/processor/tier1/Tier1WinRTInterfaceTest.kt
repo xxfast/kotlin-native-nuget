@@ -17,8 +17,9 @@ import kotlin.test.assertTrue
  * - Out, Kotlin hands one owned pointer through `ComWrappersSupport.createCCWForObject(x, IID)`,
  *   which unwraps a projected object and makes a CCW for a Kotlin implementation, so one spelling
  *   serves both (`x.nativeObject` does not compile for an interface).
- * - In, Kotlin asks `ComWrappersSupport.findObject(p, I::class)` for its own object on a round trip
- *   (a typed `wrap` alone answers a proxy, spiked) and wraps a queried reference otherwise, then
+ * - In, Kotlin asks its own table for the proxy it still holds (`NugetProxies.resolve`), then
+ *   `ComWrappersSupport.findObject(p, I::class)` for its own object on a round trip (a typed `wrap`
+ *   alone answers a new proxy, spiked), and wraps a queried reference otherwise, then
  *   releases the transferred pointer. Not `MarshalInterface.of(...).fromAbi`, whose fallback
  *   also iterates the type registry kotlin-winrt 0.1.0 writes without a lock.
  * - C# adopts through the object path and a cast, `NugetWinRT.AdoptObject<I>`.
@@ -100,6 +101,13 @@ class Tier1WinRTInterfaceTest {
       1,
       sizeOf.split(find).size - 1,
       "expected one lookup of Kotlin's own object:\n$sizeOf",
+    )
+    // The table is asked first, by COM identity, or an object that crossed as its class in between
+    // would no longer be found as the proxy a Kotlin collection holds.
+    assertTrue(
+      "NugetProxies.resolve(" in sizeOf &&
+        sizeOf.indexOf("runtime.IID.IUnknown).use {") in 0 until sizeOf.indexOf(find),
+      "expected the proxy table ahead of the lookup, keyed on IUnknown:\n$sizeOf",
     )
     val wrap = "windows.storage.streams.IBuffer.wrap(" +
       "io.github.composefluent.winrt.runtime.acquireInterfaceReference("
