@@ -1035,6 +1035,11 @@ handle count returns to baseline once a call settles. `LeakTests/LiveHandleTests
 `SuspendBoundInterfaceReceiver_IsCollectedOnceTheTaskCompletes` and
 `SuspendCollectionReceiver_IsCollectedOnceTheTaskCompletes`.
 
+A [dependency extension admitted by `admitCallable`](extensions.md#dependency-extensions) crosses
+like a module-local one: the receiver is borrowed and a `Flow` and its elements are yours to
+dispose. `LeakTests/LiveHandleTests.cs`'s `DependencyFlowExtension_CollectedInFull_ReturnsToBaseline`
+and `DependencySyncExtension_ReturnsToBaseline` cover the `Flow<Sealed>` and the sync extension.
+
 <seealso>
     <category ref="related">
         <a href="reverse-overview.md">Consuming C# in Kotlin</a>

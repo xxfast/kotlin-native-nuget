@@ -89,6 +89,7 @@ class NugetPluginKspArgsWiringTest {
     // ADR-154: both new options are present and inert. A missing option would read as "absent"
     // in the processor too, but an explicitly empty one is what proves the plugin lowered them.
     assertEquals("", args["nuget.admit"])
+    assertEquals("", args["nuget.admitCallable"])
     assertEquals("false", args["nuget.strictDependencyTypes"])
   }
 
@@ -122,6 +123,35 @@ class NugetPluginKspArgsWiringTest {
       args["nuget.admit"],
     )
     assertEquals("com.contoso.api", args["nuget.rootPackage"])
+    assertEquals("", args["nuget.includePackages"])
+  }
+
+  /**
+   * ADR-247: `publish { admitCallable(...) }` names dependency callables by `package.simpleName`,
+   * on its own comma-joined channel, and leaves `nuget.admit` and the include set untouched.
+   */
+  @Test
+  fun `publish admitCallable is wired as a comma-joined KSP arg without touching admit`() {
+    val project: Project = buildProjectWithSharedLib()
+
+    project.extensions.getByType(NugetExtension::class.java).publish {
+      it.packageId.set("TestLibrary")
+      it.version.set("1.0.0")
+      it.authors.set("Test Author")
+      it.description.set("Test description")
+      it.rootPackage.set("com.contoso.api")
+      it.admit("com.example.lib")
+      it.admitCallable("com.example.lib.state")
+      it.admitCallable("com.example.lib.stateCount")
+    }
+
+    project.evaluate()
+
+    val args: Map<String, String> = project.extensions
+      .getByType(KspExtension::class.java).arguments
+
+    assertEquals("com.example.lib.state,com.example.lib.stateCount", args["nuget.admitCallable"])
+    assertEquals("com.example.lib", args["nuget.admit"])
     assertEquals("", args["nuget.includePackages"])
   }
 

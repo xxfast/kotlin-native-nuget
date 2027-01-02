@@ -502,6 +502,35 @@ only changes the internal entry point the generated `Sing` method calls into, no
 since the C# shim and native library always ship together in one package, upgrading the plugin
 changes nothing a consumer needs to do.
 
+## Extensions declared in a dependency module {id="dependency-extensions"}
+
+An extension declared in another Gradle module is not exported just because its receiver is. Name it
+in `admitCallable(...)` ([the DSL](nuget-dsl.md#dependency-callables)), as `package.simpleName`.
+Without that entry the extension is silently absent: the build cannot see a dependency's
+functions to warn about them.
+
+```kotlin
+// dependency module, package dev.other.bycallable
+fun Gadget.state(): Flow<GadgetState> = flowOf(GadgetState.Idle, GadgetState.Active(id))
+fun Gadget.stateCount(): Int = 2
+
+// build.gradle.kts
+nuget { publish {
+  admit("dev.other.bycallable")
+  admitCallable("dev.other.bycallable.state", "dev.other.bycallable.stateCount")
+} }
+```
+
+```C#
+using Gadget gadget = GadgetBench.MakeGadget(7);
+int count = gadget.StateCount();                  // 2
+await foreach (GadgetState state in gadget.State()) { /* Idle, then Active */ }
+```
+
+`State` is `static KotlinFlow<GadgetState> State(this Gadget receiver)` in the namespace of the
+declaring package. Receiver, parameter and return types must still be admitted; one that is not
+skips with the usual `admit(...)` hint.
+
 ## Overloads and default parameters {id="method-overloads"}
 
 Two or more same-named extensions on the same receiver render as one ordinary C# overload set,
