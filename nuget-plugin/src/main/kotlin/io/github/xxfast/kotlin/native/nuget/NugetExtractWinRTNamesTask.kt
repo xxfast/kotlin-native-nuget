@@ -29,8 +29,7 @@ import javax.inject.Inject
  * [winrt]: the module's mingw graph resolves `kotlin-winrt` (ADR-246 decision 1, the predicate
  * that packs the superset and sets the option), so a module without `kotlin-winrt` generates
  * exactly what it did before and never resolves the reader. When it runs it always writes the
- * table, a header alone when no klib matched (an included build substituting the projection under
- * another name), so the option never names a missing file: those types skip as unnamed.
+ * table, so the option never names a missing file.
  *
  * The reader, `kotlinx-metadata-klib`, runs in an isolated worker classloader from
  * [readerClasspath]: its jar carries Kotlin compiler internals that must not meet the Kotlin Gradle
@@ -39,8 +38,8 @@ import javax.inject.Inject
 @CacheableTask
 public abstract class NugetExtractWinRTNamesTask : DefaultTask() {
   /**
-   * Every `kotlin-winrt` klib (`io.github.compose-fluent`) the `mingw` compile classpaths
-   * resolve.
+   * Every `kotlin-winrt` klib the `mingw` compile classpaths resolve: `io.github.compose-fluent`
+   * modules, and what an included build substitutes for one.
    */
   @get:InputFiles
   @get:PathSensitive(PathSensitivity.NAME_ONLY)

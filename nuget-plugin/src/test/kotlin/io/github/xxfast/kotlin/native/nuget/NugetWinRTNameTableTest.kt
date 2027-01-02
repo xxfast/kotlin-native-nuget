@@ -249,6 +249,86 @@ class NugetWinRTNameTableTest {
   }
 
   /**
+   * ADR-246 decision 1 counts a projection an included build substitutes under another name, so its
+   * types are named too. `:sdk` is one: a project of another group and name, carrying the published
+   * klib. The table used to be a header alone here, and every type skipped as unnamed.
+   */
+  @Test
+  fun `the table reads a projection substituted under another name`(@TempDir dir: File) {
+    fixture(dir, winrt = true)
+    File(dir, "settings.gradle").appendText("\ninclude ':sdk'\n")
+    File(dir, "build.gradle").appendText(
+      """
+
+      configurations.configureEach {
+        resolutionStrategy.dependencySubstitution {
+          substitute(module('io.github.compose-fluent:winrt-projections-windows-sdk'))
+            .using(project(':sdk'))
+        }
+      }
+      """.trimIndent(),
+    )
+    File(dir, "sdk").mkdirs()
+    File(dir, "sdk/build.gradle").writeText(
+      """
+      import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
+      import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+
+      group = 'fork'
+      version = '1.0.0'
+      repositories {
+        mavenCentral()
+      }
+      configurations {
+        published {
+          canBeConsumed = false
+          transitive = false
+        }
+        fork {
+          canBeResolved = false
+          attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, 'kotlin-api'))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(KotlinPlatformType.attribute, KotlinPlatformType.native)
+            attribute(KotlinNativeTarget.konanTargetAttribute, 'mingw_x64')
+          }
+        }
+        [published, fork].each {
+          it.attributes.attribute(KotlinPlatformType.attribute, KotlinPlatformType.native)
+        }
+        published.attributes {
+          attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, 'kotlin-api'))
+          attribute(KotlinNativeTarget.konanTargetAttribute, 'mingw_x64')
+        }
+      }
+      dependencies {
+        published 'io.github.compose-fluent:winrt-projections-windows-sdk:10.0.19041.0'
+      }
+      def klib = tasks.register('klib', Copy) {
+        from(configurations.published)
+        include('windows-sdk_winRTProjection.klib')
+        rename { 'fork.klib' }
+        into(layout.buildDirectory.dir('klib'))
+      }
+      artifacts {
+        fork(layout.buildDirectory.file('klib/fork.klib')) {
+          builtBy(klib)
+        }
+      }
+      """.trimIndent(),
+    )
+
+    runner(dir, ":${NugetTaskNames.EXTRACT_WINRT_NAMES}").build()
+
+    val rows: List<String> = File(dir, "build/nuget-winrt/names.tsv").readLines().drop(1)
+    assertContains(
+      rows,
+      "windows.media.core.MediaSource\tRUNTIME_CLASS\tWindows.Media.Core.MediaSource",
+      "the substituted projection's types are named; got ${rows.size} rows",
+    )
+  }
+
+  /**
    * The table task under the configuration cache, as `nugetStageInterop`'s TestKit run: stored,
    * then reused with the task up to date. It resolves the klibs and the reader through dependency
    * resolution only, never KGP's `downloadKotlinNativeDistribution`, so no KSP task is needed.
