@@ -293,4 +293,24 @@ class NugetWinRTNameTableTest {
       "expected no table without kotlin-winrt",
     )
   }
+
+  /**
+   * Storing a cache entry resolves a task's file collections, `onlyIf` or not, and every
+   * `mingwX64` KSP task depends on this one. The fixture's repository can't serve the reader.
+   */
+  @Test
+  fun `a module without kotlin-winrt never resolves the reader under the configuration cache`(
+    @TempDir dir: File,
+  ) {
+    fixture(dir, winrt = false)
+
+    val result: BuildResult =
+      runner(dir, NugetTaskNames.EXTRACT_WINRT_NAMES, "--configuration-cache").build()
+
+    assertEquals(
+      TaskOutcome.SKIPPED,
+      result.task(":${NugetTaskNames.EXTRACT_WINRT_NAMES}")?.outcome,
+    )
+    assertContains(result.output, "Configuration cache entry stored")
+  }
 }

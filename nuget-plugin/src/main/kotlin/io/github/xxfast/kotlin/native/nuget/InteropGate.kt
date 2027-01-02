@@ -382,6 +382,21 @@ private fun dllImportEntryPoints(tokens: List<String>): List<String> = buildList
 /** What `nugetStageInterop` ships as `Interop.cs`, and whether any region of it is gated. */
 internal class StagedInterop(val source: File, val text: String, val gated: Boolean)
 
+private const val DECLARE_MINGW: String =
+  "Markers come from a mingwX64 classpath with kotlin-winrt on it. Declare mingwX64 on every host " +
+    "that builds this package, and disable its link task where the binary arrives prebuilt."
+
+// A leg that declares no mingwX64 generates no markers and never compares as a superset, so its
+// build would report the first marker of another leg's file as a C# difference.
+private fun requireNoMarkers(contracts: List<ForwardProducerContract>) {
+  val marked: ForwardProducerContract = contracts
+    .firstOrNull { interopMarkers(it.source, it.context).lines.isNotEmpty() } ?: return
+  throw IllegalArgumentException(
+    "[nuget] RID '${marked.producer.rid}' was generated with kotlin-winrt markers in " +
+      "${marked.context}, but this build resolves no kotlin-winrt (ADR-246). $DECLARE_MINGW",
+  )
+}
+
 /**
  * ADR-189 and ADR-246: validates the producers and picks the shipped `Interop.cs`. Without
  * [superset] this is today's check and `producers.take(1)`'s file, unchanged. With it, every
@@ -397,15 +412,12 @@ internal fun stageForwardInterop(
   val contracts: List<ForwardProducerContract> = readForwardContracts(producers)
   require(contracts.isNotEmpty()) { "[nuget] No forward producer to stage Interop.cs from." }
   if (!superset) {
+    requireNoMarkers(contracts)
     compareForwardContracts(contracts.map { it to csharpContractTokens(it.source, it.context) })
     val first: ForwardProducerContract = contracts.first()
     return StagedInterop(File(first.producer.directory, "Interop.cs"), first.source, gated = false)
   }
-  checkNotNull(gateBuild) {
-    "[nuget] kotlin-winrt is on the mingwX64 classpath but no Windows SDK build is known for the " +
-      "gate: add winrt-projections-windows-sdk or set nuget { winrt { minWindowsSdkBuild = ... } }."
-  }
-  require(gateBuild >= MIN_WINDOWS_SDK_BUILD) {
+  require(gateBuild == null || gateBuild >= MIN_WINDOWS_SDK_BUILD) {
     "[nuget] Windows SDK build $gateBuild is not a Windows 10 build; " +
       "nuget { winrt { minWindowsSdkBuild } } takes one at or after $MIN_WINDOWS_SDK_BUILD."
   }
@@ -416,7 +428,7 @@ internal fun stageForwardInterop(
         "${contract.context}, but this module resolves kotlin-winrt and every producer must " +
         "carry them (ADR-246). Rebuild the original producer with the updated plugin and " +
         "transfer the complete build/$RUNTIMES_OUTPUT_DIR tree written by the producing host's " +
-        "${NugetTaskNames.PACK}."
+        "${NugetTaskNames.PACK}. $DECLARE_MINGW"
     }
     parsed
   }
@@ -457,6 +469,11 @@ internal fun stageForwardInterop(
   compareForwardContracts(compared)
 
   if (windows != null && groups.isNotEmpty()) {
+    checkNotNull(gateBuild) {
+      "[nuget] A public member names a kotlin-winrt type but no Windows SDK build is known for the " +
+        "gate: add winrt-projections-windows-sdk or set " +
+        "nuget { winrt { minWindowsSdkBuild = ... } }."
+    }
     val gate: String = winrtGateSymbol(gateBuild)
     val text: String = rewriteMarkers(windows.source, markers.getValue(windows), groups, gate)
     return StagedInterop(File(windows.producer.directory, "Interop.cs"), text, gated = true)

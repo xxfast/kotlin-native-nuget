@@ -438,6 +438,50 @@ class NugetStageInteropTaskTest {
     assertContains(staged.readText(), "class Second")
   }
 
+  // The documented `prebuiltRuntimes` snippet names a directory only the packing host downloads, so
+  // `check` on any other machine runs without it. The tree is read as soon as it is there, a
+  // configuration cache entry stored without it included.
+  @Test fun `a prebuiltRuntimes directory that is not there yet stages the local producer`(
+    @TempDir dir: File,
+  ) {
+    File(dir, "settings.gradle").writeText("rootProject.name = 'prebuilt-stage-probe'")
+    File(dir, "build.gradle").writeText(
+      """
+      plugins {
+        id 'org.jetbrains.kotlin.multiplatform'
+        id 'io.github.xxfast.kotlin.native.nuget'
+      }
+      kotlin { linuxX64 { binaries { sharedLib() } } }
+      nuget {
+        publish {
+          packageId.set('PrebuiltStage')
+          version.set('1.0.0')
+          authors.set('Test')
+          description.set('Test')
+          prebuiltRuntimes.set(file('build/prebuilt-runtimes'))
+        }
+      }
+      """.trimIndent(),
+    )
+    fun write(producer: File, name: String) {
+      producer.mkdirs()
+      File(producer, "ForwardAbi.json").writeText("""{"schemaVersion":1,"abi":[]}""")
+      File(producer, "Interop.cs").writeText("class $name { }\n")
+    }
+    write(File(dir, "build/generated/ksp/linuxX64/linuxX64Main/resources"), "Local")
+    fun runner(): GradleRunner = GradleRunner.create().withProjectDir(dir).withPluginClasspath()
+      .withArguments(
+        NugetTaskNames.STAGE_INTEROP, "-x", "kspKotlinLinuxX64", "--configuration-cache",
+      )
+
+    val absent: BuildResult = runner().build()
+    assertEquals(TaskOutcome.SUCCESS, absent.task(":${NugetTaskNames.STAGE_INTEROP}")?.outcome)
+    assertEquals("class Local { }\n", File(dir, "build/$STAGED_DIR/$INTEROP_FILE").readText())
+
+    write(File(dir, "build/prebuilt-runtimes/osx-arm64"), "Other")
+    assertContains(runner().buildAndFail().output, "Forward package contract differs")
+  }
+
   // ADR-246 decision 7's synthetic producer: a winrt-tagged region with a stub NugetWinRT, a
   // `#if CSWINRT3_0` block and an unsafe member, plus a Windows-only ByteArray helper, beside a
   // Linux producer without them. The staged file must compile on all three branches.

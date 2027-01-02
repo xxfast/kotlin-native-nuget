@@ -241,6 +241,7 @@ class InteropGateTest {
     }
     assertContains(error.message.orEmpty(), "linux-x64")
     assertContains(error.message.orEmpty(), "Rebuild the original producer")
+    assertContains(error.message.orEmpty(), "Declare mingwX64")
   }
 
   @Test fun `a windows-only token outside any marked region fails loudly`() {
@@ -498,17 +499,44 @@ class InteropGateTest {
     assertContains(error.message.orEmpty(), "minWindowsSdkBuild")
   }
 
+  // `winrt-runtime` alone, usually through another library: no member names a WinRT type.
+  @Test fun `a superset module with nothing gated needs no windows sdk build`() {
+    val shipped: String = stage(producer("win-x64", linux, linuxAbi), build = null)
+    assertFalse("#region knnuget" in shipped, shipped)
+    assertFalse("#if" in shipped, shipped)
+  }
+
+  // One leg declares `mingwX64` and the other doesn't, so only one runs with markers. Neither the
+  // token comparison nor "rebuild the producer" would say so.
+  @Test fun `a marked producer in a module with no mingw target names the missing target`() {
+    val error = assertFailsWith<IllegalArgumentException> {
+      stageForwardInterop(
+        listOf(
+          producer("osx-arm64", withoutMarkers(linux), linuxAbi),
+          producer("win-x64", windows, windowsAbi),
+        ),
+        superset = false, gateBuild = null,
+      )
+    }
+    assertContains(error.message.orEmpty(), "win-x64")
+    assertContains(error.message.orEmpty(), "Declare mingwX64")
+    assertFalse("Forward package contract differs" in error.message.orEmpty(), error.message)
+  }
+
   @Test fun `a non-superset module ships the first producer unchanged and still fails on a windows-only member`() {
     val plain: StagedInterop = stageForwardInterop(
-      listOf(producer("win-x64", linux, linuxAbi)),
+      listOf(producer("win-x64", withoutMarkers(linux), linuxAbi)),
       superset = false,
       gateBuild = null,
     )
-    assertEquals(linux, plain.text)
+    assertEquals(withoutMarkers(linux), plain.text)
     assertFalse(plain.gated)
     val error = assertFailsWith<IllegalArgumentException> {
       stageForwardInterop(
-        listOf(producer("linux-x64", linux, linuxAbi), producer("win-x64", windows, windowsAbi)),
+        listOf(
+          producer("linux-x64", withoutMarkers(linux), linuxAbi),
+          producer("win-x64", withoutMarkers(windows), windowsAbi),
+        ),
         superset = false, gateBuild = null,
       )
     }
