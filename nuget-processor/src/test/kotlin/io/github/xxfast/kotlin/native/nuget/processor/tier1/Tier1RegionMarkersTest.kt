@@ -53,11 +53,14 @@ class Tier1RegionMarkersTest {
     assertEquals(absent.generated, off.generated)
   }
 
+  /** The `HRESULT` table comes with WinRT itself, so a module that sees it is the one to compare. */
   @Test
   fun `with the option only marker lines and fallback arms differ`() {
     val off: Tier1Result = generate()
+    val seesWinRT: Tier1Result =
+      generate(mapOf("nuget.winrtNames" to Tier1WinRTRuntimeClassTest.nameTable(emptyList())))
     val on: Tier1Result = generate(mapOf("nuget.winrtSuperset" to "true"))
-    assertEquals(off.generatedCSharp, on.generatedCSharp.withoutRegionMarkers())
+    assertEquals(seesWinRT.generatedCSharp, on.generatedCSharp.withoutRegionMarkers())
     assertEquals(off.generated, on.generated, "the Kotlin half never carries markers")
     val opens: Int = on.generatedCSharp.lines().count { it.trim().startsWith("#region knnuget ") }
     val closes: Int = on.generatedCSharp.lines().count { it.trim() == "#endregion knnuget" }

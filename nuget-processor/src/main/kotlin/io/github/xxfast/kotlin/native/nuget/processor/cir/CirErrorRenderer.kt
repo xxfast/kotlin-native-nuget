@@ -246,12 +246,14 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   // ADR-245 decision 7: an HRESULT key builds the exception CsWinRT would, ahead of the rows, over
   // the cause chain. An exported class's key is its FQN, never an HRESULT key, so `exported` is
   // null on this path.
-  appendLine("            Exception? hresult = MapHResult(mappedType, kotlinType, msg, stackTrace, inner);")
-  appendLine("            if (hresult != null)")
-  appendLine("            {")
-  appendLine("                NugetRuntime.TraceError(caller, kotlinType, mappedType, msg, hresult);")
-  appendLine("                return hresult;")
-  appendLine("            }")
+  if (helper.hresults) {
+    appendLine("            Exception? hresult = MapHResult(mappedType, kotlinType, msg, stackTrace, inner);")
+    appendLine("            if (hresult != null)")
+    appendLine("            {")
+    appendLine("                NugetRuntime.TraceError(caller, kotlinType, mappedType, msg, hresult);")
+    appendLine("                return hresult;")
+    appendLine("            }")
+  }
   // ADR-177 / ADR-203: keyed on the row the Kotlin side matched with `is`, not the concrete
   // class, so a subclass of a row maps to that row. The switch is the shared contract's
   // `KotlinException.CreateMapped`, whose rows a processor test pins to KOTLIN_EXCEPTION_TYPES.
@@ -281,14 +283,16 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   appendLine("                string causeStack = CauseStackTrace(errorPtr, i);")
   appendLine("                string causeMapped = CauseMappedType(errorPtr, i);")
   // ADR-245 decision 7: a cause with an HRESULT key too, over the chain below it.
-  appendLine(
-    "                Exception? causeHResult = MapHResult(causeMapped, causeType, causeMsg, causeStack, inner);",
-  )
-  appendLine("                if (causeHResult != null)")
-  appendLine("                {")
-  appendLine("                    inner = causeHResult;")
-  appendLine("                    continue;")
-  appendLine("                }")
+  if (helper.hresults) {
+    appendLine(
+      "                Exception? causeHResult = MapHResult(causeMapped, causeType, causeMsg, causeStack, inner);",
+    )
+    appendLine("                if (causeHResult != null)")
+    appendLine("                {")
+    appendLine("                    inner = causeHResult;")
+    appendLine("                    continue;")
+    appendLine("                }")
+  }
   val causeMapped = "global::Kotlin.Native.Interop.KotlinException.CreateMapped(causeType, causeMapped, causeMsg, causeStack, inner)"
   regionOrElse(
     "                ",
@@ -305,7 +309,7 @@ internal fun StringBuilder.renderErrorHelper(helper: CirErrorHelper) {
   appendLine("            return inner;")
   appendLine("        }")
   appendLine()
-  renderHResultMapping()
+  if (helper.hresults) renderHResultMapping()
   if (helper.envelopeEntry != null) region("        ", "helper:NugetErrorNative.exported") {
     renderExportedExceptionMapping(helper)
   }
@@ -440,9 +444,9 @@ private val HRESULT_EXCEPTIONS: List<Pair<List<String>, String>> = listOf(
  * it hands back whatever exception the thread's restricted error info holds when the code matches,
  * an object that belongs to some earlier failure. The Kotlin type and trace travel in `Data`.
  *
- * It names no WinRT type, so every module renders it outside every region: the floor maps a WinRT
- * failure too, and both producers of a superset module render the same text (ADR-246 decision 2).
- * Only a `kotlin-winrt` module's Kotlin half ever sends the key.
+ * Only a module that sees `kotlin-winrt` sends the key, so only it renders the table
+ * ([CirErrorHelper.hresults]). It names no WinRT type, so it sits outside every region: the floor
+ * maps a WinRT failure too, and every producer of the package renders the same text.
  */
 private fun StringBuilder.renderHResultMapping() {
   val key: String = KotlinWinRTContract.HRESULT_KEY

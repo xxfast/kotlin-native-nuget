@@ -368,8 +368,8 @@ Why a table and not CsWinRT's lookup: both generations consult the thread's rest
 
 Decisions:
 - The default arm is `COMException` with Kotlin's message, the code kept in `HResult`.
-- The helper names no WinRT type, so it renders in every module's `Interop.cs` outside every region, about 45 lines, and the plain `net10.0` floor maps a WinRT failure too. This supersedes the ungated `Marshal.GetExceptionForHR` fallback the design asked for, and both producers of a superset module render the same text (ADR-246 decision 2). The ADR-246 conflict that kept the floor generic is gone, and so is the CsWinRT 3.0 branch.
-- The helper lives in generated code, not in the `Kotlin.Native.Interop` contract package. Moving it to one arm in `KotlinException.CreateMapped` is an open decision for the maintainer (ROADMAP).
+- The helper names no WinRT type, so it renders outside every region, about 45 lines, and the plain `net10.0` floor maps a WinRT failure too. This supersedes the ungated `Marshal.GetExceptionForHR` fallback the design asked for, and both producers of a superset module render the same text (ADR-246 decision 2). The ADR-246 conflict that kept the floor generic is gone, and so is the CsWinRT 3.0 branch.
+- The helper lives in generated code, not in the `Kotlin.Native.Interop` contract package, and since 2026-12-23 only a module that sees `kotlin-winrt` renders it (see the amendment).
 - An enum's C# erased rows render only where a bound member names it, so `Any` carries a `kotlin-winrt` enum only there; an unbound enum's C# rows are dropped by a post-pass while its Kotlin box and unbox exports still emit.
 - A value class over a `kotlin-winrt` enum unwraps its struct to the enum and casts it, since the CsWinRT enum has no `AbiValue` property. **Compile-proven** at property, parameter, return, nullable and list positions; no runtime row.
 - Bit 31 of a flags enum survives `Any`, a list and a `Flow` (verified).
@@ -526,3 +526,9 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   themselves and gated. A class C# seals (`MediaSource`), an enum, a struct and a delegate can't be a
   C# constraint (CS0701), so that bound is dropped with `INFO_DROPPED_BOUND`
   (`Tier1WinRTGenericBoundTest`).
+- **Who renders the `HRESULT` table.** Every module carried its 45 lines, though only a module that
+  sees `kotlin-winrt` ever sends the key. The table renders where the plugin found it on some target
+  (`nuget.winrtSuperset`, which every target of the module gets), so all producers of a package still
+  agree and a library without WinRT has none of it. That settles the open question of moving it to
+  `KotlinException.CreateMapped`: the contract package stays free of WinRT codes
+  (`Tier1WinRTEnumTest`).

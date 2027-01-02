@@ -311,12 +311,11 @@ class Tier1WinRTEnumTest {
   }
 
   /**
-   * ADR-246 decision 2: the option `nuget.winrtSuperset` alone changes only markers, so the
-   * mapping renders the same in the Linux producer of a superset module and in a module with no
-   * option at all; only the Kotlin arm that keys the failure needs `kotlin-winrt`.
+   * The Linux producer of a superset module renders the mapping its Windows one does; only the
+   * Kotlin arm that keys the failure needs `kotlin-winrt`. A module without WinRT has neither.
    */
   @Test
-  fun `every producer renders the same mapping`() {
+  fun `every producer of a superset module renders the mapping and no other module does`() {
     val linux: Tier1Result = Tier1Harness.run(
       sources = mapOf(
         "Fixture.kt" to "package tier1.winrtfloor\n\nfun title(): String = \"Mylo\"\n",
@@ -332,7 +331,7 @@ class Tier1WinRTEnumTest {
       ),
       libraries = listOf(Tier1Classpath.kotlinxCoroutinesCore),
     )
-    assertTrue("Exception? MapHResult(" in plain.generatedCSharp, "expected the plain mapping")
+    assertTrue("HResult" !in plain.generatedCSharp, "expected no HRESULT table without WinRT")
   }
 
   /**
