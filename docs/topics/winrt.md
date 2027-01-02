@@ -350,7 +350,12 @@ by value. `null!` at a non-null position throws `ArgumentNullException` before a
 Kotlin.
 
 Each side owns its own reference. Disposing the Kotlin `Clip` releases Kotlin's hold and never
-closes the shared `MediaSource`.
+closes the shared `MediaSource`: C# can go on playing it after both collectors have run.
+
+`Dispose()` on the WinRT object itself is different. It's WinRT's own `Close`, and there's one
+object, so C# closing the `MediaSource` closes it for Kotlin too. Kotlin then reads its `state` as
+`Closed` and its `reset()` throws. Dispose the source when nothing on either side needs it any more,
+or leave it to the collectors.
 
 If Kotlin has already closed a WinRT object and hands it to C# (a returned or `Result` value, a
 `suspend` result, a `Flow` element, a collection element or `Any`), the call fails in C# with
@@ -360,6 +365,43 @@ several WinRT payloads releases the ones it already took when a later payload ca
 A `Flow` of WinRT objects holds each queued element until you read it. Disposing the enumerator
 drops an element it queued but never handed out, so an unread object is not kept alive by a
 disposed enumerator.
+
+## Playing an authenticated stream
+
+A library can keep the credential and the certificate exception in Kotlin, and give C# a source
+that plays anywhere a `MediaSource` does. Every request the player makes goes out on Kotlin's
+`HttpClient`: manifests, nested playlists, keys and segments, for HLS and DASH.
+
+```kotlin
+suspend fun open(url: String, header: String, value: String): Clip {
+  val filter = HttpBaseProtocolFilter()
+  filter.ignoreUntrusted()
+  val client = HttpClient(filter)
+  client.defaultRequestHeaders!!.append(header, value)
+
+  val result = AdaptiveMediaSource.createFromUriAsync(Uri(url), client).await()
+  check(result.status == AdaptiveMediaSourceCreationStatus.Success) { "${result.status}" }
+  return Clip(MediaSource.createFromAdaptiveMediaSource(result.mediaSource!!))
+}
+
+// `kotlin-winrt` 0.1.0 can't `add` an enum to a WinRT list, so append the raw value.
+private fun HttpBaseProtocolFilter.ignoreUntrusted() {
+  val errors = ignorableServerCertificateErrors as IWinRTObject
+  (errors.nativeObject as WinRTVectorReference)
+    .append(RawAddress(ChainValidationResult.Untrusted.abiValue.toLong()))
+}
+```
+
+```C#
+using Clip clip = await Library.OpenAsync(url, "X-Session", token, cancellationToken);
+mediaPlayer.Source = clip.Source;   // Windows.Media.Core.MediaSource
+```
+
+- The plain `ignorableServerCertificateErrors.add(...)` throws `E_INVALIDARG` in `kotlin-winrt`
+  0.1.0 ([kotlin-winrt#31](https://github.com/compose-fluent/kotlin-winrt/issues/31)). Go back to it
+  once you build against a release with the fix.
+- Windows remembers an accepted certificate for the whole process. Once one filter ignores
+  `Untrusted` for a host and port, every WinRT client in that process accepts it there.
 
 ## Interfaces
 
@@ -471,8 +513,4 @@ Limits:
 - A member over a Windows SDK type that a C# projection lacks skips; see [Types your C# cannot name](#types-your-c-cannot-name) for the two reasons and their limits.
 - A projection substituted by an included build under another name yields unnamed types, so every
   member using one skips with `SKIPPED_WINRT_UNNAMED_TYPE`.
-- Adding an ignorable certificate error to `HttpBaseProtocolFilter` from Kotlin fails with
-  `E_INVALIDARG` in `kotlin-winrt` 0.1.0
-  ([kotlin-winrt#31](https://github.com/compose-fluent/kotlin-winrt/issues/31)), so a self-signed
-  HTTPS source cannot be built in Kotlin yet.
 - `win-x64` is the only Windows target. Kotlin/Native has no Windows arm64 target.
