@@ -481,3 +481,11 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   its exceptions bare, so a library class called `TimeoutException` or `COMException` in the root
   package captured the name and `Interop.cs` stopped compiling. 0.10.0 packed that library. Every arm
   is `global::System.` now (`Tier1HResultNamesakeTest`).
+- **`flowOn(Dispatchers.Default)` ran 64 items ahead.** #631 dispatches every coroutine launched
+  for C# through a wrapper that forgets each task, so an idle worker can't keep a finished call's
+  arguments. The wrapper wasn't equal to `Dispatchers.Default`, so a library's
+  `flowOn(Dispatchers.Default)` took the operator's buffered path and broke the one-unread-item
+  rule (ADR-207), in every package. It equals the dispatcher it wraps now, which is the comparison
+  `flowOn` makes (**verified** on kotlinx.coroutines 1.10.2 and Kotlin 2.4.20). A
+  `flowOn(Dispatchers.Default + CoroutineName("..."))` compares the other way round and still
+  buffers (`CollectForCSharpTest`, `LaunchKeptTaskTest`).

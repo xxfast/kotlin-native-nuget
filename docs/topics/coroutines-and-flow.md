@@ -1068,7 +1068,9 @@ A slow `await foreach` body slows the Kotlin producer, as a slow `collect` would
 sits unread on the C# side, and the flow body parks inside the next `emit`, so a side effect placed
 before that `emit` runs one item ahead of what your loop has seen. A cancel or `break` hands out at
 most that one buffered item. There is no C# prefetch setting; call `buffer(n)` on the Kotlin flow
-if you want a larger lead.
+if you want a larger lead. A `flowOn` that switches to another dispatcher buffers 64 items by itself, as it
+does for a Kotlin collector; `flowOn(Dispatchers.Default)` doesn't, because that is where C#'s
+collections already run.
 
 ```C#
 await foreach (var treat in conveyor.Belt)

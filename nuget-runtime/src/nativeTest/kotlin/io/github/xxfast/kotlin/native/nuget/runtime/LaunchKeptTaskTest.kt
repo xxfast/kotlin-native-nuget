@@ -38,6 +38,15 @@ private val keptTaskCallback =
     userData!!.asStableRef<LaunchResultHolder>().get().calls++
   }
 
+private val keptItemCallback =
+  staticCFunction<COpaquePointer?, Byte, COpaquePointer?, Unit> { _, _, userData ->
+    userData!!.asStableRef<LaunchResultHolder>().get().calls++
+  }
+
+private val keptCompleteCallback = staticCFunction<COpaquePointer?, Unit> { _ -> }
+
+private val keptErrorCallback = staticCFunction<COpaquePointer?, COpaquePointer?, Unit> { _, _ -> }
+
 /**
  * Runs on `Dispatchers.Default` and keeps every task it was handed. A `Dispatchers.Default` worker
  * on Linux and Windows keeps one: the task its reusable task-queue continuation was last resumed
@@ -120,5 +129,43 @@ class LaunchKeptTaskTest {
 
     assertTrue(dispatcher.kept.isNotEmpty(), "the dispatcher kept no task: the test proves nothing")
     assertNull(argument.get(), "a kept task still reaches the cancelled call's argument")
+  }
+
+  // The same guard for a collection, whose flow reads the argument between two suspensions.
+  private fun collectAndFinish(dispatcher: CoroutineDispatcher): WeakReference<Any> {
+    val argument = Any()
+    val holder = LaunchResultHolder()
+    val holderRef: StableRef<LaunchResultHolder> = StableRef.create(holder)
+
+    val jobHandle: COpaquePointer = collectForCSharp(
+      scope = CoroutineScope(dispatcher),
+      onNextPtr = keptItemCallback,
+      onCompletePtr = keptCompleteCallback,
+      onErrorPtr = keptErrorCallback,
+      userData = holderRef.asCPointer(),
+      mappedType = ::nugetStdlibMappedType,
+    ) { emit ->
+      yield()
+      check(argument.hashCode() == argument.hashCode())
+      emit(null)
+      yield()
+    }
+
+    runBlocking { jobHandle.asStableRef<Job>().get().join() }
+    assertEquals(1, holder.calls)
+    NugetHandles.release(jobHandle)
+    holderRef.dispose()
+    return WeakReference(argument)
+  }
+
+  @Test
+  fun `a task the dispatcher keeps does not keep a finished collection's argument`() {
+    val dispatcher = KeepingDispatcher()
+
+    val argument: WeakReference<Any> = collectAndFinish(dispatcher)
+    GC.collect()
+
+    assertTrue(dispatcher.kept.isNotEmpty(), "the dispatcher kept no task: the test proves nothing")
+    assertNull(argument.get(), "a kept task still reaches the finished collection's argument")
   }
 }

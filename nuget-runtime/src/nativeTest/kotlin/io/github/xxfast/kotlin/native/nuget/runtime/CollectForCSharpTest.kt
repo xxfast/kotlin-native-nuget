@@ -19,7 +19,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -155,6 +158,46 @@ class CollectForCSharpTest {
     assertEquals(listOf(0, 1, 2), holder.items.map { it!!.asStableRef<Any>().get() })
     assertEquals(1, holder.completes)
     holder.items.forEach { NugetHandles.release(it!!) }
+    NugetHandles.release(jobHandle)
+    holderRef.dispose()
+    assertEquals(live, NugetHandles.live.value)
+  }
+
+  /**
+   * `flowOn` with the dispatcher the collection already runs on collects in place. A collection
+   * whose dispatcher it doesn't recognise goes through a 64-element channel instead, and the flow
+   * body runs that far ahead of the reader.
+   */
+  @Test
+  fun `flowOn the scope's own dispatcher does not run ahead of the reader`() {
+    val live: Long = NugetHandles.live.value
+    val holder = CollectHolder()
+    val holderRef: StableRef<CollectHolder> = StableRef.create(holder)
+    val produced = AtomicInt(0)
+    val kibble: Flow<Int> = flow {
+      repeat(100) { index ->
+        produced.incrementAndGet()
+        emit(index)
+      }
+    }.flowOn(Dispatchers.Default)
+
+    val jobHandle: COpaquePointer = collectForCSharp(
+      scope = CoroutineScope(SupervisorJob()),
+      onNextPtr = onNextCallback,
+      onCompletePtr = onCompleteCallback,
+      onErrorPtr = onErrorCallback,
+      userData = holderRef.asCPointer(),
+      mappedType = ::nugetStdlibMappedType,
+    ) { emit -> kibble.collect { value -> emit(NugetHandles.retain(value as Any)) } }
+
+    awaitCalls(holder, 1)
+    settle()
+    assertEquals(2, produced.value)
+
+    val job: Job = jobHandle.asStableRef<Job>().get()
+    job.cancel()
+    runBlocking { withTimeout(10_000) { job.join() } }
+    holder.items.filterNotNull().forEach { NugetHandles.release(it) }
     NugetHandles.release(jobHandle)
     holderRef.dispose()
     assertEquals(live, NugetHandles.live.value)
