@@ -207,6 +207,7 @@ internal fun translate(
       exportMarkers = context.exportMarkers,
       symbols = context.symbols,
       winrtNames = context.winrtNames,
+      winrtSuperset = context.winrtSuperset,
       winrtProjections = context.winrtProjections,
     ),
   )

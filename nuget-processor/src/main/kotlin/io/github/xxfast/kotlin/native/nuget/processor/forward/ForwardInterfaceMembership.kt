@@ -271,22 +271,18 @@ private fun sameType(a: KSType?, b: KSType?): Boolean {
  * `ForwardCallablePlanner.interfaceEntries` assigns (ADR-090 amendment: a per-interface counter in
  * `getAllFunctions()` order), so a declaration route can map a plan back to its member.
  */
-internal fun KSClassDeclaration.interfaceMethodSymbols():
-    List<Pair<String, KSFunctionDeclaration>> {
+internal fun KSClassDeclaration.interfaceMethodSymbols(
+  classifier: ForwardBridgeTypeClassifier,
+): List<Pair<String, KSFunctionDeclaration>> {
   val owner: String = qualifiedName?.asString() ?: return emptyList()
-  val occurrences: MutableMap<String, Int> = mutableMapOf()
-  return getAllFunctions()
+  val methods: List<KSFunctionDeclaration> = getAllFunctions()
     .filter { method -> method.getVisibility() == Visibility.PUBLIC }
     .filter { method -> !method.isCompilerOwnedMember(this) }
     // ADR-238: a member extension property's accessors, numbered as the planner numbers them.
     .plus(forwardMemberExtensionAccessors(flow = false).asSequence())
-    .map { method ->
-      val name: String = method.simpleName.asString()
-      val occurrence: Int = occurrences.merge(name, 1, Int::plus)!!
-      val suffix: String = if (occurrence == 1) "" else "_$occurrence"
-      "$owner.$name$suffix" to method
-    }
     .toList()
+  return classifier.overloadSuffixes(methods)
+    .map { (method, suffix) -> "$owner.${method.simpleName.asString()}$suffix" to method }
 }
 
 /** Null (no placement known) keeps the member, the pre-hierarchy behaviour. */

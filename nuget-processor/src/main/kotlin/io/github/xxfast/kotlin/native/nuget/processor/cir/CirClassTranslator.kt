@@ -3538,8 +3538,8 @@ internal fun translateSealedClass(
     )
   }
 
-  val subclasses: List<CirSealedSubclass> = cls.getSealedSubclasses()
-    .map { subclass ->
+  val subclasses: List<CirSealedSubclass> = classifier.sealedArms(cls)
+    .map { (number, subclass) ->
       val subName: String = subclass.simpleName.asString()
       val subPrefix: String = "${prefix}_${subName.lowercase()}"
       // ADR-157: an enum arm is a BOX. Its own members belong to `{Enum}Extensions` (ADR-006) and
@@ -3552,8 +3552,9 @@ internal fun translateSealedClass(
         ).genericArmOf(cls, subclass, baseTypeParameters, classifier, logger, context).let { box ->
           // ADR-175: the box owns no member, but it inherits the base's async ones, so it takes the
           // base-owned scope's cleanup and the `DisposeAsync` body like every other arm.
-          if (baseScopeOwner == null) box
+          if (baseScopeOwner == null) box.copy(number = number)
           else box.copy(
+            number = number,
             hasSuspendMethods = true,
             ownsScope = false,
             overridesDisposeAsync = armsOverrideDisposeAsync,
@@ -3841,8 +3842,8 @@ internal fun translateSealedClass(
         // ADR-134: the arm is an owner in its own right (`Purr.On.Trace`).
         nestedDeclarations = nestedOf(subclass),
       ).genericArmOf(cls, subclass, baseTypeParameters, classifier, logger, context)
+        .copy(number = number)
     }
-    .toList()
 
   // ADR-199: an intermediate sealed arm is a generic sealed hierarchy of its own, on this holder.
   val intermediates: List<CirSealedClass> = if (baseTypeParameters.isEmpty()) {
@@ -4696,7 +4697,7 @@ internal fun translateInterface(
       }
   }
   val methodPlacements: Map<String, ForwardInterfaceMemberPlacement> =
-    iface.interfaceMethodSymbols().associate { (symbol, method) ->
+    iface.interfaceMethodSymbols(classifier).associate { (symbol, method) ->
       symbol to hierarchy.placement(method)
     }
   val propertyPlacements: Map<String, ForwardInterfaceMemberPlacement> = iface.getAllPlainProperties()
@@ -4759,7 +4760,7 @@ internal fun translateInterface(
   val methods: List<CirInterfaceMethod> =
     plannedMethods + typeParameterMethods(iface, typeParamNames, plannedMethods)
 
-  val declarations: Map<String, KSDeclaration> = iface.interfaceMethodSymbols().toMap() +
+  val declarations: Map<String, KSDeclaration> = iface.interfaceMethodSymbols(classifier).toMap() +
       iface.getAllPlainProperties().associateBy { prop -> "$qualified.${prop.simpleName.asString()}" }
   emitInterfaceNameCollisions(interfaceName, iface, propertyPlans, methodPlans, declarations, logger)
   // Interface super-interfaces: the same CS0102-family guard across the base list. A declared
@@ -4828,9 +4829,8 @@ internal fun translateInterface(
   // the classifier spells that arm at any other position, in the Kotlin `get_type` export's order.
   val discriminator: CirInterfaceDiscriminator? =
     if (context != null && iface.isSealedInterfaceOverDeclaredArms(exportedTypes)) {
-      val arms: List<String> = iface
-        .getSealedSubclasses()
-        .map { arm ->
+      val arms: Map<Int, String> = classifier.sealedArms(iface)
+        .mapValues { (_, arm) ->
           val handle: BridgeType.ObjectHandle? =
             classifier.classify(arm.asStarProjectedType()) as? BridgeType.ObjectHandle
           checkNotNull(handle) {
@@ -4839,7 +4839,6 @@ internal fun translateInterface(
           }
           handle.csharpType
         }
-        .toList()
       CirInterfaceDiscriminator(context.libraryName, iface.nativePrefix(context.symbols), arms)
     } else {
       null

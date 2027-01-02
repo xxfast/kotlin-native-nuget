@@ -11,6 +11,7 @@ import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeArgument
 import com.google.devtools.ksp.symbol.KSTypeParameter
+import com.google.devtools.ksp.symbol.KSTypeReference
 import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Variance
@@ -61,6 +62,8 @@ internal data class ForwardBridgeTypeContext(
    *  Kotlin FQN. Null for every module that does not resolve `kotlin-winrt`, which then recognises
    *  no WinRT type at all: its output is what it was before slice 4. */
   val winrtNames: Map<String, WinRTName>? = null,
+  /** ADR-246: `nuget.winrtSuperset`, on for every target of a module that has a name table on one. */
+  val winrtSuperset: Boolean = false,
   /** ADR-246 decision 6: the WinRT namespaces whose C# projection package the build declares
    *  (`nuget.winrtProjections`), each spelled like a Windows SDK type. Empty declares none. */
   val winrtProjections: Set<String> = emptySet(),
@@ -812,6 +815,57 @@ internal class ForwardBridgeTypeClassifier(
     is BridgeType.AsyncCallback, is BridgeType.FlowSource, is BridgeType.ReturnedLambda,
     is BridgeType.SpecializedProtocol, is BridgeType.RawKSType, is BridgeType.Unsupported,
     is BridgeType.RawCollection, is BridgeType.TypeParameter -> false
+  }
+
+  /**
+   * Whether [function]'s signature names a `kotlin-winrt` type, at any depth: only a Windows
+   * producer compiles such a declaration.
+   */
+  fun namesWinRT(function: KSFunctionDeclaration): Boolean {
+    if (context.winrtNames == null) return false
+    val signature: List<KSTypeReference> =
+      listOfNotNull(function.extensionReceiver, function.returnType) +
+        function.parameters.map { parameter -> parameter.type } +
+        function.typeParameters.flatMap { parameter -> parameter.bounds }
+    val seen: MutableSet<KSDeclaration> = mutableSetOf()
+    return signature.any { reference -> namesWinRT(reference.resolve(), seen) }
+  }
+
+  /**
+   * ADR-009 and ADR-204: the arms of [sealed] under the number its `_get_type` export answers and
+   * the C# `FromHandle` switches on: each one's position. ADR-246: in a `kotlin-winrt` module it is
+   * the hash of the arm's name instead, so an arm only the Windows producer has moves no other
+   * arm's number. The native library and the C# compute it from the same name.
+   */
+  fun sealedArms(sealed: KSClassDeclaration): Map<Int, KSClassDeclaration> {
+    val arms: List<KSClassDeclaration> = sealed.getSealedSubclasses().toList()
+    val numbered: Map<Int, KSClassDeclaration> = arms.withIndex().associate { (index, arm) ->
+      val name: String? = arm.qualifiedName?.asString()
+      (if (context.winrtSuperset && name != null) name.hashCode() else index) to arm
+    }
+    check(numbered.size == arms.size) {
+      "Two arms of ${sealed.qualifiedName?.asString()} share a name hash; rename one of them"
+    }
+    return numbered
+  }
+
+  private fun namesWinRT(type: KSType, seen: MutableSet<KSDeclaration>): Boolean {
+    val expanded: KSType = type.expandAliases()
+    val inArguments: Boolean = expanded.arguments
+      .any { argument -> argument.type?.resolve()?.let { namesWinRT(it, seen) } == true }
+    if (inArguments) return true
+    val declaration: KSDeclaration = expanded.declaration
+    if (!seen.add(declaration)) return false
+    if (declaration is KSTypeParameter) {
+      return declaration.bounds.any { bound -> namesWinRT(bound.resolve(), seen) }
+    }
+    val cls: KSClassDeclaration = declaration as? KSClassDeclaration ?: return false
+    val projected: Boolean = context.winrtNames?.containsKey(cls.qualifiedName?.asString()) == true ||
+      cls.winrtSignature() != null || cls.isProjectedDelegate()
+    if (projected) return true
+    val bounds: Sequence<KSTypeReference> =
+      cls.typeParameters.asSequence().flatMap { parameter -> parameter.bounds }
+    return (bounds + cls.superTypes).any { reference -> namesWinRT(reference.resolve(), seen) }
   }
 
   /**

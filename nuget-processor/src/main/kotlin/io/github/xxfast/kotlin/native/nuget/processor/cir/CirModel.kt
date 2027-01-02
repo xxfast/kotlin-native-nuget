@@ -154,12 +154,12 @@ internal data class CirInterface(
 
 /**
  * ADR-204: the discriminator a sealed interface over declared arms carries. [arms] are the C#
- * spellings of the arm classes, in the Kotlin `get_type` export's own order.
+ * spellings of the arm classes, under the number the Kotlin `get_type` export answers for each.
  */
 internal data class CirInterfaceDiscriminator(
   val libraryName: String,
   val nativePrefix: String,
-  val arms: List<String>,
+  val arms: Map<Int, String>,
 )
 
 internal data class CirInterfaceProperty(
@@ -588,6 +588,8 @@ internal data class CirSealedClass(
 ) : CirDeclaration
 
 internal data class CirSealedSubclass(
+  /** What the Kotlin `get_type` export answers for this arm; its position when null. */
+  val number: Int? = null,
   // ADR-241: as [CirClass.isException].
   val isException: Boolean = false,
   val name: String,

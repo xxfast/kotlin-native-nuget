@@ -188,3 +188,16 @@ Each entry is a defect in the merged slices, with the test that now holds it.
     its bare name.
   - A static `Flow` property's closing braces, and `KotlinMutableStateFlow.Create` over the bridge
     machinery that had gone.
+- **Numbers that every producer shares** (`Tier1SharedAbiStagingTest`). Two of them counted
+  declarations only Windows has, so adding one renamed or renumbered what the others export:
+  - Overloads. `actual class Deck` with `play(source: MediaSource)` above `play(name: String)` gave
+    the shared overload `deck_play_2` on Windows and `deck_play` everywhere else, and the pack
+    failed on the first extern. A namesake that names a WinRT type is numbered after every one that
+    names none. Declaration order still decides the rest.
+  - Sealed arms. `_get_type` answered an arm's position, so a Windows-only arm moved every arm that
+    sorts after it. In a `kotlin-winrt` module the number is the hash of the arm's qualified
+    name, on every target. Other modules keep the position.
+- **A nested type or an arm only Windows has.** Only namespace-level declarations had a region, so
+  `class Reel` added inside a shared `class Deck` put its disposal on the region of `Deck` and
+  itself nowhere. Each nested type and arm has its own region now, with its `Factories` row and its
+  `FromHandle` row under the same rule (`Tier1SharedAbiStagingTest`).

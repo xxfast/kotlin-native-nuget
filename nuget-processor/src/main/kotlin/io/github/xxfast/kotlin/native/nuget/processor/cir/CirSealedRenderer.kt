@@ -21,7 +21,7 @@ internal fun StringBuilder.renderSealedClass(sealed: CirSealedClass) {
 
   sealed.subclasses.filterNot { it.isNested }.forEach { subclass ->
     appendLine()
-    append(sealedSubclassBlock(sealed, subclass).outdentToNamespaceLevel())
+    armRegion("    ", subclass, sealedSubclassBlock(sealed, subclass).outdentToNamespaceLevel())
   }
 }
 
@@ -131,7 +131,7 @@ internal fun StringBuilder.renderSealedBase(sealed: CirSealedClass) {
   (sealed.asyncMembers + sealed.flowMembers).forEach { member -> renderMember(member, sealed.name) }
 
   sealed.subclasses.filter { it.isNested && !generic }.forEach { subclass ->
-    append(sealedSubclassBlock(sealed, subclass))
+    armRegion("        ", subclass, sealedSubclassBlock(sealed, subclass))
   }
 
   sealed.exceptionBackingName?.let { name -> renderSealedExceptionBacking(sealed, name) }
@@ -182,7 +182,9 @@ internal fun StringBuilder.renderSealedBase(sealed: CirSealedClass) {
   for ((index, subclass) in sealed.subclasses.withIndex()) {
     val constructed: String =
       subclass.fromHandle ?: "new ${subclass.constructedName()}(handle, out _)"
-    appendLine("                $index => $constructed,")
+    region("                ", subclass.regionKey()) {
+      appendLine("                ${subclass.number ?: index} => $constructed,")
+    }
   }
 
   appendLine("                _ => throw new InvalidOperationException(\"Unknown sealed class type\")")

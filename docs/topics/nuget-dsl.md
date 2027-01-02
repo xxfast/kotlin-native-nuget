@@ -428,7 +428,7 @@ What a consumer sees:
 Limits today:
 
 - Every host that builds the package has to declare `mingwX64`, and disable its link task where the binary arrives through `prebuiltRuntimes`. A host without the target generates no markers, so its output can't be compared and `nugetStageInterop` says so.
-- A declaration that names a `kotlin-winrt` type gates on its own, even inside a class every target exports, and even when `mingwX64` is the only target. A Windows-only member with no WinRT type inside a class every target exports still fails the pack.
+- A declaration that names a `kotlin-winrt` type gates on its own, even inside a class every target exports, and even when `mingwX64` is the only target. So does a class, a nested type or a sealed arm that only `mingwX64` declares, whatever it names. A Windows-only member with no WinRT type inside a class every target exports still fails the pack.
 - The API is experimental and outside the stability guarantee.
 
 When something is gated, `nugetCompileInterop` also compiles the staged C# for `net10.0-windows10.0.<build>.0` and `net10.0-windows10.0.26100.1` (CsWinRT 3.0 preview). If the preview packages of the CsWinRT 3.0 branch cannot be restored, for example offline, that branch is skipped with a warning unless `strictCompileCheck` is on.
