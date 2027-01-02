@@ -60,9 +60,9 @@ Release commits are titled `Prepare for release <version>`.
 ## Pull requests
 
 Open it **ready for review** once it's verified and nothing is still open. A code change is verified
-when `scripts/verify.sh` is green on the branch; a docs-only change needs no build. Open a **draft**
-only while something is open: it only compiles, a question needs an answer, or it's exploratory.
-Promote it once that's settled.
+when `scripts/verify.sh` is green on the branch; a docs-only change needs no build, only
+`scripts/verify-docs.sh`. Open a **draft** only while something is open: it only compiles, a question
+needs an answer, or it's exploratory. Promote it once that's settled.
 
 Keep the body short. A few sentences and a code example, not an essay. The reviewer can read the diff;
 the body exists to say what the diff cannot.
@@ -175,10 +175,14 @@ A feature is not done until these are updated:
   direction glyph (`→` Kotlin to C#, `←` C# to Kotlin, `⇄` both, `⇸` no C# projection) and a Docs
   link to the owning topic. Notes is one clause of at most 200 characters: what the consumer gets
   and the one thing that differs from naive expectation. How-to lives in the topic page, why lives
-  in the ADR, and the page links neither ADRs nor history. `scripts/verify-features.sh` enforces it
-  and the Docs CI runs it.
+  in the ADR, and the page links neither ADRs nor history. `scripts/verify-features.sh` enforces it.
+  `scripts/verify.sh` and the Docs CI both run it.
 - [docs/adr/README.md](docs/adr/README.md): the ADR's index line, and its number on the mapping's
   line under **By mapping**, the maintainer record of which decisions shaped each row
+
+Run `scripts/verify-docs.sh` before you push anything under `docs/`. It's the Writerside build the Docs
+CI runs, it takes about a minute, and `scripts/verify.sh` doesn't include it because it needs Docker
+(`colima start --memory 8` on a Mac).
 
 Every snippet must be lifted from output that actually compiles: the generated `Interop.cs`, the
 reverse output under `build/nuget-interop/`, `test-library/`, or `IntegrationTests/`. Do not write one

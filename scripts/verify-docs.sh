@@ -34,7 +34,10 @@ OUT="$(mktemp -d "$HOME/.cache/verify-docs.XXXXXX")"
 trap 'rm -rf "$OUT"' EXIT
 
 echo "==> Building Writerside instance $INSTANCE with $IMAGE"
-docker run --rm \
+# The image is amd64 only. Under Rosetta on Apple silicon the JVM cannot run its spawn helper, and the
+# builder dies before it reads a page. vfork needs no helper.
+docker run --rm --platform linux/amd64 \
+  -e JAVA_TOOL_OPTIONS=-Djdk.lang.Process.launchMechanism=VFORK \
   -v "$ROOT":/opt/sources \
   -v "$OUT":/opt/out \
   "$IMAGE" \
