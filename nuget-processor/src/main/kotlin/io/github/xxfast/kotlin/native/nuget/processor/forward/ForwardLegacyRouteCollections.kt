@@ -2070,13 +2070,6 @@ internal class ForwardLegacyNames(
   val preludeFailure: String = if (csharp) "preludeFailure" else mint("preludeFailure")
 }
 
-/** [ForwardLegacyNames] for a member's declared parameters, in the Kotlin export's spelling. */
-internal fun legacyKotlinNames(
-  parameters: List<KSValueParameter>,
-  shapes: List<ForwardLegacyParameterShape>,
-): ForwardLegacyNames =
-  ForwardLegacyNames(parameters.map { parameter -> parameter.name?.asString() ?: "_" }, shapes)
-
 /**
  * ADR-114 alternative 1: the eager Kotlin copy. Emitted *before* `scope.launch`, so the wire
  * container has been copied out by the time the export returns and the C# side's `finally`-dispose
@@ -2244,13 +2237,15 @@ private fun ForwardLegacyNames.legacyPresence(index: Int, parameter: String): St
 internal fun ForwardLegacyNames.legacyInvocation(
   target: String,
   parameters: List<String>,
+  // The declared names of the arguments, for ADR-164's named calls: a slot may have moved off one.
+  labels: List<String>,
   // ADR-238: the leading slots that are not arguments (an extension receiver the target reads).
   from: Int = 0,
 ): String {
   val arguments: List<ForwardDispatchArgument> = parameters.mapIndexedNotNull { index, parameter ->
     if (index < from) return@mapIndexedNotNull null
     ForwardDispatchArgument(
-      label = parameter,
+      label = labels[index - from],
       defaulted = shapes[index].isLegacyDefaulted,
       // The slot is declared through KotlinPoet, which backticks a keyword name; so is this.
       value = legacyArgument(index, parameter.kotlinIdentifier()),

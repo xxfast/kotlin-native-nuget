@@ -254,6 +254,29 @@ internal fun freshName(base: String, taken: Set<String>): String {
   return candidate
 }
 
+/** The root packages of the qualified names the generator itself spells in an export's body. */
+private val GENERATED_ROOT_PACKAGES: Set<String> = setOf("io", "kotlin", "kotlinx")
+
+/**
+ * The Kotlin export slots that have to move, by their old name. A parameter named like a root
+ * package takes the name over for the whole export, so `windows.foundation.Uri` in the body stops
+ * resolving once a slot is called `windows`, and Kotlin has no `global::` to say which one is
+ * meant. Each moves one `_` along, past every name in [taken].
+ *
+ * Only the Kotlin export needs it, and only there is it free: an export's parameters are private
+ * and its ABI is positional. A named argument keeps the declared name.
+ */
+internal fun List<String>.movedOffPackages(
+  taken: Set<String>,
+  isPackage: (String) -> Boolean,
+): Map<String, String> =
+  filter { name -> name in GENERATED_ROOT_PACKAGES || isPackage(name) }
+    .associateWith { name -> freshName("${name}_", taken) }
+
+/** Whether this text holds a qualified name that starts at the root package [name]. */
+internal fun String.spellsPackage(name: String): Boolean =
+  Regex("""(?<![\w.])${Regex.escape(name)}\.\w""").containsMatchIn(this)
+
 /**
  * The C# spelling of a Kotlin parameter name, at both its declaration and every use site. Two
  * render-time rules, kept in one function so they cannot disagree (a name can only ever hit one of

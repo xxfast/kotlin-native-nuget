@@ -11,6 +11,7 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeParameter
+import com.google.devtools.ksp.symbol.KSTypeReference
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Visibility
 import com.squareup.kotlinpoet.ClassName
@@ -55,7 +56,6 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.isLegacyNullableSl
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyPrelude
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardLegacyNames
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyCallbackReleased
-import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyKotlinNames
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyParameterShapes
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedParameter
 import io.github.xxfast.kotlin.native.nuget.processor.forward.forwardSuperClass
@@ -64,6 +64,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedRetur
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyReturnShape
 import io.github.xxfast.kotlin.native.nuget.processor.toCName
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
+import io.github.xxfast.kotlin.native.nuget.processor.movedOffPackages
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticSuspendMember
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticSuspendOwner
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticSuspendReceiver
@@ -234,11 +235,7 @@ private fun FileSpec.Builder.addStaticSuspendExport(
     freshName(if (shaped != null) "receiver" else "extensionReceiver", declaredNames.toSet())
   }
   val slotNames: List<String> = listOfNotNull(leading) + declaredNames
-  val names: ForwardLegacyNames = if (leadingShape == null) {
-    legacyKotlinNames(func.parameters, paramShapes)
-  } else {
-    ForwardLegacyNames(slotNames, listOf(leadingShape) + paramShapes)
-  }
+  val names = ForwardLegacyNames(slotNames, listOfNotNull(leadingShape) + paramShapes)
   // ADR-231: a returned flow takes its plain callbacks' keys back to C#, which releases them.
   names.handsCallbacksBack = qualifiedReturn in FLOW_TYPES + STATE_FLOW_TYPES
   val offset: Int = if (leadingShape == null) 0 else 1
@@ -303,6 +300,7 @@ private fun FileSpec.Builder.addStaticSuspendExport(
       names.legacyInvocation(
         "($extension).$member${func.legacyTypeArguments()}",
         slotNames,
+        func.legacyParameterLabels(),
         from = 1,
       ) +
       " }" + func.suspendResultUnwrap()
@@ -310,6 +308,7 @@ private fun FileSpec.Builder.addStaticSuspendExport(
     names.legacyInvocation(
       callee(receiverRead) + func.legacyTypeArguments(),
       slotNames,
+      func.legacyParameterLabels(),
       from = offset,
     ) + func.suspendResultUnwrap()
   }
@@ -426,11 +425,7 @@ internal fun FileSpec.Builder.addSuspendClassMethodExports(
       extensionShape?.let { freshName("receiver", declaredNames.toSet() + "handle") }
     val slotNames: List<String> = listOfNotNull(extensionSlot) + declaredNames
     val offset: Int = if (extensionShape == null) 0 else 1
-    val names: ForwardLegacyNames = if (extensionShape == null) {
-      legacyKotlinNames(method.parameters, paramShapes)
-    } else {
-      ForwardLegacyNames(slotNames, listOf(extensionShape) + paramShapes)
-    }
+    val names = ForwardLegacyNames(slotNames, listOfNotNull(extensionShape) + paramShapes)
     // ADR-231: a returned flow takes its plain callbacks' keys back to C#, which releases them.
     names.handsCallbacksBack = qualifiedReturn in FLOW_TYPES + STATE_FLOW_TYPES
     // ADR-219: the Flow route's trampoline (ADR-215): a trampolined own `T`, or a multi-bound
@@ -440,11 +435,14 @@ internal fun FileSpec.Builder.addSuspendClassMethodExports(
     names.trampolineVariables = trampoline?.ownerVariables.orEmpty()
     val member: String = "${methodName.kotlinIdentifier()}${method.legacyTypeArguments()}"
     // ADR-238: a member extension is called on its receiver inside the owner's scope.
+    val labels: List<String> = method.legacyParameterLabels()
     val invocation: String = if (extensionSlot == null) {
-      names.legacyInvocation("${names.obj}.$member", slotNames)
+      names.legacyInvocation("${names.obj}.$member", slotNames, labels)
     } else {
       val extension: String = names.legacyArgument(0, extensionSlot.kotlinIdentifier())
-      "${names.obj}.run { ${names.legacyInvocation("$extension.$member", slotNames, from = 1)} }"
+      val inScope: String =
+        names.legacyInvocation("$extension.$member", slotNames, labels, from = 1)
+      "${names.obj}.run { $inScope }"
     }
     val call: String = invocation + method.suspendResultUnwrap()
     val paramPrelude: String = names.legacyPrelude(slotNames)
@@ -471,7 +469,7 @@ internal fun FileSpec.Builder.addSuspendClassMethodExports(
     // ADR-122: so does a class/object/sealed parameter, as the borrowed handle C# already holds.
     method.parameters.forEachIndexed { index, param ->
       builder.addLegacySlots(
-        param.name?.asString() ?: "_", index + offset, paramShapes[index], names,
+        declaredNames[index], index + offset, paramShapes[index], names,
       ) { param.type.resolve().expandAliases().legacyScalarTypeName() }
     }
 
@@ -638,8 +636,37 @@ private fun List<ForwardLegacyParameterShape>.legacyCastsGenericBound(): Boolean
  * `legacyInvocation` / `legacyPrelude` read them under. The ADR-114 eager copy those emit before
  * `launch` is why the C# side may dispose a wire handle the moment this export returns.
  */
-internal fun KSFunctionDeclaration.legacyParameterNames(): List<String> =
+internal fun KSFunctionDeclaration.legacyParameterNames(): List<String> {
+  val labels: List<String> = legacyParameterLabels()
+  if (labels.isEmpty()) return labels
+  val packages: Set<String> = spelledRootPackages()
+  val moved: Map<String, String> =
+    labels.movedOffPackages(taken = labels.toSet()) { name -> name in packages }
+  return labels.map { name -> moved[name] ?: name }
+}
+
+/** The member's parameter names as declared, the spelling a named argument takes. */
+internal fun KSFunctionDeclaration.legacyParameterLabels(): List<String> =
   parameters.map { parameter -> parameter.name?.asString() ?: "_" }
+
+/** The root packages of the declarations a legacy export's body can spell for this member. */
+private fun KSFunctionDeclaration.spelledRootPackages(): Set<String> = buildSet {
+  add(packageName.asString().substringBefore('.'))
+  val types: List<KSTypeReference> =
+    parameters.map { parameter -> parameter.type } + listOfNotNull(extensionReceiver, returnType)
+  types.forEach { type -> addRootPackages(type.resolve()) }
+}
+
+private fun MutableSet<String>.addRootPackages(type: KSType) {
+  val expanded: KSType = type.expandAliases()
+  val declaration: KSDeclaration = expanded.declaration
+  add(declaration.packageName.asString().substringBefore('.'))
+  expanded.arguments.forEach { argument -> argument.type?.let { addRootPackages(it.resolve()) } }
+  // A value class crosses as its underlying, so the body spells that type too.
+  if (declaration !is KSClassDeclaration || Modifier.VALUE !in declaration.modifiers) return
+  declaration.primaryConstructor?.parameters
+    ?.forEach { underlying -> addRootPackages(underlying.type.resolve()) }
+}
 
 /**
  * [addParameters] with ADR-114's collection arm: the top-level suspend route spelled a collection
@@ -653,9 +680,10 @@ private fun FunSpec.Builder.addLegacySuspendParameters(
   // ADR-238: how many leading [names] slots (an extension receiver) precede the parameters.
   offset: Int = 0,
 ): FunSpec.Builder {
+  val slots: List<String> = func.legacyParameterNames()
   func.parameters.forEachIndexed { index, param ->
     addLegacySlots(
-      param.name?.asString() ?: "_",
+      slots[index],
       index + offset,
       shapes[index],
       names,
