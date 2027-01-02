@@ -1448,8 +1448,14 @@ internal class ForwardPropertyPlanner(
       "${type.diagnosticTypeName()} ($component)"
     }
     // #635 review 8: a lambda property over a WinRT delegate names the delegate and its reason.
-    val delegate: BridgeType.Unsupported? = (type.unwrapNullable() as? BridgeType.ReturnedLambda)
-      ?.let { classifier.erasedBoundRefusal(prop.type.resolve())?.winrtDelegateRefusalOrNull() }
+    // A flow property no route takes (on an `object`, say) names its element the same way.
+    val refused: BridgeType.Unsupported? = when {
+      type.unwrapNullable() is BridgeType.ReturnedLambda ->
+        classifier.erasedBoundRefusal(prop.type.resolve())?.winrtDelegateRefusalOrNull()
+
+      protocol != null -> classifier.erasedBoundRefusal(prop.type.resolve())
+      else -> null
+    }
     dropped.add(
       ForwardDroppedProperty(
         symbol, prop, description,
@@ -1457,8 +1463,8 @@ internal class ForwardPropertyPlanner(
         genericInterface = classifier.genericInterfaceOrNull(prop.type.resolve()) != null,
         // The classification is the callable planner's, unchanged: this is the same BridgeType a
         // parameter or return position would have been skipped on, so it takes the same reason.
-        reason = (delegate ?: type).skipReason(),
-        detail = (delegate ?: type).skipDetail(),
+        reason = (refused ?: type).skipReason(),
+        detail = (refused ?: type).skipDetail(),
         owner = ownerScope,
       )
     )

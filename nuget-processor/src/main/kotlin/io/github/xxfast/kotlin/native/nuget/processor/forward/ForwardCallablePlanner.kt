@@ -6961,10 +6961,21 @@ internal fun BridgeType.skipDetail(): String? = optInMarkerDetail()
   ?: unsupportedTypeDetail()
   ?: winrtShapeDetail()
 
-/** ADR-245: a shape holding a COM value that still skips names the WinRT type it holds. */
+/**
+ * ADR-245: a shape holding a COM value that still skips names the WinRT type it holds, and a
+ * collection skipped for the WinRT type it is of names that type as a bare one does.
+ */
 internal fun BridgeType.winrtShapeDetail(): String? =
   boundInterfaceComponents().firstOrNull { bound -> bound.wire.isWinRT }
     ?.takeIf { skipReason() == ForwardPlanSkipReason.WINRT_UNSUPPORTED_SHAPE }?.qualifiedName
+    ?: (unwrapNullable() as? BridgeType.Collection)?.let { collection ->
+      listOfNotNull(collection.element, collection.key, collection.value).firstNotNullOfOrNull {
+        component -> component.takeIf { it.isRefusedForItsWire() }?.unsupportedTypeDetail()
+      }
+    }
+
+private fun BridgeType.isRefusedForItsWire(): Boolean =
+  (unwrapNullable() as? BridgeType.Unsupported)?.boundRefusal != null
 
 /** ADR-210: [HOT_FLOW_INPUT_DETAIL] for a `StateFlow`, `SharedFlow` or `MutableStateFlow`. */
 internal fun BridgeType.hotFlowInputDetail(): String? =
