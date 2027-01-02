@@ -190,8 +190,8 @@ internal class ForwardBridgeTypeClassifier(
   }
 
   /**
-   * ADR-215 lane C: the first legacy-route member whose `Flow<T>` element or `suspend` lambda
-   * result hands a `T` box INTO Kotlin, the owner of `<lib>__retain_handle` when no plan is.
+   * ADR-215 lane C: the first legacy-route member whose `Flow<T>` element, `suspend` lambda
+   * result or listener property hands a box INTO Kotlin, the owner of `<lib>__retain_handle` when no plan is.
    */
   internal var boxedAsyncHost: KSFunctionDeclaration? = null
 
@@ -821,14 +821,25 @@ internal class ForwardBridgeTypeClassifier(
    * Whether [function]'s signature names a `kotlin-winrt` type, at any depth: only a Windows
    * producer compiles such a declaration.
    */
-  fun namesWinRT(function: KSFunctionDeclaration): Boolean {
+  fun namesWinRT(function: KSFunctionDeclaration): Boolean = namesWinRT(
+    listOfNotNull(function.extensionReceiver, function.returnType) +
+      function.parameters.map { parameter -> parameter.type } +
+      function.typeParameters.flatMap { parameter -> parameter.bounds },
+  )
+
+  /** The same question of [property]'s type. */
+  fun namesWinRT(property: KSPropertyDeclaration): Boolean =
+    namesWinRT(listOfNotNull(property.extensionReceiver, property.type))
+
+  /** The same question of [cls] itself: its supertypes and bounds, not its members. */
+  fun namesWinRT(cls: KSClassDeclaration): Boolean = namesWinRT(
+    cls.superTypes.toList() + cls.typeParameters.flatMap { parameter -> parameter.bounds },
+  )
+
+  private fun namesWinRT(references: List<KSTypeReference>): Boolean {
     if (context.winrtNames == null) return false
-    val signature: List<KSTypeReference> =
-      listOfNotNull(function.extensionReceiver, function.returnType) +
-        function.parameters.map { parameter -> parameter.type } +
-        function.typeParameters.flatMap { parameter -> parameter.bounds }
     val seen: MutableSet<KSDeclaration> = mutableSetOf()
-    return signature.any { reference -> namesWinRT(reference.resolve(), seen) }
+    return references.any { reference -> namesWinRT(reference.resolve(), seen) }
   }
 
   /**
@@ -863,9 +874,14 @@ internal class ForwardBridgeTypeClassifier(
     val projected: Boolean = context.winrtNames?.containsKey(cls.qualifiedName?.asString()) == true ||
       cls.winrtSignature() != null || cls.isProjectedDelegate()
     if (projected) return true
-    val bounds: Sequence<KSTypeReference> =
-      cls.typeParameters.asSequence().flatMap { parameter -> parameter.bounds }
-    return (bounds + cls.superTypes).any { reference -> namesWinRT(reference.resolve(), seen) }
+    // A value class is a C# struct over its underlying, so it goes where the underlying goes.
+    val underlying: List<KSTypeReference> =
+      if (cls.isValueClass()) cls.primaryConstructor?.parameters.orEmpty().map { it.type }
+      else emptyList()
+    val bounds: List<KSTypeReference> =
+      cls.typeParameters.flatMap { parameter -> parameter.bounds }
+    return (bounds + cls.superTypes + underlying)
+      .any { reference -> namesWinRT(reference.resolve(), seen) }
   }
 
   /**

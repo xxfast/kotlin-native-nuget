@@ -3322,9 +3322,9 @@ internal class NugetProcessor(
       )
       // ADR-245 decision 12 / ADR-246 rule (a): the identity for a module with no WinRT member.
       .withWinRTMembers(forwardClassifier.winrtSpellings, context.rootNamespace)
-    // ADR-246: the contracts below always read the unmarked text; only the written file carries
-    // the markers, and only for a kotlin-winrt module.
-    val csharp: String = marked.withoutRegionMarkers()
+    // ADR-246: only a kotlin-winrt module's file carries the markers. The contracts below read what
+    // is written: an `else` arm imports the bridge factory every other producer exports.
+    val written: String = if (context.winrtSuperset) marked else marked.withoutRegionMarkers()
 
     val file = codeGenerator.createNewFile(
       dependencies = deps,
@@ -3333,8 +3333,8 @@ internal class NugetProcessor(
       extensionName = "cs",
     )
 
-    file.writer().use { writer -> writer.write(if (context.winrtSuperset) marked else csharp) }
-    return CsharpBindings(cirFile, csharp)
+    file.writer().use { writer -> writer.write(written) }
+    return CsharpBindings(cirFile, written)
   }
 
   /**
@@ -3615,7 +3615,8 @@ internal class NugetProcessor(
     val bridgePlans: List<ForwardBridgeInterfacePlan> = bridgeOutcomes.mapNotNull { (_, outcome) ->
       (outcome as? ForwardBridgePlanOutcome.Planned)?.plan
     }
-    bridgePlans.forEach { plan -> builder.addInterfaceBridgeFactoryExport(plan) }
+    bridgePlans.flatMap { plan -> listOfNotNull(plan, plan.shared) }
+      .forEach { plan -> builder.addInterfaceBridgeFactoryExport(plan) }
     // ADR-232: the handle-keyed hot-flow exports a C# implementation's hot-flow slot reads through.
     bridgePlans.firstOrNull { plan -> plan.slots.any { slot -> slot.result.hotFlow } }
       ?.let { plan -> builder.addHotFlowHandleExports(context.symbols, plan.declaration) }

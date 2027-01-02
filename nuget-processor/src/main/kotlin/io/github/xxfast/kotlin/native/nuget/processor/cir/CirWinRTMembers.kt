@@ -355,6 +355,7 @@ private class WinRTMemberPass(
     }
     gateAcrossTypes()
     gateScopes()
+    gateCarriers()
   }
 
   /**
@@ -618,6 +619,25 @@ private class WinRTMemberPass(
     }
   }
 
+  /**
+   * No `[DllImport]` may sit in a generic type (CS7042), so a generic class's, and an interface
+   * wrapper's, sit on an `XNative` carrier beside it and the type forwards to each. The import
+   * gates with its last ungated caller, as one beside its callers does ([gateDependents]).
+   */
+  private fun gateCarriers() {
+    val windowsOnly = BooleanArray(lines.size) { index -> covered[index] }
+    bodies.flatMap { body -> body.members }.filter { chunk -> chunk.gated }
+      .forEach { chunk -> windowsOnly.fill(true, chunk.start, chunk.end) }
+    bodies.forEach { body ->
+      val type: String = body.type ?: return@forEach
+      body.members.filter { chunk -> isExtern(chunk) && !chunk.gated }.forEach { chunk ->
+        val call = Regex("(?<!\\w)${Regex.escape(type)}\\.${Regex.escape(chunk.name)}\\(")
+        val calls: List<Int> = code.indices.filter { index -> call.containsMatchIn(code[index]) }
+        chunk.gated = calls.isNotEmpty() && calls.all { index -> windowsOnly[index] }
+      }
+    }
+  }
+
   /** `Owner.Member` for every gated member, as a reference pattern. */
   private fun gatedReferences(): List<Regex> = bodies.flatMap { body ->
     val type: String = body.type ?: return@flatMap emptyList()
@@ -758,7 +778,13 @@ private class WinRTMemberPass(
       if (type) {
         val name: String = if (isExtensionHead(head)) chunk.name else typeName(head)
         val nested: String = owner?.let { "$it.$name" } ?: name
-        body(requireNotNull(open) + 1, chunk.end - 1, indent + INDENT_STEP, nested, namespace, chunk.head)
+        val first: Int = requireNotNull(open) + 1
+        // A carrier's hoisted imports sit one level further in than a member does.
+        val inner: Int = (first until chunk.end - 1)
+          .firstOrNull { index -> lines[index].isNotBlank() }
+          ?.let { index -> indentOf(lines[index]) } ?: 0
+        val level: Int = maxOf(indent + INDENT_STEP, inner)
+        body(first, chunk.end - 1, level, nested, namespace, chunk.head)
       }
       !type
     }
@@ -789,7 +815,7 @@ private class WinRTMemberPass(
         val callers: List<Chunk> =
           members.filter { other -> other !== chunk && references(other, chunk.name) }
         val onlyGatedCall: Boolean = callers.isNotEmpty() && callers.all { it.gated }
-        val externOnlyForGated: Boolean = isExtern(chunk) && onlyGatedCall
+        val externOnlyForGated: Boolean = (isExtern(chunk) || isForward(chunk)) && onlyGatedCall
         if (calls || externOnlyForGated) {
           chunk.gated = true
           changed = true
@@ -908,6 +934,10 @@ private class WinRTMemberPass(
   private fun oneLineBody(text: String): Boolean = text.endsWith("}") && "{" in text
 
   private fun isExtern(chunk: Chunk): Boolean = " extern " in lines[chunk.head]
+
+  /** A one-line forward to the import of the same name on a carrier ([gateCarriers]). */
+  private fun isForward(chunk: Chunk): Boolean =
+    Regex("""=> \w+\.${Regex.escape(chunk.name)}\(""").containsMatchIn(code[chunk.head])
 
   // A marker line is no code: a keyed region's key may spell a WinRT type
   // (`helper:collection.<T>`).

@@ -1,6 +1,7 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeSlot
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardStaticFlowMember
 import io.github.xxfast.kotlin.native.nuget.processor.forward.matchedByTypeAtAny
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtAdoptAnyExport
@@ -1266,10 +1267,12 @@ internal fun translate(
   }
   // ADR-233: a boxed slot reads and writes a collection or a byte array through the same helpers a
   // class member of that type does.
-  bridgeBoxedTypes(bridgePlans.map { entry -> entry.plan }).forEach { type -> tracker.trackCollection(type) }
+  val bridgeSlots: List<ForwardBridgeSlot> =
+    bridgePlans.flatMap { entry -> entry.plan.slots } + tracker.listenerSlots
+  bridgeBoxedTypes(bridgeSlots).forEach { type -> tracker.trackCollection(type) }
   // ADR-233: a lambda slot (a property, a returned lambda, a Kotlin lambda parameter) reads and
   // writes through the plan's lambda wrappers (ADR-236), so their classes are declared.
-  bridgePlans.flatMap { entry -> entry.plan.slots }
+  bridgeSlots
     .flatMap { slot -> slot.parameters.map { parameter -> parameter.type } + slot.result }
     .mapNotNull { type -> type.lambda }
     .forEach { lambda ->
@@ -1326,7 +1329,7 @@ internal fun translate(
   val bridgeCurrents: List<CirAsyncEnd> = bridgeAsyncCurrents(bridgeAsyncPlans)
   val boxesAsync: Boolean = (asyncCallbacks + flowSources + tracker.asyncPlainCallbacks)
     .any { type -> type.boxesIntoKotlin() } || bridgeAsyncBoxes(bridgeAsyncPlans) ||
-    bridgeWrapsOwned(bridgeAsyncPlans)
+    bridgeWrapsOwned(bridgeSlots)
   // ADR-245 decision 9: a struct's erased rows read and write its bytes handle.
   if (classifier.winrtValues.any { value -> value.winrtStruct }) tracker.needsBytes = true
   val helpers: MutableList<CirDeclaration> = mutableListOf(

@@ -1,5 +1,6 @@
 package io.github.xxfast.kotlin.native.nuget.processor.cir
 
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeSlot
 import io.github.xxfast.kotlin.native.nuget.processor.forward.KotlinWinRTContract
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isBlittableWinRTStruct
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtSignature
@@ -247,6 +248,9 @@ internal class CollectionHelperTracker {
   // shared generic `nuget_stateflow_collect`/`nuget_stateflow_value` handle-keyed exports.
   var needsSuspendStateFlow: Boolean = false
   var needsSubscription: Boolean = false
+
+  /** ADR-039: every getter and setter slot a listener pair reads through, as a bridge's do. */
+  val listenerSlots: MutableList<ForwardBridgeSlot> = mutableListOf()
   val lambdaArities: MutableSet<Int> = mutableSetOf()
   val suspendLambdaArities: MutableSet<Int> = mutableSetOf()
   val callbackDelegates: MutableList<CirCallbackDelegate> = mutableListOf()

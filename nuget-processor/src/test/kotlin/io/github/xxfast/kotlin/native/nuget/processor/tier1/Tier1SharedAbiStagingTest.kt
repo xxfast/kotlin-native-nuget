@@ -208,6 +208,175 @@ class Tier1SharedAbiStagingTest {
     )
   }
 
+  private val bridged: String = """
+    package tier1.shared
+
+    import kotlinx.coroutines.flow.Flow
+
+    interface Feeder {
+      //windows val source: windows.media.core.MediaSource
+      fun feed(name: String): Int
+      //windows fun feed(source: windows.media.core.MediaSource): Int
+      fun feed(index: Int): Int
+      //windows suspend fun later(): windows.media.core.MediaSource
+      suspend fun nap(): String
+      //windows var spare: windows.media.core.MediaSource?
+      var mood: String
+      //windows fun reels(): Flow<windows.media.core.MediaSource>
+      fun naps(): Flow<Int>
+    }
+
+    interface Eater : Feeder { fun eat(): Int }
+
+    interface Waiter {
+      fun count(): Int
+      //windows fun List<windows.media.core.MediaSource>.queued(): Int
+    }
+
+    interface Box<T> {
+      fun get(): T
+      //windows fun put(source: windows.media.core.MediaSource): T
+    }
+
+    interface Marker {
+      //windows fun source(): windows.media.core.MediaSource
+    }
+
+    class Bowl {
+      fun fill(feeder: Feeder): Int = feeder.feed("oreo")
+      fun eat(eater: Eater): Int = eater.eat()
+      fun wait(waiter: Waiter): Int = waiter.count()
+      fun open(box: Box<String>): String = box.get()
+      fun mark(marker: Marker) {}
+    }
+  """.trimIndent()
+
+  /**
+   * The factory takes one delegate per member, so the Windows one never matched the others. A
+   * consumer without the projection calls the one every producer exports, over what it can see.
+   */
+  @Test
+  fun `a C# implementation of an interface with WinRT members crosses without them`() {
+    stage(
+      bridged,
+      consumer = """
+        namespace Consumer
+        {
+          using System;
+          using Interop;
+
+          public sealed class Dish : IWaiter, IBox<string>, IMarker
+          {
+            public int Count() => 1;
+            public string Get() => "oreo";
+            public void Dispose() { }
+        #if $GATE
+            public int Queued(System.Collections.Generic.IReadOnlyList<Windows.Media.Core.MediaSource> receiver) => 0;
+            public string Put(Windows.Media.Core.MediaSource source) => "oreo";
+            public Windows.Media.Core.MediaSource Source() => throw new NotSupportedException();
+        #endif
+            public static int Serve(Bowl bowl, Dish dish)
+            {
+              bowl.Mark(dish);
+              return bowl.Wait(dish) + bowl.Open(dish).Length;
+            }
+          }
+        }
+      """.trimIndent(),
+    )
+  }
+
+  @Test
+  fun `an interface wrapper looks the same whichever of its members are async`() {
+    stage(
+      """
+      package tier1.shared
+
+      import kotlinx.coroutines.flow.StateFlow
+      //windows import windows.media.core.MediaSource
+
+      interface Feeder {
+        fun feed(): Int
+        //windows suspend fun later(): MediaSource
+      }
+
+      class Bowl(val level: StateFlow<Int>) {
+        fun feeder(): Feeder = TODO()
+      }
+      """.trimIndent(),
+      consumer = """
+        namespace Consumer
+        {
+          using Interop;
+
+          public static class Feeding
+          {
+            public static int Feed(Bowl bowl)
+            {
+              using IFeeder feeder = bowl.Feeder();
+              return feeder.Feed();
+            }
+          }
+        }
+      """.trimIndent(),
+    )
+  }
+
+  @Test
+  fun `a listener with WinRT members subscribes without them`() {
+    stage(
+      """
+      package tier1.shared
+
+      //windows import windows.media.core.MediaSource
+
+      interface Ear {
+        val name: String
+        //windows val source: MediaSource?
+        fun heard(name: String)
+        //windows fun played(source: MediaSource)
+        //windows fun trusted(result: windows.security.cryptography.certificates.ChainValidationResult)
+      }
+
+      class Deck {
+        fun addEar(ear: Ear) = ear.heard(ear.name)
+        fun removeEar(ear: Ear) = Unit
+        fun play(): Int = 1
+      }
+
+      class Reel<T : Any>(val item: T) {
+        fun addEar(ear: Ear) = ear.heard(ear.name)
+        fun removeEar(ear: Ear) = Unit
+      }
+      """.trimIndent(),
+      consumer = """
+        namespace Consumer
+        {
+          using System;
+          using Interop;
+
+          public sealed class Cat : IEar
+          {
+            public string Name => "oreo";
+            public void Heard(string name) { }
+            public void Dispose() { }
+        #if $GATE
+            public Windows.Media.Core.MediaSource? Source => null;
+            public void Played(Windows.Media.Core.MediaSource source) { }
+            public void Trusted(Windows.Security.Cryptography.Certificates.ChainValidationResult result) { }
+        #endif
+            public static int Listen(Deck deck, Reel<string> reel, Cat cat)
+            {
+              using IDisposable first = deck.AddEar(cat);
+              using IDisposable second = reel.AddEar(cat);
+              return deck.Play();
+            }
+          }
+        }
+      """.trimIndent(),
+    )
+  }
+
   private fun exports(result: Tier1Result): Set<String> =
     Regex("""EntryPoint = "([^"]+)"""").findAll(result.generatedCSharp)
       .map { it.groupValues[1] }

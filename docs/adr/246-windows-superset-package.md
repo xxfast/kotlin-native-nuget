@@ -201,3 +201,20 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   `class Reel` added inside a shared `class Deck` put its disposal on the region of `Deck` and
   itself nowhere. Each nested type and arm has its own region now, with its `Factories` row and its
   `FromHandle` row under the same rule (`Tier1SharedAbiStagingTest`).
+- **An interface C# implements.** The bridge that carries a C# implementation is one export with a
+  slot per member, so one Windows-only member (`actual interface Feeder` adding
+  `fun play(source: MediaSource)`) gave it two shapes under one name and the RIDs never packed
+  together. On `net10.0` the whole bridge was gated away, so a class there could no longer be passed
+  at all. Kotlin exports it twice now: `_bridge_create_winrt` over every member, and
+  `_bridge_create` over the shared ones, where a Windows-only member throws
+  `UnsupportedOperationException`. The gated region holds the first, its `else` arm the second. A
+  listener pair (ADR-039) splits its subscribe export the same way, and an interface wrapper in a
+  `kotlin-winrt` module always keeps its imports on its carrier class, because what used to move them
+  there could be a Windows-only member (`Tier1SharedAbiStagingTest`).
+- **A listener interface over C#'s own types.** A member of an ADR-039 listener that takes a WinRT
+  object, enum or struct, or a bound C# interface, refused the whole pair. It crosses in the box a
+  C#-implemented interface slot uses. A listener property that answers with a box (a list, an
+  `Instant?`, a WinRT object) called `NugetMarshal.WrapOwned` in modules that didn't render it
+  (CS0117); it does now (`Tier1SharedAbiStagingTest`, `ListenerPairTests`).
+- An interface with a Windows-only member the bridge refuses still can't be packed beside another
+  producer: Windows has no bridge for it and the others do. The pack names the export.

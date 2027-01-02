@@ -112,6 +112,7 @@ internal fun FileSpec.Builder.addInterfaceBridgeFactoryExport(plan: ForwardBridg
     appendLine("      fn.invoke(ctx, null)")
     appendLine("    }")
     appendSlotOverrides(plan.slots)
+    appendSlotOverrides(plan.absent, absent = true)
     appendLine("  }")
     if (plan.isGeneric) {
       val nothing: String = typeParameters.joinToString(", ") { "Nothing" }
@@ -163,8 +164,12 @@ internal fun FileSpec.Builder.addInterfaceBridgeFactoryExport(plan: ForwardBridg
 /**
  * Every slot's `override`, in order. ADR-084 amendment (2026-10-22): a getter whose setter slot
  * follows it is a `var`. Shared by the bridge factory and the ADR-039 subscription route.
+ * ADR-246: an [absent] slot's body throws, as the C# side has no member behind it.
  */
-internal fun StringBuilder.appendSlotOverrides(slots: List<ForwardBridgeSlot>) {
+internal fun StringBuilder.appendSlotOverrides(
+  slots: List<ForwardBridgeSlot>,
+  absent: Boolean = false,
+) {
   val setters: Set<String> = slots
     .filter { slot -> slot.kind == ForwardBridgeSlotKind.SETTER }
     .map { slot -> slot.name }
@@ -176,7 +181,7 @@ internal fun StringBuilder.appendSlotOverrides(slots: List<ForwardBridgeSlot>) {
     .toSet()
   slots.forEach { slot ->
     val mutable: Boolean = slot.name in setters || slot.extensionProperty in extensionSetters
-    appendSlotOverride(slot, mutable)
+    appendSlotOverride(slot, mutable, absent)
   }
 }
 
@@ -185,12 +190,15 @@ internal fun StringBuilder.appendSlotOverrides(slots: List<ForwardBridgeSlot>) {
  * subscription route's listener-property override, so a listener `val` reads and releases its
  * result exactly as it does here.
  */
-private fun StringBuilder.appendSlotOverride(slot: ForwardBridgeSlot, mutable: Boolean) {
-  val call: String = invocation(slot)
+private fun StringBuilder.appendSlotOverride(
+  slot: ForwardBridgeSlot,
+  mutable: Boolean,
+  absent: Boolean,
+) {
   // ADR-238: a member extension, rendered with its receiver; its first argument is `this`.
   val receiverType: String? = slot.extensionReceiver
   if (receiverType != null) {
-    appendExtensionSlotOverride(slot, receiverType, call, mutable)
+    appendExtensionSlotOverride(slot, receiverType, mutable, absent)
     return
   }
   when (slot.kind) {
@@ -198,11 +206,7 @@ private fun StringBuilder.appendSlotOverride(slot: ForwardBridgeSlot, mutable: B
       val keyword: String = if (mutable) "var" else "val"
       appendLine("    override $keyword ${slot.name.kotlinIdentifier()}: ${slot.result.kotlin}")
       appendLine("      get() {")
-      if (slot.async == ForwardBridgeAsync.FLOW) {
-        appendFlowRead(slot, call, "        ")
-      } else {
-        appendResultMarshalling(slot, call, "        ")
-      }
+      appendSlotBody(slot, absent, "        ")
       appendLine("      }")
     }
 
@@ -210,8 +214,7 @@ private fun StringBuilder.appendSlotOverride(slot: ForwardBridgeSlot, mutable: B
     // attaches to the `override var` above. `value` crosses as a function slot's argument does.
     ForwardBridgeSlotKind.SETTER -> {
       appendLine("      set(value) {")
-      appendArgumentRefs(slot, "        ")
-      appendResultMarshalling(slot, call, "        ")
+      appendSlotBody(slot, absent, "        ")
       appendLine("      }")
     }
 
@@ -224,19 +227,39 @@ private fun StringBuilder.appendSlotOverride(slot: ForwardBridgeSlot, mutable: B
         if (slot.typeParameters.isEmpty()) "" else slot.typeParameters.joinToString(", ", "<", "> ")
       val name: String = slot.name.kotlinIdentifier()
       appendLine("    override ${modifier}fun $typeParameters$name($params): ${slot.result.kotlin} {")
-      when (slot.async) {
-        ForwardBridgeAsync.SYNC -> {
-          appendArgumentRefs(slot, "      ")
-          appendResultMarshalling(slot, call, "      ")
-        }
-
-        ForwardBridgeAsync.SUSPEND -> appendSuspendCall(slot, "      ")
-        ForwardBridgeAsync.FLOW -> {
-          appendArgumentRefs(slot, "      ")
-          appendFlowRead(slot, call, "      ")
-        }
-      }
+      appendSlotBody(slot, absent, "      ")
       appendLine("    }")
+    }
+  }
+}
+
+/**
+ * ADR-246: the body of a Windows-only member behind a C# class built without the projection. Its
+ * interface has no [member] there, so there is nothing to call.
+ */
+internal fun StringBuilder.appendAbsentMember(member: String, indent: String) {
+  appendLine(
+    "${indent}throw UnsupportedOperationException(\"`$member` is Windows-only, and the C# class " +
+      "behind this interface was built without the Windows SDK projection\")",
+  )
+}
+
+/** One slot's body: its arguments out, the call, and its result back. */
+private fun StringBuilder.appendSlotBody(slot: ForwardBridgeSlot, absent: Boolean, indent: String) {
+  if (absent) {
+    appendAbsentMember(slot.csName, indent)
+    return
+  }
+  when (slot.async) {
+    ForwardBridgeAsync.SYNC -> {
+      appendArgumentRefs(slot, indent)
+      appendResultMarshalling(slot, invocation(slot), indent)
+    }
+
+    ForwardBridgeAsync.SUSPEND -> appendSuspendCall(slot, indent)
+    ForwardBridgeAsync.FLOW -> {
+      appendArgumentRefs(slot, indent)
+      appendFlowRead(slot, invocation(slot), indent)
     }
   }
 }
@@ -328,8 +351,8 @@ private fun StringBuilder.appendFlowRead(slot: ForwardBridgeSlot, call: String, 
 private fun StringBuilder.appendExtensionSlotOverride(
   slot: ForwardBridgeSlot,
   receiverType: String,
-  call: String,
   mutable: Boolean,
+  absent: Boolean,
 ) {
   val property: String? = slot.extensionProperty
   when {
@@ -346,26 +369,14 @@ private fun StringBuilder.appendExtensionSlotOverride(
           "${slot.result.kotlin} {",
       )
       appendLine("      val receiver = this")
-      when (slot.async) {
-        ForwardBridgeAsync.SYNC -> {
-          appendArgumentRefs(slot, "      ")
-          appendResultMarshalling(slot, call, "      ")
-        }
-
-        ForwardBridgeAsync.SUSPEND -> appendSuspendCall(slot, "      ")
-        ForwardBridgeAsync.FLOW -> {
-          appendArgumentRefs(slot, "      ")
-          appendFlowRead(slot, call, "      ")
-        }
-      }
+      appendSlotBody(slot, absent, "      ")
       appendLine("    }")
     }
 
     slot.extensionSetter -> {
       appendLine("      set(value) {")
       appendLine("        val receiver = this")
-      appendArgumentRefs(slot, "        ")
-      appendResultMarshalling(slot, call, "        ")
+      appendSlotBody(slot, absent, "        ")
       appendLine("      }")
     }
 
@@ -376,12 +387,7 @@ private fun StringBuilder.appendExtensionSlotOverride(
       )
       appendLine("      get() {")
       appendLine("        val receiver = this")
-      appendArgumentRefs(slot, "        ")
-      if (slot.async == ForwardBridgeAsync.FLOW) {
-        appendFlowRead(slot, call, "        ")
-      } else {
-        appendResultMarshalling(slot, call, "        ")
-      }
+      appendSlotBody(slot, absent, "        ")
       appendLine("      }")
     }
   }

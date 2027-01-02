@@ -612,8 +612,8 @@ class Tier1WinRTPositionMatrixTest {
   /**
    * ADR-246 rule (a) to a fixpoint: a generated type over a WinRT type (`Reel`, then `OuterReel`
    * over it) is a WinRT type to every declaration naming it, an interface or abstract member
-   * included; a generic bridge's `BridgeState<T>.Create` call gates its caller, and the interface
-   * keeps `INugetBridgeable<I>` on the Windows branch only; an overload beside a gated one
+   * included; a bridge C# implements keeps its shared members' form on the floor, so the interface
+   * keeps `INugetBridgeable<I>` there; an overload beside a gated one
    * (`Open(string)` beside `Open(MediaSource)`) keeps its own callers ungated. A top-level
    * extension over `Reel` skips by name and leaves no extension block on either branch, as does a
    * suspend member extension over it. Read off
@@ -627,14 +627,14 @@ class Tier1WinRTPositionMatrixTest {
       "public abstract global::Interop.Reel Current()",
       "record struct OuterReel(",
       "public global::Interop.OuterReel Outer()",
-      "GenericProjectorHandleOf",
-      "INugetBridgeable<IGenericProjector<T>>",
       "bool Project(T item",
       "Open(global::Windows.Media.Core.MediaSource source)",
     ).forEach { gated -> assertTrue(gated !in floor, "expected `$gated` gated:\n$floor") }
     listOf(
       "public interface IArchive : IDisposable",
-      "public interface IGenericProjector<T> : IDisposable\n",
+      // The bridge over the members that name no WinRT type, which other producers export too.
+      "public interface IGenericProjector<T> : IDisposable, INugetBridgeable<IGenericProjector<T>>",
+      "GenericProjectorHandleOf",
       // The interface's own default `TryOpen`, unmodified, not the class's `public` one.
       "\n        bool TryOpen(string url,",
       "global::Interop.Clip Open(string url);",

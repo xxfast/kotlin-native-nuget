@@ -65,7 +65,11 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.csharpWire
 import io.github.xxfast.kotlin.native.nuget.processor.forward.delegateName
 import io.github.xxfast.kotlin.native.nuget.processor.forward.delegateParamList
 import io.github.xxfast.kotlin.native.nuget.processor.forward.interfaceBridgeWire
-import io.github.xxfast.kotlin.native.nuget.processor.forward.listenerPropertySlots
+import io.github.xxfast.kotlin.native.nuget.processor.forward.listenerMembers
+import io.github.xxfast.kotlin.native.nuget.processor.forward.sharedListenerMembers
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeSlot
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardListenerMembers
+import io.github.xxfast.kotlin.native.nuget.processor.forward.WINRT_FORM
 import io.github.xxfast.kotlin.native.nuget.processor.exports.hasPlannedCallbackParameter
 import io.github.xxfast.kotlin.native.nuget.processor.exports.findInterfaceBridgePairs
 import io.github.xxfast.kotlin.native.nuget.processor.exports.forwardArmFlowMethods
@@ -5233,8 +5237,11 @@ internal fun translateInterfaceBackingClass(
       listOf(OpenSlot("I$name$arguments", "new $name$arguments(handle, out _)"))
     },
     companionMembers = async?.members.orEmpty(),
-    nativeCarrier = interfaceNativeCarrier(iface)
-      .takeIf { ownsScope || typeParameters.isNotEmpty() || erased },
+    // ADR-246: always in a `kotlin-winrt` module. What asks for it may be a Windows-only member,
+    // and the wrapper has to look the same on every producer.
+    nativeCarrier = interfaceNativeCarrier(iface).takeIf {
+      ownsScope || typeParameters.isNotEmpty() || erased || context?.winrtSuperset == true
+    },
     // ADR-159 (ROADMAP:49), ADR-174 ruling 5: derived from what this wrapper projects. It has no
     // base chain, so it is its own scope owner whenever it projects a scope-using member.
     hasSuspendMethods = ownsScope,
@@ -6171,18 +6178,14 @@ private fun translateInterfaceBridgeMethod(
   val interfaceCsName: String =
     classifier.legacyFlowElementInterface(ifaceParam.type.resolve())?.csharpType ?: return null
 
-  val ifaceMethods: List<KSFunctionDeclaration> = ifaceDecl.getAllFunctions()
-    .filter { it.getVisibility() == Visibility.PUBLIC }
-    .filter { method -> !method.isCompilerOwnedMember(ifaceDecl) }
-    .toList()
-
   tracker.needsSubscription = true
 
   // A listener property crosses as its ADR-084 getter slot (and a `var` as its setter slot right
   // after), ahead of the function slots, read off
   // the same list the Kotlin half's parameters come from.
-  val propertyEntries: List<CirInterfaceBridgeMethodEntry> =
-    classifier.listenerPropertySlots(ifaceDecl).map { slot ->
+  fun entries(slots: List<ForwardBridgeSlot>): List<CirInterfaceBridgeMethodEntry> {
+    tracker.listenerSlots += slots
+    return slots.map { slot ->
       val delegate = CirCallbackDelegate(
         slot.delegateName(),
         slot.delegateParamList(),
@@ -6199,8 +6202,9 @@ private fun translateInterfaceBridgeMethod(
         callbackBody = slotBody(slot, "listener"),
       )
     }
+  }
 
-  val methodEntries: List<CirInterfaceBridgeMethodEntry> = ifaceMethods.map { method ->
+  fun entry(method: KSFunctionDeclaration): CirInterfaceBridgeMethodEntry {
     // The slot stem (`onMeowPtr`, `tug_hardCb`), cleaned as the Kotlin half cleans it.
     val mName: String = method.simpleName.asString().asCSymbol()
     val mCsName: String = method.csharpMemberName()
@@ -6271,9 +6275,14 @@ private fun translateInterfaceBridgeMethod(
             // Issue #41 again, one level down: the unmarshal declares a local of the argument's
             // own type, which the ADR-037 stored-callback sibling already qualifies
             // (`csParamType`).
-            val csType: String =
-              if (bridgeTypes[i] == BridgeType.String) "string"
-              else qualifiedElementCsType(pType, context)
+            val bridgeType: BridgeType = bridgeTypes[i]
+            val csType: String = when {
+              bridgeType == BridgeType.String -> "string"
+              bridgeType is BridgeType.BoundInterface || bridgeType is BridgeType.ValueClass ->
+                bridgeType.forwardPublicCsharpType()
+
+              else -> qualifiedElementCsType(pType, context)
+            }
             append("$csType arg$i = NugetMarshal.FromHandle<$csType>(arg${i}Ptr); ")
           }
         }
@@ -6282,7 +6291,7 @@ private fun translateInterfaceBridgeMethod(
       append("listener.${toCSharpName(mCsName)}($callArgs);")
     }
 
-    CirInterfaceBridgeMethodEntry(
+    return CirInterfaceBridgeMethodEntry(
       methodCsName = mCsName,
       methodKtName = mName,
       delegateName = delegateName,
@@ -6291,7 +6300,10 @@ private fun translateInterfaceBridgeMethod(
     )
   }
 
-  return CirInterfaceBridgeMethod(
+  fun ForwardListenerMembers.entries(): List<CirInterfaceBridgeMethodEntry> =
+    entries(slots) + functions.map(::entry)
+
+  val method = CirInterfaceBridgeMethod(
     csMethodName = csMethodName,
     csAddNativeName = csAddNativeName,
     csRemoveNativeName = csRemoveNativeName,
@@ -6300,7 +6312,15 @@ private fun translateInterfaceBridgeMethod(
     libraryName = libraryName,
     interfaceCsName = interfaceCsName,
     className = className,
-    entries = propertyEntries + methodEntries,
+    entries = classifier.listenerMembers(ifaceDecl).entries(),
+  )
+  val shared: ForwardListenerMembers =
+    classifier.sharedListenerMembers(ifaceDecl) ?: return method
+  return method.copy(
+    // Its own name: a generic owner's imports share one carrier, apart from the regions.
+    csAddNativeName = "${csAddNativeName}WinRT",
+    subscribeEntryPoint = "${method.subscribeEntryPoint}$WINRT_FORM",
+    shared = method.copy(entries = shared.entries()),
   )
 }
 
