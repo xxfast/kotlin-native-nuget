@@ -583,16 +583,8 @@ internal fun FileSpec.Builder.addForwardValueClassPlanExport(plan: ForwardCallab
       }
     }
 
-    // The ordinary route's GCHandle hand-over, through the funnel: the export owns the handle the
-    // C# side frees on take.
-    is BridgeType.BoundInterface -> {
-      builder.returns(cOpaquePointer.copy(nullable = true))
-      builder.addCode(
-        errorHandlingValueBody(result.handleOutExpression(invocation), error?.name, "null"),
-        *errorTypes(error?.name),
-      )
-    }
-
+    // A bound result is planned on the ordinary route: taking its pointer needs an error slot.
+    is BridgeType.BoundInterface,
     is BridgeType.Callback,
     is BridgeType.AsyncCallback,
     is BridgeType.FlowSource,

@@ -34,7 +34,10 @@ internal fun StringBuilder.renderAnyWire(helper: CirMarshalHelper) {
       )
       appendLine()
       appendLine("        [DllImport(\"$library\", CallingConvention = CallingConvention.Cdecl, EntryPoint = \"${winrt.adoptEntry}\")]")
-      appendLine("        private static extern IntPtr Native_winrt_adopt_any(IntPtr pointer);")
+      appendLine(
+        "        private static extern IntPtr Native_winrt_adopt_any(" +
+          "IntPtr pointer, out IntPtr error);",
+      )
       appendLine()
     }
   }

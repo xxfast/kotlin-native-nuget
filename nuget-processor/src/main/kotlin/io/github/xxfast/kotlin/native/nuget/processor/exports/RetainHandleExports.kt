@@ -186,8 +186,9 @@ internal fun FileSpec.Builder.addWinRTAnyExports(
     FunSpec.builder("export_$adopt")
       .addAnnotation(cNameAnnotation(adopt, owner.copy(role = "winrt any adopt")))
       .addParameter("pointer", cOpaquePointer)
+      .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addCode(kotlinWinRTAdoptAny("pointer", types).joinToString("\n", postfix = "\n"))
+      .addCode(kotlinPointerOrFail(kotlinWinRTAdoptAny("pointer", types)))
       .build(),
   )
 }

@@ -482,8 +482,9 @@ internal object ForwardCirPlanProjection {
         result.forwardPublicCsharpType(), "IntPtr", result.lambdaDelegateRead(call),
       )
       is BridgeType.Interface -> held(interfaceReturnExpression(type, result.backingType))
+      // Planned on the ordinary route: taking its pointer needs an error slot (ADR-245).
       is BridgeType.BoundInterface ->
-        ValueClassMemberBody(type, "IntPtr", result.wire.csharpTakeCall(type, call))
+        error("Forward CIR value-class member has no slot for the bound result $result")
       is BridgeType.Collection -> ValueClassMemberBody(
         type, "IntPtr", componentCollectionRead(call, result, csharpType = { it.csharpType() }),
       )
@@ -508,8 +509,6 @@ internal object ForwardCirPlanProjection {
             .copy(returnType = "${inner.forwardPublicCsharpType()}?")
           is BridgeType.Interface ->
             held(present + interfaceReturnExpression(inner.csharpType(), inner.backingType))
-          is BridgeType.BoundInterface ->
-            held(inner.wire.csharpTakeNullable(inner.csharpType(), "nativeResult"))
           is BridgeType.Collection -> held(
             present +
                 componentCollectionRead("nativeResult", inner, csharpType = { it.csharpType() }),
@@ -530,6 +529,7 @@ internal object ForwardCirPlanProjection {
             }
 
           BridgeType.Unit,
+          is BridgeType.BoundInterface,
           is BridgeType.Nullable,
           is BridgeType.Callback,
           is BridgeType.AsyncCallback,
