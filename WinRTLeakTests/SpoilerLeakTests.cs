@@ -148,7 +148,8 @@ public class SpoilerLeakTests
             Com.Settle();
             int baseline = Com.Count(probe);
 
-            IAsyncEnumerator<MediaSource> enumerator = await StartedThenDisposed(playlist);
+            IAsyncEnumerator<MediaSource> enumerator =
+                await QueuedThenDisposed(playlist, probe, baseline);
             Com.Settle();
 
             Assert.Equal(baseline, Com.Count(probe));
@@ -165,11 +166,14 @@ public class SpoilerLeakTests
     private static IntPtr Added(Playlist playlist) => Com.Probe(playlist.Add(Premiere));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task<IAsyncEnumerator<MediaSource>> StartedThenDisposed(Playlist playlist)
+    private static async Task<IAsyncEnumerator<MediaSource>> QueuedThenDisposed(
+        Playlist playlist, IntPtr probe, int baseline)
     {
         IAsyncEnumerator<MediaSource> enumerator = playlist.Stream().GetAsyncEnumerator();
-        // The first emission lands in the channel, unread.
-        await Task.Delay(500);
+        // The first emission lands in the channel, unread, and holds a reference there.
+        DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (Com.Count(probe) <= baseline && DateTime.UtcNow < deadline) await Task.Delay(25);
+        Assert.True(Com.Count(probe) > baseline, "no emission was queued");
         await enumerator.DisposeAsync();
         return enumerator;
     }

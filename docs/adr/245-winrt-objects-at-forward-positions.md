@@ -1,7 +1,7 @@
 # ADR-245: Forward, `kotlin-winrt` types cross as their CsWinRT projected types on the `BoundInterface` route with a sealed COM wire
 
 ## Status
-Proposed (2026-12-08), GitHub issue #623.
+Accepted (2026-12-23), GitHub issue #623. Proposed on 2026-12-08, shipped as slices 1 to 10, then corrected after a review of the whole range.
 
 - Replaces the projection plan of [ADR-244](244-winrt-abi-from-kotlin-native.md), which is Rejected.
 - Packaging (multi-RID superset, platform TFMs, pre-pack compile) is [ADR-246](246-windows-superset-package.md).
@@ -10,8 +10,8 @@ Proposed (2026-12-08), GitHub issue #623.
 - Fifth revision, after an independent review of PR #625 (round 6 in the memo). Fourth revision, same day, after a NO-GO gate review. The user decided: no deferrals, the multi-RID superset is the main case, an experimental marker. Upstream issues: [kotlin-winrt#31](https://github.com/compose-fluent/kotlin-winrt/issues/31) (HTTPS bug), [kotlin-winrt#32](https://github.com/compose-fluent/kotlin-winrt/issues/32) (stability questions).
 - Research memo, with every spike command and output: [`docs/research/roadmap/winrt-interop.md`](../research/roadmap/winrt-interop.md).
 - Corrected on 2026-12-10 to the as-built slice 8 (structs): decisions 1, 9 and 13 below, marked "as built (slice 8)". There is no `WinRTStruct` variant: a struct is a `ValueClass` with a `winrtStruct` flag over the `ByteArray` wire. The box and unbox exports take and return a bytes handle, not a `(void*, length)` pair. `b1` is admitted. A struct is named from its `struct(...)` signature (no struct has a `TYPE_NAME`). A struct with a string, `IReference`, object, `Char` or GUID field, or a nested `DateTime`, `HResult` or `EventRegistrationToken`, skips as `SKIPPED_WINRT_NON_BLITTABLE_STRUCT`, because the ABI-twin route is closed: CsWinRT 3's ABI twin cannot be referenced at compile time and boxing one in crashes on 3.0, while the 2.x twin works. `Windows.Foundation.Numerics` structs spell as `System.Numerics`. Of the 91 value structs of the 19041 SDK (121 `struct(` signatures include 30 API contract markers), 5 skip.
-- Corrected on 2026-12-10 to the as-built slice 5 (async, collection, `Result` and `Any` positions): decisions 4 and 5 below, marked "as built (slice 5)". Slices 6 to 10 are still design.
-- Corrected on 2026-12-09 to the as-built slice 4 (the runtime and mapped class crossing): the name table's transport and format, the struct naming finding (decision 1), what `ComKind` and the fixture carry, the skip codes' consumer spellings, the test layout. Slices 5 to 10 below are still design. Status stays Proposed.
+- Corrected on 2026-12-10 to the as-built slice 5 (async, collection, `Result` and `Any` positions): decisions 4 and 5 below, marked "as built (slice 5)".
+- Corrected on 2026-12-09 to the as-built slice 4 (the runtime and mapped class crossing): the name table's transport and format, the struct naming finding (decision 1), what `ComKind` and the fixture carry, the skip codes' consumer spellings, the test layout.
 
 ## Context
 

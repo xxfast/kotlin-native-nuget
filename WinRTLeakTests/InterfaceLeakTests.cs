@@ -131,7 +131,10 @@ public class InterfaceLeakTests
     {
         IBuffer created = Larder.Create(24);
         Assert.Equal(24u, created.Capacity);
-        Assert.Equal(24u, created.Capacity);
+        // The control: Kotlin keeps nothing, so what the watch sees is C#'s own hold.
+        Com.Settle();
+        Assert.True(Larder.IsAlive(), "Kotlin's bowl was collected while C# held it");
+        GC.KeepAlive(created);
     }
 
     [Fact]

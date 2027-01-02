@@ -130,6 +130,18 @@ class Stable {
   }
 }
 
+/** A value class over a bound C# interface: C# gets a record struct over the C# type itself. */
+value class Halter(val animal: IFeedable)
+
+/** [Halter] at the synchronous positions: a parameter, a return and a `var`. */
+class TackRoom {
+  var hung: Halter = Halter(Billy())
+
+  fun read(halter: Halter): String = halter.animal.describe()
+
+  fun echo(halter: Halter): Halter = halter
+}
+
 /** How long [Granary.late] keeps going after a cancellation reached it. */
 private const val LATE_MILLIS: Long = 300
 

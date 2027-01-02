@@ -411,6 +411,8 @@ public class AsyncCollectionLeakTests
         {
             _ = await playlist.EchoAsync(playlist.Sources()[0]);
             _ = playlist.AnyLink("http://oreo.example/");
+            // The WinRT probe misses, and C# owns the handle it was asked about.
+            using (Assert.IsType<KotlinObject>(playlist.AnyToy())) { }
             _ = playlist.KindOf(playlist.Sources()[0]);
         }
     }

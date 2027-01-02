@@ -64,7 +64,7 @@ echo "==> Staging: the two-producer superset gates every WinRT member"
 gated
 
 echo "==> Behaviour: WinRT consumer tests (dotnet test in WinRTIntegrationTests)"
-dotnet test "$ROOT/WinRTIntegrationTests"
+dotnet test "$ROOT/WinRTIntegrationTests" -- RunConfiguration.TreatNoTestsAsError=true
 
 # The same rows on CsWinRT 3.0, as an executable (the project file says why). Its exit code is
 # the result.
@@ -73,12 +73,12 @@ dotnet run --project "$ROOT/WinRTIntegrationTests3"
 
 # The same package on a consumer the gate leaves out: what every producer exports, and no more.
 echo "==> Floor: the superset on plain net10.0 (dotnet test in WinRTFloorTests)"
-dotnet test "$ROOT/WinRTFloorTests"
+dotnet test "$ROOT/WinRTFloorTests" -- RunConfiguration.TreatNoTestsAsError=true
 
 # COM reference counts and NugetMarshal.LiveHandles are process-global: the leak rows get their
 # own process, as LeakTests does.
 echo "==> Leaks: WinRT harness (dotnet test in WinRTLeakTests)"
-dotnet test "$ROOT/WinRTLeakTests"
+dotnet test "$ROOT/WinRTLeakTests" -- RunConfiguration.TreatNoTestsAsError=true
 
 # ADR-246 rule (a): with no Linux producer to compare against, the `winrt` tag alone gates, so the
 # Windows producer staged alone still compiles for a net10.0 consumer. Last, because it restages
