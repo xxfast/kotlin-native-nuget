@@ -44,6 +44,7 @@ tooling.
 
 | kotlin-native-nuget | Kotlin              | KSP (bundled) | Gradle | JDK | .NET   |
 |----------------------|---------------------|---------------|--------|-----|--------|
+| `0.11.0`             | `2.4.0` to `2.5.0`  | `2.3.15`      | `9.1`  | 17+ | `10.0`+ |
 | `0.9.0` – `0.10.0`   | `2.4.0` to `2.4.20` | `2.3.10`      | `9.1`  | 17+ | `10.0`+ |
 | `0.2.0` – `0.8.0`    | `2.4.10`            | `2.3.10`      | `9.1`  | 17+ | `8.0`+ |
 | `0.1.0`              | `2.4.0`             | `2.3.9`       | `9.1`  | 17+ | `8.0`+ |
@@ -59,10 +60,12 @@ Releases up to `0.8.0` shipped one Kotlin Gradle plugin and silently upgraded yo
   [nuget] Kotlin 2.3.21 is not supported. kotlin-native-nuget 0.9.0 needs Kotlin 2.4.0 or newer: its nuget-runtime and nuget-annotations klibs are built at klib ABI 2.4, which an older Kotlin/Native compiler cannot read. Update the Kotlin Gradle plugin to 2.4.0 or newer.
   ```
 
-- **Above `2.4.20`** the build warns and continues:
-  `Kotlin 2.5.0 is newer than the last version kotlin-native-nuget 0.9.0 was tested with (2.4.20). It is expected to work. If it does not, update the plugin.`
-  Patch releases above `2.4.20` warn too. Only the leading `major.minor.patch` is compared, so
+- **Above `2.5.0`** the build warns and continues:
+  `Kotlin 2.5.20 is newer than the last version kotlin-native-nuget 0.9.0 was tested with (2.5.0). It is expected to work. If it does not, update the plugin.`
+  Patch releases above `2.5.0` warn too. Only the leading `major.minor.patch` is compared, so
   `2.4.0-RC2` counts as `2.4.0`.
+- **Kotlin `2.5.0`** needs `0.11.0` or newer. `0.10.0` and earlier bundle KSP `2.3.10`, which fails
+  on Kotlin `2.5.0` at configuration time with `NoSuchMethodError: KotlinNativeCompile.getKonanHome()`.
 - **KSP** is applied by the plugin, so you don't choose a KSP version and it doesn't have to match
   your Kotlin version.
 
