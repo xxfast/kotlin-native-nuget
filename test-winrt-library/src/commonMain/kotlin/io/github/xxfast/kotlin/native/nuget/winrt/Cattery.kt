@@ -19,3 +19,17 @@ expect class Playbill(title: String) {
 
   fun headline(): String
 }
+
+/**
+ * An interface C# implements, on every target. Every producer renders the bridge machinery for it,
+ * so the interfaces only Windows declares (`Projector`, `Curator`) are gated one by one inside.
+ */
+interface Sitter {
+  /** Feeds [cat] for a day and answers how many grams it ate. */
+  fun feed(cat: String): Int
+}
+
+/** Calls a C# [Sitter] from Kotlin. */
+class Holiday(val days: Int) {
+  fun leave(cat: String, sitter: Sitter): Int = (1..days).sumOf { sitter.feed(cat) }
+}

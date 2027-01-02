@@ -15,6 +15,9 @@ private const val WINRT_TAG: String = "winrt"
 private const val ELSE_TAG: String = "else"
 private const val ABI_TAG: String = "abi:"
 
+/** The key of an interface bridge, which every producer that has the interface marks alike. */
+private const val BRIDGE_KEY: String = "helper:bridge."
+
 // The first Windows 10 build: every `WINDOWS10_0_<B>_0_OR_GREATER` gate names one at or after it.
 internal const val MIN_WINDOWS_SDK_BUILD: Int = 10240
 
@@ -254,20 +257,35 @@ private fun markerLine(source: String, directive: CsharpDirective, context: Stri
  * when the processor tagged it `winrt`, or (only with at least one other producer, [elsewhere]
  * non-null) when none of its keys or its children's keys appear in any other producer. The walk
  * stops at a gated region, so the gate covers the maximal all-Windows-only region. A region with a
- * fallback arm is a group of its own, since its gate carries an `#else`.
+ * fallback arm is a group of its own, since its gate carries an `#else`; a bridge no other producer
+ * has comes back without its arm.
  */
 internal fun gatedGroups(
   source: String,
   markers: InteropMarkers,
   elsewhere: Set<String>?,
 ): List<List<InteropRegion>> {
-  fun gated(region: InteropRegion): Boolean =
-    region.winrt || (elsewhere != null && region.allKeys.none { it in elsewhere })
+  fun absent(region: InteropRegion): Boolean =
+    elsewhere != null && region.allKeys.none { it in elsewhere }
+
+  fun gated(region: InteropRegion): Boolean = region.winrt || absent(region)
+
+  // An arm is what the other producers render. Nobody renders the arm of a bridge none of them has:
+  // it goes, and its imports are the region's own. Only a bridge's key can tell, because the other
+  // producers mark that one and leave the text of every other arm unmarked.
+  fun withoutLoneArm(region: InteropRegion): InteropRegion {
+    val arm: InteropRegion = region.fallback ?: return region
+    val bridge: Boolean = region.winrt && region.keys.any { it.startsWith(BRIDGE_KEY) }
+    if (!bridge || !absent(region)) return region
+    val text: String = source.substring(arm.open.start, arm.close.end)
+    val imports: List<String> = dllImportEntryPoints(csharpContractTokens(text))
+    return region.copy(owns = region.owns + imports, fallback = null)
+  }
 
   fun walk(siblings: List<InteropRegion>): List<List<InteropRegion>> {
     val groups = mutableListOf<MutableList<InteropRegion>>()
     var previous: InteropRegion? = null
-    siblings.forEach { region ->
+    siblings.map(::withoutLoneArm).forEach { region ->
       if (!gated(region)) {
         groups += walk(region.children).map { it.toMutableList() }
         previous = null
@@ -289,9 +307,9 @@ internal fun gatedGroups(
 /**
  * Replaces every marker line: a group's first open becomes `#if [gate]` and its last close
  * `#endif` (or `#else`, then its fallback's close `#endif`), each with the indentation and
- * terminator it replaced; every other marker line goes, and so does every fallback arm whose
- * region is not gated. [gate] null removes each group's text too and keeps its fallback arm, the
- * form the token comparison reads.
+ * terminator it replaced; every other marker line goes, and so does every fallback arm no group
+ * kept. [gate] null removes each group's text too and keeps its fallback arm, the form the token
+ * comparison reads.
  */
 internal fun rewriteMarkers(
   source: String,

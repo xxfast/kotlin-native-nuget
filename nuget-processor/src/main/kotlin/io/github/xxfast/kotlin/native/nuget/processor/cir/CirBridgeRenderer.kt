@@ -209,10 +209,11 @@ private fun StringBuilder.bridgeRegion(
 // ADR-246: every rendering of one bridged interface, keyed alike, so a Windows-only interface gates
 // its `HandleFor` arms, its generic entry and its state class together. The arity keeps a generic
 // `IFoo<T>` apart from a plain `IFoo`, as C# does (`IFoo`1`).
-private fun bridgeKey(entry: CirBridgeInterface): String {
-  val arity: Int = entry.typeParameters.size
-  return "helper:bridge.${entry.csQualifiedName}" + (if (arity > 0) "`$arity" else "")
-}
+private fun bridgeKey(entry: CirBridgeInterface): String =
+  bridgeKey(entry.csQualifiedName, entry.typeParameters.size)
+
+internal fun bridgeKey(csQualifiedName: String, arity: Int): String =
+  "helper:bridge.$csQualifiedName" + (if (arity > 0) "`$arity" else "")
 
 private fun StringBuilder.renderBridgeState(libraryName: String, entry: CirBridgeInterface) {
   val plan: ForwardBridgeInterfacePlan = entry.plan
