@@ -1068,7 +1068,7 @@ class Tier1WinRTDelegateTest {
     }
   }
 
-  private companion object {
+  internal companion object {
     const val MEDIA = "global::Windows.Media.Core.MediaSource"
     const val RESULT = "global::Windows.Security.Cryptography.Certificates.ChainValidationResult"
     const val FED = "global::Windows.Pets.FedHandler"

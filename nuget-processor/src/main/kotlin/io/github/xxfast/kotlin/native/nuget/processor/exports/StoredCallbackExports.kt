@@ -17,6 +17,8 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardWriteClassi
 import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedInterfaceBridgePair
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isValueClass
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtDelegateOrNull
+import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtDelegateOrSelf
 
 /**
  * Detects `add{X}`/`remove{X}` (or `subscribe{X}`/`unsubscribe{X}`) method pairs where the
@@ -45,15 +47,13 @@ internal fun findInterfaceBridgePairs(
     }.firstOrNull() ?: return@mapNotNull null
 
     // Both must have a single parameter of a Kotlin interface type
-    val addIfaceParam = addMethod.parameters.singleOrNull { param ->
-      (param.type.resolve().expandAliases().declaration as? KSClassDeclaration)
-        ?.classKind == ClassKind.INTERFACE
-    } ?: return@mapNotNull null
+    val addIfaceParam = addMethod.parameters
+      .singleOrNull { param -> param.type.resolve().isListenerInterface() }
+      ?: return@mapNotNull null
 
-    val removeIfaceParam = removeMethod.parameters.singleOrNull { param ->
-      (param.type.resolve().expandAliases().declaration as? KSClassDeclaration)
-        ?.classKind == ClassKind.INTERFACE
-    } ?: return@mapNotNull null
+    val removeIfaceParam = removeMethod.parameters
+      .singleOrNull { param -> param.type.resolve().isListenerInterface() }
+      ?: return@mapNotNull null
 
     // Both must reference the same interface type
     val addQualified: String? = addIfaceParam.type.resolve().expandAliases()
@@ -64,6 +64,19 @@ internal fun findInterfaceBridgePairs(
 
     Pair(addMethod, removeMethod)
   }
+}
+
+/**
+ * Whether a C# class can implement [this] for the library to call: an interface C# doesn't have yet.
+ * A bound C# interface, a WinRT interface and a WinRT delegate (a Kotlin `fun interface`) are C#'s
+ * own types, so a pair over one is two ordinary members.
+ */
+private fun KSType.isListenerInterface(): Boolean {
+  val declaration: KSClassDeclaration? = expandAliases().declaration as? KSClassDeclaration
+  if (declaration?.classKind != ClassKind.INTERFACE) return false
+  val type: BridgeType = ForwardWriteClassifier.current?.classify(this) ?: return true
+  if (type.winrtDelegateOrSelf().winrtDelegateOrNull() != null) return false
+  return type.unwrapNullable() !is BridgeType.BoundInterface
 }
 
 /**
@@ -310,8 +323,8 @@ internal fun KSClassDeclaration.forwardArmInterfaceBridgePairs(
  * it returns something other than `Unit`, or takes a payload the void thunk has no wire for (a
  * nullable, a type parameter, `Char`, `Instant`, `Duration`, `Uuid`, `ByteArray`, a collection or a
  * value class).
- * ADR-245 slice 5: or a bound C# interface or WinRT object, which the void thunk spelled by its
- * bare name (CS0234) and read as no box at all.
+ * ADR-245 slice 5: or a bound C# interface or a WinRT object or struct, which the void thunk spelled
+ * by its bare name (CS0234) and read as no box at all.
  * The C# half mints the delegate into a Kotlin lambda with `nuget_func_from_managed` (ADR-236's
  * setter mechanism), which reads every payload with `NugetMarshal.FromHandle<T>` and boxes every
  * result with `NugetMarshal.Wrap`, and hands that lambda's handle to the subscribe export.
@@ -331,9 +344,11 @@ internal fun KSType.usesManagedListener(): Boolean {
   }
 }
 
-/** ADR-245 slice 5: whether the module's classifier reads [this] as a bound type. */
-private fun KSType.isBoundPayload(): Boolean =
-  ForwardWriteClassifier.current?.classify(this)?.unwrapNullable() is BridgeType.BoundInterface
+/** ADR-245 slice 5: whether the module's classifier reads [this] as a type C# already has. */
+private fun KSType.isBoundPayload(): Boolean {
+  val type: BridgeType? = ForwardWriteClassifier.current?.classify(this)?.unwrapNullable()
+  return type is BridgeType.BoundInterface || (type as? BridgeType.ValueClass)?.isWinRTValue == true
+}
 
 private val MANAGED_LISTENER_PAYLOADS: Set<String> = setOf(
   "kotlin.Char", "kotlin.time.Instant", "kotlin.time.Duration", "kotlin.uuid.Uuid",
