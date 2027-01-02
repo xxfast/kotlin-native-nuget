@@ -407,6 +407,8 @@ internal fun StringBuilder.renderSyncErrorCheckMethod(
  * `WinRT.ExceptionHelpers.GetExceptionForHR`, 3.0 `WellKnownExceptionMappings`, the same list),
  * by the code, unsigned. Every other code is the `COMException` both fall back to. Left out: the
  * four XAML codes and `ERROR_INVALID_WINDOW_HANDLE`, whose arms are UI-framework specific.
+ * Named below `System` and rendered from `global::`: a library class of the same simple name would
+ * capture a bare one.
  */
 private val HRESULT_EXCEPTIONS: List<Pair<List<String>, String>> = listOf(
   listOf("8000000C", "8000000D", "8000000E", "80000018", "80073D54", "80131509") to
@@ -421,10 +423,10 @@ private val HRESULT_EXCEPTIONS: List<Pair<List<String>, String>> = listOf(
   listOf("8000000B") to "ArgumentOutOfRangeException",
   listOf("80070032") to "NotSupportedException",
   listOf("80070216") to "ArithmeticException",
-  listOf("800700CE") to "System.IO.PathTooLongException",
-  listOf("80070002") to "System.IO.FileNotFoundException",
-  listOf("80070026") to "System.IO.EndOfStreamException",
-  listOf("80070003") to "System.IO.DirectoryNotFoundException",
+  listOf("800700CE") to "IO.PathTooLongException",
+  listOf("80070002") to "IO.FileNotFoundException",
+  listOf("80070026") to "IO.EndOfStreamException",
+  listOf("80070003") to "IO.DirectoryNotFoundException",
   listOf("800703E9") to "StackOverflowException",
   listOf("8007000B") to "BadImageFormatException",
   listOf("800704C7") to "OperationCanceledException",
@@ -460,9 +462,12 @@ private fun StringBuilder.renderHResultMapping() {
   appendLine("            {")
   HRESULT_EXCEPTIONS.forEach { (codes, type) ->
     val pattern: String = codes.joinToString(" or ") { code -> "0x${code}u" }
-    appendLine("                $pattern => new $type(message, inner),")
+    appendLine("                $pattern => new global::System.$type(message, inner),")
   }
-  appendLine("                _ => new COMException(message, inner),")
+  appendLine(
+    "                _ => " +
+      "new global::System.Runtime.InteropServices.COMException(message, inner),",
+  )
   appendLine("            };")
   appendLine("            mapped.HResult = hr;")
   appendLine("            mapped.Data[\"KotlinType\"] = kotlinType;")

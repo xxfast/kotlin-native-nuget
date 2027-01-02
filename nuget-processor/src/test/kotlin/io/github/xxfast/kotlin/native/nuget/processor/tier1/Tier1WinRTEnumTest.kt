@@ -286,9 +286,9 @@ class Tier1WinRTEnumTest {
       "\"winrt:hresult:\"",
       "Data[\"KotlinType\"]",
       "Data[\"KotlinStackTrace\"]",
-      "new ObjectDisposedException(message, inner)",
-      "new ArgumentOutOfRangeException(message, inner)",
-      "new COMException(message, inner)",
+      "new global::System.ObjectDisposedException(message, inner)",
+      "new global::System.ArgumentOutOfRangeException(message, inner)",
+      "new global::System.Runtime.InteropServices.COMException(message, inner)",
       "HResult = hr",
     ).forEach { expected -> assertTrue(expected in cs, "expected `$expected` in the C#") }
     listOf("WinRT.ExceptionHelpers", "RestrictedErrorInfoExceptionMarshaller", "GetExceptionForHR")
