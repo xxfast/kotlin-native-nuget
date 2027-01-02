@@ -2690,15 +2690,17 @@ internal class ForwardCallablePlanner(
     // primary was planned: a public C# constructor onto it in the author's module, and a
     // `Url.<init>` SKIPPED row on ktor's klib `Url`, whose internal constructor KSP does report.
     val primary: KSFunctionDeclaration? = cls.primaryConstructor?.takeIf { it in constructors }
-    val secondaries: List<KSFunctionDeclaration> = constructors.filter { it != primary }
+    val ordered: List<KSFunctionDeclaration> =
+      listOfNotNull(primary) + constructors.filter { it != primary }
+    val suffixes: Map<KSFunctionDeclaration, String> = classifier.constructorSuffixes(cls)
     // ADR-115: a marked primary-constructor `val`. The invariant is that the marked declaration
     // never appears in a C# signature. ADR-164: a marked parameter in the trailing all-defaulted
     // run is dropped from the widened signature and Kotlin evaluates its default; an undefaulted
     // or non-trailing one drops the constructor itself. The class stays reachable through
     // factories, and `copy` follows the constructor for the same reason.
     return buildList {
-      if (primary != null) add(constructorEntry(primary, owner, "${prefix}_create", "Create", result, ""))
-      secondaries.zip(classifier.secondarySuffixes(secondaries)).forEach { (constructor, suffix) ->
+      ordered.forEach { constructor ->
+        val suffix: String = suffixes.getValue(constructor)
         val export = "${prefix}_create$suffix"
         add(constructorEntry(constructor, owner, export, "Create", result, suffix))
       }
