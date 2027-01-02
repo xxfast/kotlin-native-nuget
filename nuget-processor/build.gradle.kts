@@ -79,6 +79,8 @@ kotlin.sourceSets.named("test") { kotlin.srcDir(interopGateSources) }
 tasks.test {
   useJUnitPlatform()
   maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
+  // Some tests read the runtime source (the export signatures, the exception rows).
+  inputs.dir(rootProject.file("nuget-runtime/src/nativeMain")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // Publishes to the Sonatype Central Portal. Credentials and signing come from Gradle
