@@ -745,3 +745,13 @@ A listener's `val`/`var` of a lambda type, nullable and `suspend` included, is i
 vocabulary. The C# property is the BCL delegate; Kotlin reads it through the subscription's bridge,
 calls it, and writes a `var` back to your object ([ADR-236](236-lambda-properties-on-every-owner.md)).
 Evidence: `Stopwatch`/`LapListener` in `test-library`, `LambdaPropertyOwnerTests`.
+
+## Amendment (2026-12-23): a pair passes its listener and nothing else
+
+Pair detection, here and for ADR-037's lambdas, asked only that one parameter be a listener. The
+subscribe export calls `add{X}(listener)`, so `addTap(listener, litres)` failed the Kotlin compile of
+the generated file, and so did a listener behind a defaulted parameter. A pair is a subscription now
+only when the listener is the first parameter and every other one has a default.
+Any other pair is two ordinary members, `AddTap(ITapListener listener, int litres)` and
+`RemoveTap(ITapListener listener)`. An `actual` member restates no default, so its pair counts as one
+that needs more. Evidence: `Tier1ListenerPairParametersTest`, `Tier1WinRTListenerPairTest`.
