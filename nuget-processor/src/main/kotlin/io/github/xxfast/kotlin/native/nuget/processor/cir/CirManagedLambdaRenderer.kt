@@ -150,24 +150,47 @@ private fun StringBuilder.appendClaimHelpers(marshal: String) {
   appendLine()
 }
 
-/** `Call` with each argument claimed before its read; [invoke] is the delegate call statement. */
-private fun StringBuilder.appendClaimedCall(arity: Int, invoke: (String) -> String) {
-  val call: String = (0 until arity).joinToString(", ") { index -> "a$index" }
-  val statement: String = invoke(call)
-  appendLine("        internal override IntPtr Call(IntPtr* args)")
-  appendLine("        {")
+/** Each argument claimed before its read, then [statements]; what no read reached is released. */
+private fun StringBuilder.appendClaimedReads(arity: Int, statements: List<String>) {
   appendLine("            try")
   appendLine("            {")
   (0 until arity).forEach { index ->
     appendLine("                T${index + 1} a$index = Claim<T${index + 1}>(args, $index);")
   }
-  appendLine("                $statement")
-  if (!statement.startsWith("return")) appendLine("                return IntPtr.Zero;")
+  statements.forEach { statement -> appendLine("                $statement") }
   appendLine("            }")
   appendLine("            finally")
   appendLine("            {")
   appendLine("                ReleaseUnread(args, $arity);")
   appendLine("            }")
+}
+
+/** `Call` with each argument claimed before its read; [invoke] is the delegate call statement. */
+private fun StringBuilder.appendClaimedCall(arity: Int, invoke: (String) -> String) {
+  val statement: String = invoke((0 until arity).joinToString(", ") { index -> "a$index" })
+  val statements: List<String> =
+    if (statement.startsWith("return")) listOf(statement)
+    else listOf(statement, "return IntPtr.Zero;")
+  appendLine("        internal override IntPtr Call(IntPtr* args)")
+  appendLine("        {")
+  appendClaimedReads(arity, statements)
+  appendLine("        }")
+}
+
+/** The suspend `Begin`: the arguments are read before the delegate's `Task` starts. */
+private fun StringBuilder.appendBegin(arity: Int, marshal: String, completed: String) {
+  val call: String = ((0 until arity).map { index -> "a$index" } + "token").joinToString(", ")
+  val start = "return Start(token => _fn($call), $completed, callback, ctx);"
+  appendLine("        internal override IntPtr Begin(IntPtr* args, IntPtr callback, IntPtr ctx)")
+  appendLine("        {")
+  if (arity >= CLAIMED_ARITY) {
+    appendClaimedReads(arity, listOf(start))
+  } else {
+    reads(arity, marshal).forEachIndexed { index, read ->
+      appendLine("            T${index + 1} a$index = $read;")
+    }
+    appendLine("            $start")
+  }
   appendLine("        }")
 }
 
@@ -294,6 +317,9 @@ internal fun StringBuilder.renderManagedSuspendLambdaAdapters(
   appendResultHelper(libraryName, marshal)
   appendLine("        internal abstract IntPtr Begin(IntPtr* args, IntPtr callback, IntPtr ctx);")
   appendLine()
+  if (arities.any { arity -> arity >= CLAIMED_ARITY }) {
+    region("        ", "helper:NugetManagedSuspendFunc.claim") { appendClaimHelpers(marshal) }
+  }
   appendLine("        internal static IntPtr Mint(int arity, NugetManagedSuspendLambda target, bool unit)")
   appendLine("        {")
   appendLine("            IntPtr key = GCHandle.ToIntPtr(GCHandle.Alloc(target));")
@@ -439,10 +465,6 @@ internal fun StringBuilder.renderManagedSuspendLambdaAdapters(
   appendLine("    }")
   appendLine()
   for (arity in arities.sorted()) region("    ", "helper:NugetManagedSuspendFunc.$arity") {
-    val prelude: List<String> = reads(arity, marshal).mapIndexed { index, read ->
-      "            T${index + 1} a$index = $read;"
-    }
-    val call: String = ((0 until arity).map { "a$it" } + "token").joinToString(", ")
     val func: String = managedSuspendDelegate(arity, unit = false)
     appendLine("    internal sealed unsafe class NugetManagedSuspendFunc<${funcTypeParameters(arity)}> : NugetManagedSuspendLambda")
     appendLine("    {")
@@ -450,11 +472,7 @@ internal fun StringBuilder.renderManagedSuspendLambdaAdapters(
     appendLine()
     appendLine("        internal NugetManagedSuspendFunc($func fn) { _fn = fn; }")
     appendLine()
-    appendLine("        internal override IntPtr Begin(IntPtr* args, IntPtr callback, IntPtr ctx)")
-    appendLine("        {")
-    prelude.forEach(::appendLine)
-    appendLine("            return Start(token => _fn($call), task => new NugetManagedTask<TResult>(($TASK<TResult>)task), callback, ctx);")
-    appendLine("        }")
+    appendBegin(arity, marshal, "task => new NugetManagedTask<TResult>(($TASK<TResult>)task)")
     appendLine("    }")
     appendLine()
     val action: String = managedSuspendDelegate(arity, unit = true)
@@ -464,11 +482,7 @@ internal fun StringBuilder.renderManagedSuspendLambdaAdapters(
     appendLine()
     appendLine("        internal NugetManagedSuspendAction($action fn) { _fn = fn; }")
     appendLine()
-    appendLine("        internal override IntPtr Begin(IntPtr* args, IntPtr callback, IntPtr ctx)")
-    appendLine("        {")
-    prelude.forEach(::appendLine)
-    appendLine("            return Start(token => _fn($call), task => task, callback, ctx);")
-    appendLine("        }")
+    appendBegin(arity, marshal, "task => task")
     appendLine("    }")
     appendLine()
   }
