@@ -3,6 +3,7 @@ package io.github.xxfast.kotlin.native.nuget.processor.tier1
 import io.github.xxfast.kotlin.native.nuget.ForwardPackageProducer
 import io.github.xxfast.kotlin.native.nuget.stageForwardInterop
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTAsyncCollectionTest.Companion.GATE
+import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTAsyncCollectionTest.Companion.staged
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.CSWINRT_STUBS
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.TABLE
 import io.github.xxfast.kotlin.native.nuget.processor.tier1.Tier1WinRTRuntimeClassTest.Companion.nameTable
@@ -19,8 +20,12 @@ import kotlin.test.assertTrue
  * sealed arm sits inside a declaration they all have.
  */
 class Tier1SharedAbiStagingTest {
-  private val base: Map<String, String> =
-    mapOf("nuget.rootPackage" to "tier1.shared", "nuget.winrtSuperset" to "true")
+  /** `Keel` and `Attic` are the supertypes a fixture declares and leaves out of its export. */
+  private val base: Map<String, String> = mapOf(
+    "nuget.rootPackage" to "tier1.shared",
+    "nuget.excludePackages" to "tier1.shared.Keel,tier1.shared.Attic",
+    "nuget.winrtSuperset" to "true",
+  )
 
   /**
    * [source] with its `//windows` lines on, as only the Windows producer compiles them, and its
@@ -69,6 +74,10 @@ class Tier1SharedAbiStagingTest {
       assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
     }
   }
+
+  /** The members of [source]'s interfaces that a `net10.0` implementation never answers. */
+  private fun windowsOnly(source: String): List<String> = windows(source).generated.lines()
+    .filter { line -> "is Windows-only, and the C# class" in line }
 
   private val overloads: String = """
     package tier1.shared
@@ -416,9 +425,265 @@ class Tier1SharedAbiStagingTest {
         }
       """.trimIndent(),
     )
-    val windowsOnly: List<String> = windows(source).generated.lines()
-      .filter { line -> "is Windows-only, and the C# class" in line }
+    val windowsOnly: List<String> = windowsOnly(source)
     assertTrue(windowsOnly.isNotEmpty() && windowsOnly.none { "`Pack" in it }, "$windowsOnly")
+  }
+
+  /**
+   * Review of #663: `Queue` is one plain C# class on both producers, but what its dropped supertype
+   * is closed over counted. That swapped `stow` and `stow_2`, gave the bridge two shapes, and in a
+   * library with one Windows producer made `Pack` throw on `net10.0`.
+   */
+  @Test
+  fun `a class over a supertype C# leaves off is shared like any other`() {
+    val source: String = """
+      package tier1.shared
+
+      //linux class Queue(val size: Int)
+      //windows class Queue(val size: Int) : Iterable<windows.media.core.MediaSource> {
+      //windows   override fun iterator(): Iterator<windows.media.core.MediaSource> = TODO()
+      //windows }
+
+      interface Packer { fun pack(queue: Queue): Int }
+
+      class Shelf {
+        fun stow(queue: Queue): Int = queue.size
+        fun stow(name: String): Int = name.length
+        fun use(packer: Packer): Int = packer.pack(Queue(1))
+      }
+    """.trimIndent()
+
+    assertEquals(emptyList(), windowsOnly(source))
+    stage(source)
+  }
+
+  /** The other declarations whose Windows supertype C# leaves off, for one reason each. */
+  @Test
+  fun `a supertype C# leaves off never makes a type a WinRT one`() {
+    val source: String = """
+      package tier1.shared
+
+      //windows import windows.media.core.MediaSource
+
+      interface Playlist<T>
+      //windows interface Attic : Playlist<MediaSource>
+
+      //linux class Reel(val size: Int)
+      //windows class Reel(val size: Int) : Attic
+
+      //linux class Index(val size: Int)
+      //windows class Index(val size: Int) : Playlist<Iterable<MediaSource>>
+
+      //linux enum class Cut { ROUGH, FINAL }
+      //windows enum class Cut : Playlist<MediaSource> { ROUGH, FINAL }
+
+      //linux @JvmInline value class Tag(val id: Int)
+      //windows @JvmInline value class Tag(val id: Int) : Playlist<MediaSource>
+
+      //linux object Rack { class Slot(val size: Int) }
+      //windows object Rack : Playlist<MediaSource> { class Slot(val size: Int) }
+
+      //linux sealed interface Lamp { class On(val watts: Int) : Lamp }
+      //windows sealed interface Lamp : Attic { class On(val watts: Int) : Lamp }
+
+      class Deck {
+        //windows fun play(source: MediaSource): Int = 0
+        enum class Speed { SLOW, FAST }
+      }
+
+      interface Packer {
+        fun pack(reel: Reel): Int
+        fun pack(index: Index): Int
+        fun pack(cut: Cut): Int
+        fun pack(slot: Rack.Slot): Int
+        fun pack(speed: Deck.Speed): Int
+      }
+
+      class Shelf {
+        fun stow(reel: Reel): Int = 0
+        fun stow(index: Index): Int = 0
+        fun stow(cut: Cut): Int = 0
+        fun stow(tag: Tag): Int = 0
+        fun stow(slot: Rack.Slot): Int = 0
+        fun stow(lamp: Lamp): Int = 0
+        fun stow(on: Lamp.On): Int = 0
+        fun stow(speed: Deck.Speed): Int = 0
+        fun stow(name: String): Int = 1
+        fun use(packer: Packer): Int = packer.pack(Reel(1))
+      }
+    """.trimIndent()
+
+    assertEquals(emptyList(), windowsOnly(source))
+    stage(source)
+  }
+
+  /** `Base` carries `Playlist` for `Reel`, and only the unexported `Attic` says it for `Base`. */
+  @Test
+  fun `an interface the base already carries does not make a type a WinRT one`() {
+    val source: String = """
+      package tier1.shared
+
+      //windows import windows.media.core.MediaSource
+
+      interface Playlist<T>
+      //windows interface Attic : Playlist<MediaSource>
+      //linux open class Base
+      //windows open class Base : Attic
+      //linux class Reel : Base()
+      //windows class Reel : Base(), Playlist<MediaSource>
+
+      interface Packer { fun pack(reel: Reel): Int }
+
+      class Shelf {
+        fun stow(reel: Reel): Int = 0
+        fun stow(name: String): Int = 1
+        fun use(packer: Packer): Int = packer.pack(Reel())
+      }
+    """.trimIndent()
+
+    assertEquals(emptyList(), windowsOnly(source))
+    stage(source)
+  }
+
+  /** C# drops both bounds from the `where` clause and declares the nested types on every target. */
+  @Test
+  fun `a bound of the enclosing type does not make a nested one a WinRT one`() {
+    val source: String = """
+      package tier1.shared
+
+      import windows.media.core.MediaSource
+
+      class Player<T : Collection<MediaSource>>(val size: Int) {
+        enum class State { PLAYING, PAUSED }
+        interface Listener { fun named(name: String); fun played(source: MediaSource) }
+      }
+
+      class Tin<T : MediaSource>(val size: Int) {
+        interface Ear { fun named(name: String); fun played(source: MediaSource) }
+      }
+
+      interface Watcher { fun name(): String; fun changed(state: Player.State): Int }
+
+      class Deck {
+        fun watch(watcher: Watcher): Int = watcher.changed(Player.State.PAUSED)
+        fun use(ear: Tin.Ear): Unit = ear.named("Oreo")
+        fun addListener(listener: Player.Listener): Unit = listener.named("Mylo")
+        fun removeListener(listener: Player.Listener): Unit = Unit
+      }
+    """.trimIndent()
+
+    assertTrue(windowsOnly(source).none { "`Changed" in it }, "${windowsOnly(source)}")
+    val floor: Tier1CSharpBuild = Tier1CSharpCompile.compile(
+      staged(windows(source)),
+      """
+        class Ears : Interop.Player.IListener, Interop.Tin.IEar
+        {
+          public void Dispose() { }
+          public void Named(string name) { }
+        }
+
+        static class Floor
+        {
+          public static void Run(Interop.Deck deck, Ears ears)
+          {
+            deck.AddListener(ears).Dispose();
+            deck.Use(ears);
+          }
+        }
+      """.trimIndent(),
+    )
+    assertTrue(floor.succeeded, "expected the net10.0 consumer to compile: ${floor.log}")
+  }
+
+  /** `Barge` and `Stack` reach theirs through a supertype C# leaves off. */
+  @Test
+  fun `a supertype C# keeps makes a type a WinRT one`() {
+    stage(
+      """
+      package tier1.shared
+
+      //windows import windows.media.core.MediaSource
+
+      interface Playlist<T>
+      //windows interface Attic : Playlist<MediaSource>
+      open class Crate<T>
+      //windows open class Keel<T> : Crate<T>()
+
+      //windows class Reel : Crate<MediaSource>()
+      //windows class Barge : Keel<MediaSource>()
+      //windows class Index : Playlist<MediaSource>
+      //windows interface Reels : Playlist<MediaSource>
+      //windows interface Stack : Attic
+
+      class Shelf {
+        //windows fun play(source: MediaSource): Int = 0
+        //windows fun stow(reel: Reel): Int = 0
+        //windows fun stow(barge: Barge): Int = 0
+        //windows fun stow(index: Index): Int = 0
+        //windows fun stow(reels: Reels): Int = 0
+        //windows fun stow(stack: Stack): Int = 0
+        fun stow(name: String): Int = 1
+      }
+      """.trimIndent(),
+    )
+  }
+
+  /**
+   * C# declares `Cut` inside `Reel`, so a member that names it is gated with `Reel`. Numbered and
+   * bridged as shared, `trim` and `trim_2` swap, and a Windows producer can't stage the bridge of
+   * `Editor` even alone.
+   */
+  @Test
+  fun `a type nested in a WinRT one is one too`() {
+    val source: String = """
+      package tier1.shared
+
+      //windows import windows.media.core.MediaSource
+
+      interface Playlist<T>
+      open class Crate<T>
+
+      //windows class Reel : Crate<MediaSource>() {
+      //windows   enum class Cut { ROUGH, FINAL }
+      //windows   class Splice(val at: Int) { class Tape(val width: Int) }
+      //windows   interface Ear {
+      //windows     fun named(name: String)
+      //windows     fun played(source: MediaSource)
+      //windows   }
+      //windows }
+      //windows interface Reels : Playlist<MediaSource> { class Index(val at: Int) }
+      //windows @JvmInline value class Clip(val source: MediaSource) { enum class Mark { IN, OUT } }
+
+      interface Editor {
+        fun name(): String
+        //windows fun play(source: MediaSource)
+        //windows fun cut(cut: Reel.Cut): Int
+      }
+
+      interface Cutter {
+        fun name(): String
+        //windows fun cut(cut: Reel.Cut): Int
+      }
+
+      class Deck {
+        //windows fun trim(cut: Reel.Cut): Int = 0
+        //windows fun trim(tape: Reel.Splice.Tape): Int = 0
+        //windows fun trim(index: Reels.Index): Int = 0
+        //windows fun trim(mark: Clip.Mark): Int = 0
+        fun trim(name: String): Int = 1
+        fun edit(editor: Editor): String = editor.name()
+        fun cut(cutter: Cutter): String = cutter.name()
+        //windows fun addEar(ear: Reel.Ear) = Unit
+        //windows fun removeEar(ear: Reel.Ear) = Unit
+      }
+    """.trimIndent()
+
+    stage(source)
+    val alone: Tier1Result = staged(windows(source))
+    listOf(GATE to CSWINRT_STUBS, "" to "").forEach { (defines, stubs) ->
+      val build: Tier1CSharpBuild = Tier1CSharpCompile.compile(alone, stubs, defines)
+      assertTrue(build.succeeded, "expected the C# to compile with `$defines`: ${build.log}")
+    }
   }
 
   @Test
