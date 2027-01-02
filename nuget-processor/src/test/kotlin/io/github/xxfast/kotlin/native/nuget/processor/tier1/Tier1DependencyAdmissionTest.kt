@@ -382,6 +382,7 @@ class Tier1DependencyAdmissionTest {
       fun watchPairs(all: List<Doormat>): Flow<Pair<Int, Int>> = error("")
       fun watchEach(all: List<Doormat>, act: (Pair<Int, Int>) -> Unit): Flow<Int> = error("")
       fun each(one: Doormat, act: (Pair<Int, Int>) -> Unit) {}
+      @Marker fun marked(one: Doormat): Flow<Int> = error("")
     """
     fun named(strict: Boolean): Map<String, List<String>> {
       val result: Tier1Result = Tier1Harness.run(
@@ -391,6 +392,8 @@ class Tier1DependencyAdmissionTest {
         import dep.never.Doormat
         import kotlinx.coroutines.flow.Flow
         import kotlinx.coroutines.flow.StateFlow
+
+        @RequiresOptIn annotation class Marker
 
         class Storeroom {
           $members
@@ -418,6 +421,7 @@ class Tier1DependencyAdmissionTest {
           },
           { message -> message.substringAfter("[nuget:").substringBefore(']') },
         )
+        .filterKeys { member -> member != "Marker" }
         .toSortedMap()
     }
 
@@ -429,6 +433,8 @@ class Tier1DependencyAdmissionTest {
         listOf("watch", "watchAll", "watchState", "watchMap", "watchPairs", "watchEach")
           .forEach { member -> put("$owner.$member", listOf(kind.name)) }
         put("$owner.each", listOf(each.name))
+        // Admitting `Doormat` does not bring a marked member back, so strict has nothing to fail on.
+        put("$owner.marked", listOf(ForwardDiagnosticKind.SKIPPED_OPT_IN_MARKER.name))
       }
     }.toSortedMap()
 
