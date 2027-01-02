@@ -503,3 +503,10 @@ Each entry is a defect in the merged slices, with the test that now holds it.
 - **A Kotlin delegate that throws.** Decision 10 shipped with this as a known limit: the invoke
   export had no error slot, so the throw ended the process. It has one now, for plain Kotlin lambdas
   too (`FuncInvokeFailureTest`, `ReturnedLambdaOwnerTests`, `DelegateTests`).
+- **A Kotlin subclass of a composable class handed out its inner object.** `class Fancy : Button()`
+  composes over a WinRT object, and its `nativeObject` is that inner object: C# got a plain button
+  with another COM identity, and passing it back never found `Fancy`. A runtime class goes out
+  through `ComWrappersSupport.detachCCWForObject` now, which is still `nativeObject.getRefPointer()`
+  for every other class and still throws for a closed one. **Verified** by reading `winrt-runtime`
+  0.1.0 and by compiling against it. **Inferred** at run time: the only composable classes are XAML
+  and `Windows.UI.Composition` ones, and no fixture can build one.
