@@ -478,10 +478,11 @@ private fun FileSpec.Builder.addSetter(
       "$expression = ${plan.trampolinedValueExpression(trampoline)}"
     // ADR-245 decision 4: the bound value's read takes its transfer GCHandle, which C# stops
     // owning once this call returns, so it runs before the receiver's lowering (an enum ordinal,
-    // a value class's `init`) can throw.
+    // a value class's `init`) can throw. A COM value's own read can throw and its pointer is
+    // released below, so it stays behind the receiver, which may be such a handle ([readsLast]).
     // Minted off the export's slots and the property's own name: a default-package
     // `var nugetBoundValue` would otherwise assign the local to itself.
-    plan.type.unwrapNullable() is BridgeType.BoundInterface -> {
+    plan.type.unwrapNullable() is BridgeType.BoundInterface && !plan.type.readsLast() -> {
       val taken: Set<String> = builder.parameters.map { it.name }.toSet() + plan.kotlinName
       val local: String = freshName("nugetBoundValue", taken)
       // Only the raw value is read first; a value class over it is wrapped at the assignment, after
