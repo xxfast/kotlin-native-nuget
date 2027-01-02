@@ -736,6 +736,8 @@ private class WinRTMemberPass(
 
   /** The identifier a member declares: before its parameter list, else its last word. */
   private fun memberName(line: String): String {
+    // A type's last word is its last base or constraint (`class Bowl<T> : ... where T : IBuffer`).
+    if (isTypeHead(line)) return typeName(line)
     // `extension(global::A.B receiver)` is named for its receiver type, one block per receiver.
     if (isExtensionHead(line)) {
       val receiver: String = line.substringAfter("extension(").substringBeforeLast(')')

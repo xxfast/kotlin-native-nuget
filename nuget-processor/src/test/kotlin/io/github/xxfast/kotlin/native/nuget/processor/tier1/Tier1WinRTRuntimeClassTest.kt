@@ -1090,6 +1090,8 @@ class Tier1WinRTRuntimeClassTest {
         winrt: String,
         iid: String,
         implements: String = "",
+        // A composable class, the only kind Kotlin declares `open` and C# leaves unsealed.
+        composable: Boolean = false,
       ): String =
         """
         package $pkg
@@ -1100,7 +1102,8 @@ class Tier1WinRTRuntimeClassTest {
         import io.github.composefluent.winrt.runtime.WindowsRuntimeType
 
         ${type("rc($winrt;{$iid})")}
-        class $name internal constructor() : WinRTObjectBase(), AutoCloseable$implements {
+        ${if (composable) "open " else ""}class $name internal constructor() :
+          WinRTObjectBase(), AutoCloseable$implements {
           val isOpen: Boolean get() = true
 
           override fun close() {}
@@ -1222,6 +1225,7 @@ class Tier1WinRTRuntimeClassTest {
         "Button.kt" to runtimeClass(
           "microsoft.ui.xaml.controls", "Button", "Microsoft.UI.Xaml.Controls.Button",
           "216c183d-d07a-5aa5-b8a4-0300a2683e87",
+          composable = true,
         ),
         // ADR-246 slice 10: a class CsWinRT maps to a .NET one, so no C# names it as projected.
         "PropertyChangedEventArgs.kt" to runtimeClass(

@@ -218,7 +218,7 @@ class Tier1WinRTDeclaredProjectionTest {
               public double Bottom;
           }
       }
-      namespace Microsoft.UI.Xaml.Controls { public sealed class Button { } }
+      namespace Microsoft.UI.Xaml.Controls { public class Button { } }
       namespace Microsoft.UI.Xaml.Data { public interface ICustomProperty { string Name { get; } } }
       """.trimIndent()
   }

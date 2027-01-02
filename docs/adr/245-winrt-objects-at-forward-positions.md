@@ -519,3 +519,10 @@ Each entry is a defect in the merged slices, with the test that now holds it.
 - **"Never closes the source" was asserted by reading `State`,** which a closed `MediaSource`
   answers too. The rows compare it with `Closed` now, and `SourceOwnershipTests` pins both halves of
   decision 14 on a source C# plays after `Clip.Dispose()` and both collectors.
+- **A type parameter bounded by one of C#'s own types.** `<T : IBuffer>` was spelled as a wrapper of
+  the library's (`global::<Library>.Windows.Storage.Streams.IIBuffer`, CS0234), outside any gate, so
+  one generic declaration broke `Interop.cs` on every branch; a bound C# interface took the same
+  path. An interface and an unsealed class (`System.Uri`, a composable class) are spelled as
+  themselves and gated. A class C# seals (`MediaSource`), an enum, a struct and a delegate can't be a
+  C# constraint (CS0701), so that bound is dropped with `INFO_DROPPED_BOUND`
+  (`Tier1WinRTGenericBoundTest`).
