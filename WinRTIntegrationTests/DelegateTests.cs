@@ -313,10 +313,9 @@ public class DelegateTests
     }
 
     /// <summary>
-    /// #635 review 1: a Kotlin-made handler that throws. The invoke export has no error slot, so
-    /// the throw ends the process; skipped until the lambda route carries one.
+    /// #635 review 1: a Kotlin-made handler that throws surfaces where C# invoked it.
     /// </summary>
-    [Fact(Skip = "#635 review 1: nuget_func0_invoke has no error slot, a throwing Kotlin handler terminates the host")]
+    [Fact]
     public void AThrowingKotlinHandler_SurfacesInCSharp()
     {
         using var drills = new Drills();

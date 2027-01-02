@@ -16,10 +16,10 @@ nuget_error_message(COpaquePointer): String
 nuget_error_stacktrace(COpaquePointer): String
 nuget_error_type(COpaquePointer): String
 nuget_flow_resume(COpaquePointer): Unit
-nuget_func0_invoke(COpaquePointer): COpaquePointer
-nuget_func1_invoke(COpaquePointer, COpaquePointer): COpaquePointer
-nuget_func2_invoke(COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
-nuget_func3_invoke(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_func0_invoke(COpaquePointer, COpaquePointer): COpaquePointer
+nuget_func1_invoke(COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_func2_invoke(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
+nuget_func3_invoke(COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer, COpaquePointer): COpaquePointer
 nuget_func_from_managed(Int, COpaquePointer, COpaquePointer, COpaquePointer, Int): COpaquePointer
 nuget_gc_collect(): Unit
 nuget_handle_retain(COpaquePointer): COpaquePointer

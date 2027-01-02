@@ -186,7 +186,7 @@ private inline fun <T> nugetReadOrFail(errorOut: COpaquePointer?, failed: T, rea
   }
 }
 
-/** [nugetReadOrFail] for one element, boxed as its own handle (null stays the null pointer). */
+/** [nugetReadOrFail] for one value, boxed as its own handle (null stays the null pointer). */
 private inline fun nugetElementOrFail(
   errorOut: COpaquePointer?,
   read: () -> Any?,
@@ -406,14 +406,14 @@ public fun export_nuget_unwrap_uuid(handle: COpaquePointer): String =
 
 @NugetRuntimeApi
 @CName("nuget_func0_invoke")
-public fun export_nuget_func0_invoke(handle: COpaquePointer): COpaquePointer? {
-  val fn = handle.asStableRef<Function0<*>>().get()
+public fun export_nuget_func0_invoke(
+  handle: COpaquePointer,
+  // The library's lambda can throw, and C# may be anywhere when it calls it (a WinRT callback).
+  errorOut: COpaquePointer?,
+): COpaquePointer? = nugetElementOrFail(errorOut) {
   // Boundary nullability part A1: a lambda that legitimately returns null ships the null pointer,
-  // the ADR-083 in-band null every other pointer-shaped wire already uses. The shipped
-  // `retain(result as Any)` threw an uncaught `NullPointerException` inside an export with no error
-  // slot, which terminates the host process (exit code 3, measured at a scratch mirror). The C
-  // signature is unchanged: Kotlin/Native emits `void*` for both spellings.
-  return fn.invoke()?.let(NugetHandles::retain)
+  // the ADR-083 in-band null every other pointer-shaped wire already uses.
+  handle.asStableRef<Function0<*>>().get().invoke()
 }
 
 @NugetRuntimeApi
@@ -425,10 +425,11 @@ public fun export_nuget_func1_invoke(
   // `arg0.asStableRef<Any>().get()` on a zero pointer, an uncaught NPE that killed the host
   // process.
   arg0: COpaquePointer?,
-): COpaquePointer? {
+  errorOut: COpaquePointer?,
+): COpaquePointer? = nugetElementOrFail(errorOut) {
   val fn = handle.asStableRef<Function1<Any?, Any?>>().get()
   val param0 = arg0?.asStableRef<Any>()?.get()
-  return fn.invoke(param0)?.let(NugetHandles::retain)
+  fn.invoke(param0)
 }
 
 @NugetRuntimeApi
@@ -437,11 +438,12 @@ public fun export_nuget_func2_invoke(
   handle: COpaquePointer,
   arg0: COpaquePointer?,
   arg1: COpaquePointer?,
-): COpaquePointer? {
+  errorOut: COpaquePointer?,
+): COpaquePointer? = nugetElementOrFail(errorOut) {
   val fn = handle.asStableRef<Function2<Any?, Any?, Any?>>().get()
   val param0 = arg0?.asStableRef<Any>()?.get()
   val param1 = arg1?.asStableRef<Any>()?.get()
-  return fn.invoke(param0, param1)?.let(NugetHandles::retain)
+  fn.invoke(param0, param1)
 }
 
 @NugetRuntimeApi
@@ -451,12 +453,13 @@ public fun export_nuget_func3_invoke(
   arg0: COpaquePointer?,
   arg1: COpaquePointer?,
   arg2: COpaquePointer?,
-): COpaquePointer? {
+  errorOut: COpaquePointer?,
+): COpaquePointer? = nugetElementOrFail(errorOut) {
   val fn = handle.asStableRef<Function3<Any?, Any?, Any?, Any?>>().get()
   val param0 = arg0?.asStableRef<Any>()?.get()
   val param1 = arg1?.asStableRef<Any>()?.get()
   val param2 = arg2?.asStableRef<Any>()?.get()
-  return fn.invoke(param0, param1, param2)?.let(NugetHandles::retain)
+  fn.invoke(param0, param1, param2)
 }
 
 @NugetRuntimeApi

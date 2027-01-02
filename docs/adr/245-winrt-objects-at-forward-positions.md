@@ -500,3 +500,6 @@ Each entry is a defect in the merged slices, with the test that now holds it.
   ADR-014's slotless route, and so did `__winrt_adopt_any`, which also leaked the pointer when
   registering a projection threw. A value class member with a bound result, a C# interface included,
   rides ADR-225's ordinary route now (`Tier1WinRTErrorSlotTest`, `HResultTests`).
+- **A Kotlin delegate that throws.** Decision 10 shipped with this as a known limit: the invoke
+  export had no error slot, so the throw ended the process. It has one now, for plain Kotlin lambdas
+  too (`FuncInvokeFailureTest`, `ReturnedLambdaOwnerTests`, `DelegateTests`).

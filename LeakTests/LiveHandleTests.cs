@@ -7391,6 +7391,8 @@ public class LiveHandleTests
         {
             Assert.Equal("go Oreo", Cheersquad.CheersquadSample.Cheer().Invoke("Oreo"));
             Cheersquad.CheersquadSample.Clap().Invoke(1);
+            // A throw releases the boxed arguments and the error envelope.
+            Assert.ThrowsAny<InvalidOperationException>(() => Cheersquad.CheersquadSample.Drop().Invoke("Oreo", 9));
             Assert.Null(Cheersquad.CheersquadSample.MaybeCheer(false));
             Assert.Equal("GO Mylo", Cheersquad.CheersquadSample.MaybeCheer(true)!.Invoke("Mylo"));
             Assert.Equal("black tassel for Oreo", tassel.Cheer().Invoke("Oreo"));
