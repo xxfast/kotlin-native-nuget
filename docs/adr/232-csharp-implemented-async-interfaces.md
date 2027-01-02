@@ -100,3 +100,14 @@ own `T`) and the `suspend` result list no longer hold: a `Flow` slot carries any
 and a nullable flow and a nullable hot flow are slots too. The `ArgumentException` for a hot-flow
 wrapper read from a Kotlin-backed member no longer applies: that wrapper mints its own Kotlin
 handle, so it can be returned from a C# implementation ([ADR-233](233-interface-slot-vocabulary.md)).
+
+## Amendment (2026-12-23): a module whose only `Flow` is on an interface
+
+A hot-flow slot builds its wrappers over a handle, so its `NugetHotFlow` helper calls
+`NugetStateFlowNative` and `NugetMarshal.ReadList`. Nothing asked for either unless another member of
+the module did, so `interface Gauge { val level: StateFlow<String?> }` on its own generated C# that
+doesn't compile (CS0103, CS0117). And the C# half counted a `Flow` slot's boxed element as a box
+Kotlin receives while the Kotlin half counted only results, so
+`interface Kennel { val pets: Flow<Pet> }` on its own failed the build with
+`ERROR_INTERNAL_GENERATOR_FAILURE` (`<lib>__retain_handle` imported, not exported). Both halves read
+one predicate now. Verified by test: `Tier1InterfaceFlowHelpersTest`, one interface per module.

@@ -649,18 +649,6 @@ internal fun bridgeAsyncCurrents(plans: List<ForwardBridgeInterfacePlan>): List<
     .filter { slot -> slot.element != null }
     .map { slot -> slot.flowSource().forwardAsyncCurrent() }
 
-/** ADR-232: a SUSPEND slot's `T` result or a FLOW slot's `T` element crosses as an owned box. */
-internal fun bridgeAsyncBoxes(plans: List<ForwardBridgeInterfacePlan>): Boolean =
-  plans.flatMap { plan -> plan.slots }.any { slot ->
-    when (slot.async) {
-      ForwardBridgeAsync.SYNC -> false
-      ForwardBridgeAsync.SUSPEND -> (slot.result.typeParameter && slot.element == null) ||
-        slot.element?.let { it.typeParameter || it.boxed != null || it.star } == true
-      ForwardBridgeAsync.FLOW ->
-        slot.element?.let { it.typeParameter || it.boxed != null || it.star } == true
-    }
-  }
-
 /** ADR-232: whether any bridged interface has a hot-flow slot. */
 internal fun List<ForwardBridgeInterfacePlan>.bridgesHotFlows(): Boolean =
   any { plan -> plan.slots.any { slot -> slot.result.hotFlow } }
@@ -865,10 +853,6 @@ private fun BridgeType.boxReadsItself(): Boolean =
 /** ADR-233: a C# struct, whose nullable form is `Nullable<T>` and is read through `.Value`. */
 private fun BridgeType.isCsharpValueType(): Boolean =
   this == BridgeType.Instant || this == BridgeType.Duration || this == BridgeType.Uuid
-
-/** ADR-233: whether a bridged interface's slot writes its result through `WrapOwned`. */
-internal fun bridgeWrapsOwned(slots: List<ForwardBridgeSlot>): Boolean =
-  slots.any { slot -> slot.result.boxed != null }
 
 /** ADR-233: every boxed slot type, so the marshal helper declares the collection helpers. */
 internal fun bridgeBoxedTypes(slots: List<ForwardBridgeSlot>): List<BridgeType> =

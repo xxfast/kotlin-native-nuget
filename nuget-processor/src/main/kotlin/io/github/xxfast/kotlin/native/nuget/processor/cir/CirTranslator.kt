@@ -1328,8 +1328,14 @@ internal fun translate(
   val bridgeEnds: List<CirAsyncEnd> = bridgeAsyncEnds(bridgeAsyncPlans)
   val bridgeCurrents: List<CirAsyncEnd> = bridgeAsyncCurrents(bridgeAsyncPlans)
   val boxesAsync: Boolean = (asyncCallbacks + flowSources + tracker.asyncPlainCallbacks)
-    .any { type -> type.boxesIntoKotlin() } || bridgeAsyncBoxes(bridgeAsyncPlans) ||
-    bridgeWrapsOwned(bridgeSlots)
+    .any { type -> type.boxesIntoKotlin() } || bridgeSlots.any { slot -> slot.boxesIntoKotlin() }
+  // ADR-232: a hot-flow slot builds every wrapper over a handle: `ReplayCache` reads a list, and
+  // the state wrappers collect through the handle-keyed `NugetStateFlowNative` pair.
+  val hotFlows: Boolean = bridgeAsyncPlans.bridgesHotFlows()
+  if (hotFlows) {
+    tracker.needsList = true
+    tracker.needsSuspendStateFlow = true
+  }
   // ADR-245 decision 9: a struct's erased rows read and write its bytes handle.
   if (classifier.winrtValues.any { value -> value.winrtStruct }) tracker.needsBytes = true
   val helpers: MutableList<CirDeclaration> = mutableListOf(
@@ -1398,7 +1404,6 @@ internal fun translate(
       },
     ),
   )
-  val hotFlows: Boolean = bridgeAsyncPlans.bridgesHotFlows()
   if (bridgePlans.isNotEmpty()) {
     helpers.add(
       CirBridgeHelper(
