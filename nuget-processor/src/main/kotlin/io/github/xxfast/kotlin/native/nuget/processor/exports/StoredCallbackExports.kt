@@ -2,20 +2,28 @@ package io.github.xxfast.kotlin.native.nuget.processor.exports
 
 import io.github.xxfast.kotlin.native.nuget.processor.forward.kotlinIdentifier
 import io.github.xxfast.kotlin.native.nuget.processor.asCSymbol
+import com.google.devtools.ksp.getDeclaredFunctions
+import com.google.devtools.ksp.getVisibility
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeParameter
 import com.google.devtools.ksp.symbol.KSValueParameter
+import com.google.devtools.ksp.symbol.Visibility
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import io.github.xxfast.kotlin.native.nuget.processor.cir.LAMBDA_TYPES
+import io.github.xxfast.kotlin.native.nuget.processor.cir.SUSPEND_LAMBDA_TYPES
 import io.github.xxfast.kotlin.native.nuget.processor.cir.expandAliases
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardBridgeTypeClassifier
 import io.github.xxfast.kotlin.native.nuget.processor.forward.BridgeType
+import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardDiagnosticKind
 import io.github.xxfast.kotlin.native.nuget.processor.forward.ForwardWriteClassifier
 import io.github.xxfast.kotlin.native.nuget.processor.forward.unwrapNullable
+import io.github.xxfast.kotlin.native.nuget.processor.forward.LegacyRefusedInterfaceBridgePair
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isEligibleSealedInterface
+import io.github.xxfast.kotlin.native.nuget.processor.forward.isForwardLegacyAsyncRoute
 import io.github.xxfast.kotlin.native.nuget.processor.forward.legacyRefusedInterfaceBridgePair
 import io.github.xxfast.kotlin.native.nuget.processor.forward.isValueClass
 import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtDelegateOrNull
@@ -29,57 +37,60 @@ import io.github.xxfast.kotlin.native.nuget.processor.forward.winrtDelegateOrSel
  */
 internal fun findInterfaceBridgePairs(
   methods: List<KSFunctionDeclaration>,
-): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> {
-  val addPrefixes = listOf("add", "subscribe")
-  val removePrefixes = listOf("remove", "unsubscribe")
-
-  val byName: Map<String, KSFunctionDeclaration> = methods.associateBy { it.simpleName.asString() }
-
-  return methods.mapNotNull { addMethod ->
-    val addName: String = addMethod.simpleName.asString()
-    val addPrefix: String = addPrefixes.find { prefix ->
-      addName.startsWith(prefix) && addName.length > prefix.length
-    } ?: return@mapNotNull null
-
-    val suffix: String = addName.removePrefix(addPrefix)
-
-    val removeMethod: KSFunctionDeclaration = removePrefixes.mapNotNull { removePrefix ->
-      byName["$removePrefix$suffix"]
-    }.firstOrNull() ?: return@mapNotNull null
-
-    // Both must have a single parameter of a Kotlin interface type
-    val addIfaceParam: KSValueParameter = addMethod.listenerParameter { isListenerInterface() }
-      ?: return@mapNotNull null
-
-    val removeIfaceParam: KSValueParameter =
-      removeMethod.listenerParameter { isListenerInterface() } ?: return@mapNotNull null
-
-    // Both must reference the same interface type
-    val addQualified: String? = addIfaceParam.type.resolve().expandAliases()
-      .declaration.qualifiedName?.asString()
-    val removeQualified: String? = removeIfaceParam.type.resolve().expandAliases()
-      .declaration.qualifiedName?.asString()
-    if (addQualified != removeQualified) return@mapNotNull null
-
-    Pair(addMethod, removeMethod)
+): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> = methods
+  .listenerPairs { method ->
+    method.listenerParameter { isListenerInterface() }
+      ?.type?.resolve()?.expandAliases()?.declaration?.qualifiedName?.asString()
   }
+  // Only the last declared `remove{X}` can be the half: an earlier one would pair up members that
+  // the routes of an abstract class, a sealed base or an interface can't bind as a subscription.
+  .filter { (_, remove) -> remove == methods.last { it.simpleName == remove.simpleName } }
+
+/**
+ * Every `add{X}`/`remove{X}` (or `subscribe{X}`/`unsubscribe{X}`) pair in the receiver whose two
+ * halves take the same [listener] (null for a method that takes none). A `remove` overload that
+ * takes something else belongs to no pair, and neither does a `suspend` or `Flow` member: those
+ * bind on their own route.
+ */
+private fun List<KSFunctionDeclaration>.listenerPairs(
+  listener: (KSFunctionDeclaration) -> Any?,
+): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> = flatMap { add ->
+  val name: String = add.simpleName.asString()
+  val prefix: String = listOf("add", "subscribe")
+    .find { prefix -> name.startsWith(prefix) && name.length > prefix.length }
+    ?: return@flatMap emptyList()
+  val taken: Any = listener(add) ?: return@flatMap emptyList()
+  val removes: List<KSFunctionDeclaration> = listOf("remove", "unsubscribe")
+    .map { removePrefix -> removePrefix + name.removePrefix(prefix) }
+    .map { removeName -> filter { method -> method.simpleName.asString() == removeName } }
+    .firstOrNull { named -> named.isNotEmpty() }
+    .orEmpty()
+  removes
+    .filter { remove -> listener(remove) == taken }
+    .map { remove -> add to remove }
+    .filterNot { pair -> pair.toList().any { it.isForwardLegacyAsyncRoute() } }
 }
 
 /**
- * The parameter an `add`/`remove` pair is about: the only one that [matches], first, with a default
- * on every other. The subscribe export passes the listener and nothing else, so a pair that needs
- * more (`addTap(listener, source)`) is two ordinary members.
+ * The parameter a subscription is about: the only one that [matches], first, with every other one
+ * optional (a default or a `vararg`). The subscribe export passes the listener and nothing else, so
+ * a pair that needs more (`addTap(listener, source)`) is no subscription.
  */
 private fun KSFunctionDeclaration.listenerParameter(
   matches: KSType.() -> Boolean,
 ): KSValueParameter? {
   val listener: KSValueParameter =
     parameters.singleOrNull { parameter -> parameter.type.resolve().matches() } ?: return null
-  if (parameters.any { parameter -> parameter !== listener && !parameter.hasDefault }) return null
-  return listener.takeIf { parameter -> parameter === parameters.first() }
+  if (listener !== parameters.first()) return null
+  // The classifier reads the default an `actual` or an override cannot restate.
+  val defaults: List<Boolean> = ForwardWriteClassifier.current?.memberDefaultFlags(this)
+    ?: parameters.map { parameter -> parameter.hasDefault }
+  val isAlone: Boolean = parameters.withIndex()
+    .all { (index, other) -> other === listener || defaults[index] || other.isVararg }
+  return listener.takeIf { isAlone }
 }
 
-/** A Kotlin function type, plain or `suspend`, as a stored callback pair takes one. */
+/** A Kotlin function type, as a stored callback pair takes one. */
 private fun KSType.isLambda(): Boolean =
   expandAliases().declaration.qualifiedName?.asString() in LAMBDA_TYPES
 
@@ -96,6 +107,13 @@ private fun KSType.isListenerInterface(): Boolean {
   return type.unwrapNullable() !is BridgeType.BoundInterface
 }
 
+/** A lambda and what it takes and returns, by name: whether two halves take the same listener. */
+private fun KSValueParameter.lambdaSignature(): List<String?> {
+  val type: KSType = type.resolve().expandAliases()
+  return (listOf(type) + type.arguments.map { it.type?.resolve()?.expandAliases() })
+    .map { it?.declaration?.qualifiedName?.asString() }
+}
+
 /**
  * Detects `add{X}`/`remove{X}` (or `subscribe{X}`/`unsubscribe{X}`) method pairs that both
  * accept the same single lambda parameter. Returns the (add, remove) pairs.
@@ -104,41 +122,62 @@ private fun KSType.isListenerInterface(): Boolean {
  */
 internal fun findStoredCallbackPairs(
   methods: List<KSFunctionDeclaration>,
-): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> {
-  val addPrefixes = listOf("add", "subscribe")
-  val removePrefixes = listOf("remove", "unsubscribe")
+): List<Pair<KSFunctionDeclaration, KSFunctionDeclaration>> = methods
+  .listenerPairs { method -> method.listenerParameter { isLambda() }?.lambdaSignature() }
+  .distinctBy { (add, _) -> add }
 
-  val byName: Map<String, KSFunctionDeclaration> = methods.associateBy { it.simpleName.asString() }
-
-  return methods.mapNotNull { addMethod ->
-    val addName: String = addMethod.simpleName.asString()
-    val addPrefix: String = addPrefixes.find { prefix ->
-      addName.startsWith(prefix) && addName.length > prefix.length
-    } ?: return@mapNotNull null
-
-    val suffix: String = addName.removePrefix(addPrefix)
-
-    val removeMethod: KSFunctionDeclaration = removePrefixes.mapNotNull { removePrefix ->
-      byName["$removePrefix$suffix"]
-    }.firstOrNull() ?: return@mapNotNull null
-
-    // Both must have a single lambda parameter of the same type
-    val addLambdaParam: KSValueParameter = addMethod.listenerParameter { isLambda() }
-      ?: return@mapNotNull null
-
-    val removeLambdaParam: KSValueParameter = removeMethod.listenerParameter { isLambda() }
-      ?: return@mapNotNull null
-
-    // Confirm the lambda type argument lists match
-    val addArgs: List<String?> = addLambdaParam.type.resolve().expandAliases().arguments
-      .map { it.type?.resolve()?.expandAliases()?.declaration?.qualifiedName?.asString() }
-    val removeArgs: List<String?> = removeLambdaParam.type.resolve().expandAliases().arguments
-      .map { it.type?.resolve()?.expandAliases()?.declaration?.qualifiedName?.asString() }
-    if (addArgs != removeArgs) return@mapNotNull null
-
-    Pair(addMethod, removeMethod)
-  }
+/**
+ * Why this half of an `add`/`remove` pair over one lambda does not bind, or null when it is no such
+ * half. The pair needs more than its listener ([listenerParameter]), so it is no subscription, and
+ * as two per-call members C# would free the delegate when `AddX` returns while Kotlin still holds
+ * the listener.
+ *
+ * Read off the type that declares both halves, so an override of one of them is refused with the
+ * other. A pair C# declares on `I<Name>` stays, because every class that implements it has to carry
+ * both members. An eligible sealed interface is an abstract class in C#, so its pair is refused.
+ */
+internal fun KSFunctionDeclaration.refusedStoredCallback(
+  classifier: ForwardBridgeTypeClassifier,
+): LegacyRefusedInterfaceBridgePair? {
+  if (onlyLambda() == null) return null
+  val root: KSFunctionDeclaration =
+    generateSequence(this) { method -> method.findOverridee() as? KSFunctionDeclaration }.last()
+  val owner: KSClassDeclaration = root.parentDeclaration as? KSClassDeclaration ?: return null
+  val isDeclaredInterface: Boolean = owner.classKind == ClassKind.INTERFACE &&
+      !owner.isEligibleSealedInterface() &&
+      owner.qualifiedName?.asString() in classifier.exportedObjectHandles
+  if (isDeclaredInterface) return null
+  val candidates: List<KSFunctionDeclaration> = owner.getDeclaredFunctions()
+    .filter { method -> method.getVisibility() == Visibility.PUBLIC }
+    .filter { method -> method.findOverridee() == null }
+    .toList()
+  // A pair over a lone `suspend` lambda reads as a listener interface, which refuses it by name.
+  val subscribed: Set<KSFunctionDeclaration> =
+    (findStoredCallbackPairs(candidates) + findInterfaceBridgePairs(candidates))
+      .flatMap { pair -> pair.toList() }
+      .toSet()
+  if (root in subscribed) return null
+  val (add: KSFunctionDeclaration, remove: KSFunctionDeclaration) = candidates
+    .listenerPairs { method -> method.onlyLambda()?.lambdaSignature() }
+    .firstOrNull { pair -> root in pair.toList() }
+    ?: return null
+  return LegacyRefusedInterfaceBridgePair(
+    kind = ForwardDiagnosticKind.SKIPPED_UNSUPPORTED_INPUT,
+    reason = "the `${add.simpleName.asString()}` / `${remove.simpleName.asString()}` " +
+        "stored-callback pair is not bound: a subscription passes the listener and nothing " +
+        "else, and one of the two needs more or does not take it first",
+    hint = "take the listener first in both and give every other parameter a default, or rename " +
+        "them if the lambda is only called before they return",
+  )
 }
+
+/** The one lambda this member takes, plain or `suspend`, wherever it sits. */
+private fun KSFunctionDeclaration.onlyLambda(): KSValueParameter? =
+  parameters.singleOrNull { parameter ->
+    val name: String? =
+      parameter.type.resolve().expandAliases().declaration.qualifiedName?.asString()
+    name in LAMBDA_TYPES || name in SUSPEND_LAMBDA_TYPES
+  }
 
 /**
  * Generates two `@CName` exports for a stored-callback pair:

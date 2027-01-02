@@ -751,7 +751,23 @@ Evidence: `Stopwatch`/`LapListener` in `test-library`, `LambdaPropertyOwnerTests
 Pair detection, here and for ADR-037's lambdas, asked only that one parameter be a listener. The
 subscribe export calls `add{X}(listener)`, so `addTap(listener, litres)` failed the Kotlin compile of
 the generated file, and so did a listener behind a defaulted parameter. A pair is a subscription now
-only when the listener is the first parameter and every other one has a default.
-Any other pair is two ordinary members, `AddTap(ITapListener listener, int litres)` and
-`RemoveTap(ITapListener listener)`. An `actual` member restates no default, so its pair counts as one
-that needs more. Evidence: `Tier1ListenerPairParametersTest`, `Tier1WinRTListenerPairTest`.
+only when the listener is the first parameter and every other one has a default or is a `vararg`.
+A default counts wherever Kotlin lets it be written: on the member, on its `expect` half, or on the
+root it overrides (`ForwardBridgeTypeClassifier.memberDefaultFlags`, the planner's own answer). With
+`remove{X}` overloaded, a lambda pair's half is the overload that takes the same lambda. An interface
+pair's half is still the last one declared, and when that takes something else, all of them are
+ordinary members.
+
+Any other interface pair is two ordinary members, `AddTap(ITapListener listener, int litres)` and
+`RemoveTap(ITapListener listener)`. The second can't find the C# listener the first stored: each call
+mints a new bridge object, which has no equality. Any other lambda pair (ADR-037) is refused by name
+on both halves, `SKIPPED_UNSUPPORTED_INPUT`, because C# frees a per-call delegate when `AddDrip`
+returns while Kotlin still holds it. A lambda pair an exported interface declares is the exception: it
+stays two ordinary members, because `I<Name>` declares both and its implementations have to carry them.
+Two limits: a class that gets the pair from such an interface and from a base class that refuses it
+doesn't compile in C# (CS0535), and a pair that takes two lambdas is not refused.
+
+A pair only the Windows `actual` of a shared class adds is refused too, when a listener member names a
+WinRT type (ADR-246): no other producer has its exports. One that needs more than its listener is two
+ordinary members, and still fails the pack.
+Evidence: `Tier1ListenerPairParametersTest`, `Tier1WinRTListenerPairTest`, `Tier1SharedAbiStagingTest`.

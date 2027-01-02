@@ -2513,6 +2513,7 @@ internal class NugetProcessor(
         winrtNames = context.winrtNames,
         winrtSuperset = context.winrtSuperset,
         winrtProjections = context.winrtProjections,
+        expects = expects,
       ),
     )
     // A value class whose underlying neither wire implements (`Char`, a plain interface,

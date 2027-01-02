@@ -171,6 +171,9 @@ internal fun KSFunctionDeclaration.hasPlannedCallbackParameter(
  * ADR-239: none of this applies to a lambda the plan's [BridgeType.Callback] classifies. That one
  * binds on the plan (a per-call member) or on the stored-callback route over the same
  * classification (an `add`/`remove` pair), with the whole erased result vocabulary.
+ *
+ * Last, a pair half whose lambda crosses but whose pair is no subscription
+ * ([refusedStoredCallback]).
  */
 internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
   classifier: ForwardBridgeTypeClassifier,
@@ -303,7 +306,7 @@ internal fun KSFunctionDeclaration.refusedLegacyLambdaShape(
       hint = "return one of those from the lambda; hand anything else back through a method on " +
           "the class instead",
     )
-  }
+  } ?: refusedStoredCallback(classifier)
 
 private const val CALLBACK_CARRIES: String =
   "a callback parameter can carry a primitive/String/Char, a class handle or an enum, but not "
