@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # ADR-245 / ADR-246 (issue #623): builds and packs the `kotlin-winrt` fixture (test-winrt-library),
-# then runs WinRTIntegrationTests (CsWinRT 2.x), its CsWinRT 3.0 twin WinRTIntegrationTests3 and
-# WinRTLeakTests against the packed TestWinRTLibrary package.
+# then runs WinRTIntegrationTests (CsWinRT 2.x), its CsWinRT 3.0 twin WinRTIntegrationTests3,
+# WinRTFloorTests (plain net10.0, below the gate) and WinRTLeakTests against the packed
+# TestWinRTLibrary package. The NativeAOT run of the same rows is `scripts/verify-aot.ps1 -WinRT`.
 # scripts/verify.sh runs it last on a Windows host; it also runs on its own.
 #
 # Windows only: the consumers target net10.0-windows10.0.19041.0 (the twin
@@ -41,6 +42,7 @@ test -n "$cache" && test "$cache" != /
 rm -rf "$cache/xxfast.kotlin.native.interop"
 rm -rf WinRTIntegrationTests/obj WinRTIntegrationTests/bin
 rm -rf WinRTIntegrationTests3/obj WinRTIntegrationTests3/bin
+rm -rf WinRTFloorTests/obj WinRTFloorTests/bin
 rm -rf WinRTLeakTests/obj WinRTLeakTests/bin
 
 echo "==> Contract: pack Xxfast.Kotlin.Native.Interop into build/nuget"
@@ -68,6 +70,10 @@ dotnet test "$ROOT/WinRTIntegrationTests"
 # the result.
 echo "==> Behaviour: the same rows on CsWinRT 3.0 (dotnet run in WinRTIntegrationTests3)"
 dotnet run --project "$ROOT/WinRTIntegrationTests3"
+
+# The same package on a consumer the gate leaves out: what every producer exports, and no more.
+echo "==> Floor: the superset on plain net10.0 (dotnet test in WinRTFloorTests)"
+dotnet test "$ROOT/WinRTFloorTests"
 
 # COM reference counts and NugetMarshal.LiveHandles are process-global: the leak rows get their
 # own process, as LeakTests does.

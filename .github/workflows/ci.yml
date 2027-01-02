@@ -286,7 +286,7 @@ jobs:
       # whole JVM at 10.7 GB, because the link's native memory is outside the heap. That fits the
       # hosted runner's 16 GB only once the daemons the steps above left running are gone, hence
       # the stop. Then WinRTIntegrationTests (CsWinRT 2.x), WinRTIntegrationTests3 (CsWinRT 3.0),
-      # WinRTLeakTests and the single-producer compile check.
+      # WinRTFloorTests (plain net10.0), WinRTLeakTests and the single-producer compile check.
       - name: "WinRT: kotlin-winrt fixture and consumers (debug link, -Xmx8g)"
         if: runner.os == 'Windows'
         timeout-minutes: 60
@@ -296,6 +296,13 @@ jobs:
           ./gradlew --stop
           bash scripts/verify-winrt.sh
         shell: bash
+
+      # The WinRTIntegrationTests rows published with NativeAOT, against the package the step above
+      # packed. Default shell for the same vswhere.exe reason as the AOT steps further up.
+      - name: "WinRT: publish and run the rows under NativeAOT"
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        run: ./scripts/verify-aot.ps1 -WinRT
 
       # Same upload rules as the Kotlin report in the `generators` job: tokenless works, macos-latest only.
       - name: Upload C# coverage to Codecov

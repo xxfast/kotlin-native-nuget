@@ -459,7 +459,17 @@ pantry.CapacityOf(tray);          // 40, read by Kotlin through the interface
 Assert.Same(tray, pantry.Echo(tray));
 ```
 
-The class has to expose the interface on its COM vtable. A parameterless `[WinRTExposedType]` does not; the `partial` class above does.
+The class has to expose the interface on its COM vtable. A parameterless `[WinRTExposedType]` does not; the `partial` class above does, and a class it is nested in has to be `partial` too.
+
+With `PublishAot`, CsWinRT 2.x builds that vtable only when your project references XAML controls or is a WinRT component, and gives no warning otherwise. The class then reaches Kotlin without its interface and the call throws `InvalidCastException`. Turn it on in the project:
+
+```xml
+<PropertyGroup>
+  <CsWinRTAotOptimizerEnabled>Auto</CsWinRTAotOptimizerEnabled>
+</PropertyGroup>
+```
+
+A .NET list you give to a WinRT API needs a vtable too. Use `new List<string> { "oreo" }`, not `["oreo"]`: the compiler's own type behind a collection expression never gets one.
 
 If Kotlin is handed a C# object that does not implement the interface, the call throws an `InvalidCastException` in C# (`E_NOINTERFACE`, with the Kotlin exception attached) instead of aborting the process. That holds at every position, including the first of two `suspend` arguments and a `suspend` or `Flow` extension receiver, and the call's other arguments are released.
 

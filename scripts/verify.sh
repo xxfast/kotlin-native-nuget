@@ -173,6 +173,8 @@ case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*)
     echo "==> WinRT: kotlin-winrt fixture and consumers (scripts/verify-winrt.sh)"
     bash "$ROOT/scripts/verify-winrt.sh"
+    echo "==> WinRT: the same rows under NativeAOT (scripts/verify-aot.ps1 -WinRT)"
+    powershell.exe -NoProfile -File "$ROOT/scripts/verify-aot.ps1" -WinRT
     ;;
   *)
     echo "==> WinRT: skipped, the WinRT consumers need a Windows host (uname: $(uname -s))"
