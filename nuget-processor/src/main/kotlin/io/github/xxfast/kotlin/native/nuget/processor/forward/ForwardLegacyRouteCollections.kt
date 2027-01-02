@@ -5,6 +5,7 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.Visibility
+import io.github.xxfast.kotlin.native.nuget.processor.asCSymbol
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
 import io.github.xxfast.kotlin.native.nuget.processor.exports.returnsForwardFlow
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
@@ -2003,7 +2004,7 @@ internal class ForwardLegacyNames(
    * declaration.
    */
   val loweredLocals: List<String?> = parameters.mapIndexed { index, name ->
-    if (!csharp && shapes[index].isLegacyLowered()) mint("${name}Arg") else null
+    if (!csharp && shapes[index].isLegacyLowered()) mint("${name.asCSymbol()}Arg") else null
   }
 
   /**
@@ -2279,19 +2280,22 @@ internal fun ForwardLegacyNames.legacyPrelude(
   // ADR-210: the suspend lambda lowerings lead, because each builds the holder that takes
   // ownership of a C# key: no other lowering may be able to throw before Kotlin owns every key.
   // ADR-245 slice 5: the bound takes come next, for the same reason: each drops or adopts the
-  // reference C# gave, which a throw from an earlier lowering would otherwise strand.
+  // reference C# gave, which a throw from an earlier lowering would otherwise strand. A GCHandle
+  // take cannot throw and nothing releases one that never ran, so those precede the COM takes, the
+  // receiver's included.
   val ordered: List<Int> = parameters.indices.sortedBy { index ->
     when {
       asyncSlots[index] != null -> 0
-      shapes[index].takesBound() -> 1
-      else -> 2
+      !shapes[index].takesBound() -> 3
+      shapes[index].boundPlanned().readsLast() -> 2
+      else -> 1
     }
   }
   // Review of #632: the takes run one statement at a time, so each releases, if it throws, the
   // pointers of the takes after it, which would otherwise never run.
   val bound: List<Int> = ordered.filter { index -> shapes[index].takesBound() }
   val received: List<Pair<String, BridgeType>> =
-    bound.map { index -> parameters[index].kotlinIdentifier().trim('`') to shapes[index].boundPlanned() }
+    bound.map { index -> parameters[index].kotlinIdentifier() to shapes[index].boundPlanned() }
   var receiverTaken: Boolean = receiverTake == null
   fun takeReceiver() {
     if (receiverTaken) return
@@ -2299,7 +2303,8 @@ internal fun ForwardLegacyNames.legacyPrelude(
     appendLine(requireNotNull(receiverTake)(received))
   }
   ordered.forEach { index ->
-    if (asyncSlots[index] == null) takeReceiver()
+    val handle: Boolean = shapes[index].takesBound() && !shapes[index].boundPlanned().readsLast()
+    if (asyncSlots[index] == null && !handle) takeReceiver()
     val parameter: String = parameters[index]
     val position: Int = bound.indexOf(index)
     val pending: List<Pair<String, BridgeType>> =
