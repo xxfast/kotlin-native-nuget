@@ -136,3 +136,25 @@ Inferred, not verified:
 envelope (`nugetKotlinError`) classifies with the module's own `nugetMappedType`, so a Kotlin slot
 that throws `kotlinx.io.IOException` reaches C# as `KotlinIOException`. It does not use
 `nugetRuntimeMappedType`, because a reverse slot can throw before any install in this ADR has run.
+
+## Amendment (2026-12-23): one install per library, from a file initializer
+
+Installing at each mint site missed a site every time a runtime-owned route was added. ADR-241 found
+two (a returned suspend lambda, a bridge slot that hands one to C#), and #623 found two more: a
+collection read, and a plain lambda once `nuget_func{0..3}_invoke` had an error slot (ADR-127). There
+the first call in a process reached C# as a bare `KotlinException`, and the same call was typed after
+any suspend lambda had crossed.
+
+The generated file now holds the install itself, and no export repeats it:
+
+```kotlin
+private val nugetMappedTypeInstall: Unit = nugetInstallMappedType(::nugetMappedType)
+```
+
+This is alternative 3, rejected above because "the install could silently never run before the first
+route call". That was wrong. Kotlin/Native runs a file's initializers before the first call into the
+file, a handle these routes read can only come from a generated export, and every generated export is
+in that file. **Verified** with `konanc` 2.2.0 and 2.4.10, debug and `-opt`: a second file reads the
+installed value as unset before the first call into the generated file and as set after it. And
+`ExportedExceptionTypeTests.Shelf_AListReadThatThrows_ListRoute_ThrowsNotFound`, run alone in its own
+process, is red without the initializer and green with it.

@@ -325,19 +325,15 @@ public class ExportedExceptionTypeTests
 
     // --- runtime-owned routes ---
     // These throw inside `nuget-runtime` (`nuget_suspend_func1_invoke`, `nuget_stateflow_collect`),
-    // which classifies with whatever `nugetInstallMappedType` installed. The install is
-    // process-global and idempotent, so any earlier test that crossed an install site masks a
-    // missing one: these prove the C# half and the classifier, not that THIS mint site installs.
+    // which classifies with whatever `nugetInstallMappedType` installed. The library installs its
+    // own classifier before the first of its exports runs, so no route depends on what ran earlier.
 
-    // Known limitation, pinned rather than intended: a collection read is a runtime-owned route too,
-    // but no export installs the module classifier for a collection, so the read is typed only once
-    // a mint site (here `Fetcher`) has run in the process. Before that it classifies with the stdlib
-    // rows alone and reaches C# untyped; `CollectionReadFailureTest` pins that half in the runtime.
+    // A collection read is a runtime-owned route too. This one touches nothing else, so it is red on
+    // its own in a process (`--filter`) if only some exports install the classifier.
     [Fact]
-    public void KnownLimitation_AListRead_IsTypedOnlyOnceAMintSiteInstalledTheClassifier()
+    public void Shelf_AListReadThatThrows_ListRoute_ThrowsNotFound()
     {
         using var store = new TreatStore();
-        _ = store.Fetcher;
         var e = Assert.Throws<StoreException.NotFound>(() => store.Shelf());
         Assert.Equal("second-shelf", e.Key);
     }
@@ -354,9 +350,6 @@ public class ExportedExceptionTypeTests
     [Fact]
     public async Task Mylo_UsesAReturnedFetcher_ReturnedSuspendLambdaRoute_ThrowsNotFound()
     {
-        // The returned-lambda export (`treatstore_fetcherLater`) is not an ADR-202 install site
-        // today, so this is green only when another test installed first: order-dependent until
-        // the install lands there (or this test is cut).
         using var store = new TreatStore();
         Func<string, CancellationToken, Task<string>> fetcher = store.FetcherLater();
         var e = await Assert.ThrowsAsync<StoreException.NotFound>(() => fetcher("salmon", CancellationToken.None));
@@ -366,9 +359,7 @@ public class ExportedExceptionTypeTests
     [Fact]
     public async Task Mylo_TastesASample_SuspendLambdaHandedToACSharpSlot_ThrowsNotFound()
     {
-        // `StoreSample.TastingAsync` hands the C# slot a Kotlin suspend lambda as an argument; the
-        // bridge factory that carries it is not an ADR-202 install site today, so this is green only
-        // when another test installed first.
+        // `StoreSample.TastingAsync` hands the C# slot a Kotlin suspend lambda as an argument.
         var taster = new CuriousTaster();
         Assert.Equal("spat out", await StoreSample.TastingAsync(taster));
         var notFound = Assert.IsType<StoreException.NotFound>(taster.Seen);

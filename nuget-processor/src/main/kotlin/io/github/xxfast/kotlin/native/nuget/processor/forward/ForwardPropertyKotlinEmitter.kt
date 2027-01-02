@@ -5,7 +5,6 @@ import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.TypeName
 import io.github.xxfast.kotlin.native.nuget.processor.freshName
-import io.github.xxfast.kotlin.native.nuget.processor.exports.INSTALL_MODULE_MAPPED_TYPE
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cNameAnnotation
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cOpaquePointer
 import io.github.xxfast.kotlin.native.nuget.processor.exports.cOpaquePointerVar
@@ -34,11 +33,6 @@ internal fun FileSpec.Builder.addForwardPropertyPlanExports(plan: ForwardPropert
 private fun FileSpec.Builder.addGetter(plan: ForwardPropertyPlan, call: ForwardNativeCall) {
   val builder: FunSpec.Builder = exportBuilder(call, plan.receiver, plan.ownerTag())
   val access: String = plan.readExpression()
-  // ADR-202: a suspend lambda handed out is invoked through the runtime-owned
-  // `nuget_suspend_func*`, which maps a thrown exception through this module's classifier.
-  if ((plan.type.unwrapNullable() as? BridgeType.ReturnedLambda)?.suspend == true) {
-    builder.addStatement(INSTALL_MODULE_MAPPED_TYPE)
-  }
   when (val type: BridgeType = plan.type) {
     BridgeType.Unit -> builder.addCode(
       unitBody(access, "errorOut"), cOpaquePointerVar, nugetHandles,

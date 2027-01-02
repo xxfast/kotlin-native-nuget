@@ -59,7 +59,7 @@ internal object Tier1RuntimeStub {
     @NugetRuntimeApi
     fun nugetStdlibMappedType(t: Throwable): String? = TODO()
 
-    // ADR-202: the install the generated mint sites of the runtime-owned routes call.
+    // ADR-202: the install the generated file initializer calls.
     @NugetRuntimeApi
     fun nugetInstallMappedType(classifier: (Throwable) -> String?) {}
 

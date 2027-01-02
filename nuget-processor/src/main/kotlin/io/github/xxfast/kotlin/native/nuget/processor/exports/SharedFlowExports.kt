@@ -175,8 +175,6 @@ internal fun FileSpec.Builder.addSharedFlowPropertyExports(
       .addParameter("handle", cOpaquePointer)
       .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      // ADR-202: the count is read through the runtime-owned `nuget_stateflow_*` pair.
-      .addCode("$INSTALL_MODULE_MAPPED_TYPE\n")
       .addCode(owner)
       .addGuardedReturn("NugetHandles.retain($flow.subscriptionCount)", "null")
       .build(),
@@ -247,7 +245,6 @@ internal fun FileSpec.Builder.addFlowKeyedSharedFlowExports(
       .addParameter("flowHandle", cOpaquePointer)
       .addParameter("errorOut", cOpaquePointer.copy(nullable = true))
       .returns(cOpaquePointer.copy(nullable = true))
-      .addCode("$INSTALL_MODULE_MAPPED_TYPE\n")
       .addGuardedReturn("NugetHandles.retain($mutable.subscriptionCount)", "null", elementType)
       .build(),
   )

@@ -196,8 +196,8 @@ class TreatStore {
   }
 
   /**
-   * A runtime-owned route: a suspend-lambda property. Its getter is an ADR-202 mint site, and the
-   * throw is classified inside the runtime by `nuget_suspend_func1_invoke`.
+   * A runtime-owned route: a suspend-lambda property. The throw is classified inside the runtime by
+   * `nuget_suspend_func1_invoke`.
    */
   val fetcher: suspend (String) -> String = { key ->
     yield()
@@ -206,8 +206,7 @@ class TreatStore {
 
   /**
    * A runtime-owned route: a list whose second read throws, classified inside the runtime by
-   * `nuget_list_get` with whatever `nugetInstallMappedType` installed. No export installs it for a
-   * collection, so it is typed only once a mint site above has run in the process.
+   * `nuget_list_get` with the module classifier.
    */
   fun shelf(): List<String> = object : AbstractList<String>() {
     override val size: Int get() = 2
@@ -218,7 +217,6 @@ class TreatStore {
 
   /**
    * A runtime-owned route: a returned suspend lambda, invoked through `nuget_suspend_func1_invoke`.
-   * Its export installs the module classifier (ADR-241 added this mint site to ADR-202's).
    */
   fun fetcherLater(): suspend (String) -> String = { key ->
     throw remember(StoreException.NotFound(key))
