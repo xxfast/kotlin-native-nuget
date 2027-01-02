@@ -1,5 +1,6 @@
 package io.github.xxfast.kotlin.native.nuget.processor.exports
 
+import com.google.devtools.ksp.getVisibility
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -9,6 +10,7 @@ import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
+import com.google.devtools.ksp.symbol.Visibility
 import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FunSpec
@@ -283,6 +285,14 @@ private fun KSAnnotated.isHiddenByDeprecation(): Boolean = annotations
     }
     name == "HIDDEN"
   }
+
+/**
+ * The companion ADR-013 folds into this class's statics, or null when there is none to fold. A
+ * member of a `private companion object` is public in name only: no other file can reach it.
+ */
+internal fun KSClassDeclaration.publicCompanion(): KSClassDeclaration? = declarations
+  .filterIsInstance<KSClassDeclaration>()
+  .firstOrNull { it.isCompanionObject && it.getVisibility() == Visibility.PUBLIC }
 
 /**
  * Whether this declaration, or the class it is the companion of, carries a compiler plugin's

@@ -164,6 +164,8 @@ using var cat = Cat.FromName("Whiskers");
 
 There is no separate `Cat.Companion` class in the generated output.
 
+A `private` or `internal companion object` is left out, constants included, with nothing reported.
+
 This applies to the companion of an ordinary class or an enum. The companion of an `interface`, a
 value class, or a sealed class or arm binds nothing: each of its members is skipped with a named
 warning, so move it to a top-level declaration or an `object`.

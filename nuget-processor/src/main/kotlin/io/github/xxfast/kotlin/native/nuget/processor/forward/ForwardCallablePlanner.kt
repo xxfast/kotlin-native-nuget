@@ -36,6 +36,7 @@ import io.github.xxfast.kotlin.native.nuget.processor.exports.hasNullableLegacyF
 import io.github.xxfast.kotlin.native.nuget.processor.exports.hasLegacyLambdaParameter
 import io.github.xxfast.kotlin.native.nuget.processor.exports.hasPlannedCallbackParameter
 import io.github.xxfast.kotlin.native.nuget.processor.exports.isCompilerOwnedMember
+import io.github.xxfast.kotlin.native.nuget.processor.exports.publicCompanion
 import io.github.xxfast.kotlin.native.nuget.processor.exports.refusedLegacyLambdaShape
 import io.github.xxfast.kotlin.native.nuget.processor.PLAN_OWNED_NAMES
 import io.github.xxfast.kotlin.native.nuget.processor.RESULT_FAILED_SLOT
@@ -557,8 +558,7 @@ internal fun KSClassDeclaration.carrierlessCompanionDrops(
 ): ForwardCarrierlessCompanion {
   val owner: String = qualifiedName?.asString()
     ?: return ForwardCarrierlessCompanion(emptyList(), emptyList())
-  val companion: KSClassDeclaration = declarations.filterIsInstance<KSClassDeclaration>()
-    .firstOrNull { it.isCompanionObject && it.getVisibility() == Visibility.PUBLIC }
+  val companion: KSClassDeclaration = publicCompanion()
     ?: return ForwardCarrierlessCompanion(emptyList(), emptyList())
   val diagnosticOwner: ForwardDiagnosticOwner = forwardDiagnosticOwner()
   val prefix: String = "$owner.${companion.simpleName.asString()}"
@@ -3148,8 +3148,7 @@ internal class ForwardCallablePlanner(
 
   private fun companionEntries(cls: KSClassDeclaration): List<ForwardCallableCatalogEntry> {
     val owner: String = cls.qualifiedName?.asString() ?: return emptyList()
-    val companion: KSClassDeclaration = cls.declarations.filterIsInstance<KSClassDeclaration>()
-      .firstOrNull { it.isCompanionObject } ?: return emptyList()
+    val companion: KSClassDeclaration = cls.publicCompanion() ?: return emptyList()
     val prefix: String = cls.nativePrefix(symbols)
     val members: List<KSFunctionDeclaration> = companion.getAllFunctions()
       .filter { it.getVisibility() == Visibility.PUBLIC }
