@@ -1023,7 +1023,7 @@ internal fun warnRefusedLegacyRouteMembers(
         ?: classifier.legacyRefusedParameterShape(member.parameters)
     if (parameter != null) {
       val (name, shape) = parameter
-      if (shape.refusal == null && !shape.hotFlow) unexplained += member to owner
+      if (shape.refusal == null) unexplained += member to owner
       add(
         shape.refusal?.let {
           refusedDependency(member, declaration, it, ForwardSkipPosition.INPUT, owner)
@@ -1663,13 +1663,15 @@ internal fun warnRefusedLegacyRouteMembers(
     }
   }
   // The plan names an unexplained member instead where it has the reason, and every member its
-  // message fails the build for: a warning in its place would let a strict build pass.
+  // message fails the build for: a warning in its place would let a strict build pass. A marked
+  // member is always the plan's: it stays skipped whatever happens to the types it takes.
   val planNamed: Set<Pair<KSNode?, ForwardDiagnosticOwner?>> = dropped
     .filter { skipped ->
+      val marked: Boolean = skipped.reason == ForwardPlanSkipReason.OPT_IN_MARKER
       val explained: Boolean = skipped.node to skipped.owner in unexplained &&
           skipped.reason.ownsMessage(skipped.detail)
       val kind: ForwardDiagnosticKind = skipped.diagnosticKind(strictDependencyTypes)
-      explained || kind.severity == ForwardDiagnosticSeverity.ERROR
+      marked || explained || kind.severity == ForwardDiagnosticSeverity.ERROR
     }
     .mapTo(mutableSetOf()) { skipped -> skipped.node to skipped.owner }
   val named: List<ForwardDiagnostic> = diagnostics

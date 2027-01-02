@@ -495,12 +495,18 @@ with the native pipeline green.
 
 ### 2026-12-28: which message a refused parameter gets
 
-The plan drops a `Flow` member with a refused parameter too, so `warnRefusedLegacyRouteMembers` is
-not the only one that can name it. Where the walk has only the shapes its route takes and the plan
-has the reason, the plan names the member: `fun byteSet(all: Set<ByteArray>): Flow<Int>` reads why a
-`ByteArray` cannot be a `Set` element, and the `Pair` parameter of a `Flow` member in
+The plan drops a `Flow` member with a refused parameter too (not a `Flow<T>?` one), so
+`warnRefusedLegacyRouteMembers` is not the only one that can name it. Where the walk has only the
+shapes its route takes and the plan has the reason, the plan names the member:
+`fun byteSet(all: Set<ByteArray>): Flow<Int>` reads why a `ByteArray` cannot be a `Set`
+element, and the `Pair` parameter of a `Flow` member in
 [ADR-114](114-collection-parameters-on-legacy-flow-and-suspend-routes.md) is
-`SKIPPED_UNSUPPORTED_TYPE`, "its type `kotlin.Pair` is not supported". Otherwise the walk names it.
+`SKIPPED_UNSUPPORTED_TYPE`, "its type `kotlin.Pair` is not supported". Otherwise the walk names it,
+also where the plan only blames the `?` (`Pair<Int, Int>?`) or names no type at all (`List<*>`).
+
+A member with an opt-in marker on it ([ADR-115](115-opt-in-marker-declarations.md)) always
+reads the marker, under `strictDependencyTypes` too: changing or admitting its types does not bring
+it back.
 
 Under `strictDependencyTypes` ([ADR-154](154-forward-dependency-type-admission.md)) the plan's error
 stands whatever the walk has to say, also for a synchronous member whose lambda the walk refuses: a

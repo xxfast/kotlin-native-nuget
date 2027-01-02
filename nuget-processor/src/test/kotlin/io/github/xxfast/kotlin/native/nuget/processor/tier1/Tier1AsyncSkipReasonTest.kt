@@ -155,6 +155,15 @@ class Tier1AsyncSkipReasonTest {
         "@Marker fun marked(): Flow<Pair<Int, Int>>",
         "SKIPPED_OPT_IN_MARKER", "it is marked with the opt-in marker `tier1.booth.Marker`",
       ),
+      // Whatever the route refuses about it too: admitting or changing the type keeps it skipped.
+      Refused(
+        "@Marker fun markedHot(all: StateFlow<Int>): Flow<Int>",
+        "SKIPPED_OPT_IN_MARKER", "it is marked with the opt-in marker `tier1.booth.Marker`",
+      ),
+      Refused(
+        "@Marker fun markedLambda(act: (Pair<Int, Int>) -> Unit): Unit",
+        "SKIPPED_OPT_IN_MARKER", "it is marked with the opt-in marker `tier1.booth.Marker`",
+      ),
       // The plan has nothing of its own to say about these, so the parameter is named.
       Refused(
         "fun result(all: Result<Int>): Flow<Int>",
@@ -167,6 +176,15 @@ class Tier1AsyncSkipReasonTest {
       Refused(
         "fun compared(all: Comparable<Int>): Flow<Int>",
         "SKIPPED_UNSUPPORTED_INPUT", "but not all: Comparable<Int>",
+      ),
+      // The plan blames the `?` here, and a non-null `Pair` is refused as well.
+      Refused(
+        "fun nullPair(all: Pair<Int, Int>?): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_INPUT", "but not all: Pair<Int, Int>?",
+      ),
+      Refused(
+        "fun stars(all: List<*>): Flow<Int>",
+        "SKIPPED_UNSUPPORTED_INPUT", "but not all: List<*>",
       ),
       // And these the plan leaves to the async route.
       Refused(
